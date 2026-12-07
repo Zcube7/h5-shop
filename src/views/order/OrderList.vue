@@ -3,7 +3,7 @@ import { nextTick, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import OrderCard from '@/components/OrderCard.vue'
 import { listOrders } from '@/api/order'
-import { ORDER_TABS } from '@/constants/order'
+import { ORDER_TABS, tabMatches } from '@/constants/order'
 import { goBack } from '@/utils/nav'
 
 const route = useRoute()
@@ -58,11 +58,11 @@ function onTab(name) {
 
 const onRefresh = () => reset()
 
-// 卡片上做了操作（取消/退款）后，就地更新；不再属于当前 Tab 的移出列表
+// 卡片上做了操作（取消 / 申请退款 / 撤销申请）后，就地更新；不再属于当前 Tab 的移出列表
 function onChanged(updated) {
   const i = list.value.findIndex((o) => o.id === updated.id)
   if (i < 0) return
-  if (active.value !== 'all' && updated.status !== active.value) list.value.splice(i, 1)
+  if (!tabMatches(active.value, updated.status)) list.value.splice(i, 1)
   else list.value.splice(i, 1, updated)
 }
 </script>

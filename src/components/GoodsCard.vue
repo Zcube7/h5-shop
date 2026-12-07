@@ -1,25 +1,31 @@
 <script setup>
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { formatPrice, formatSales } from '@/utils/format'
 
 const props = defineProps({ goods: { type: Object, required: true } })
 const router = useRouter()
 const open = () => router.push(`/goods/${props.goods.id}`)
+const soldOut = computed(() => props.goods.stock === 0)
+const manual = computed(() => props.goods.deliverMode === 'manual')
 </script>
 
 <template>
   <div class="goods-card" @click="open">
-    <img
-      class="cover"
-      :src="goods.image.url"
-      :style="{ aspectRatio: `${goods.image.w} / ${goods.image.h}` }"
-      loading="lazy"
-      :alt="goods.title"
-    />
+    <div class="cover-wrap">
+      <img
+        class="cover"
+        :src="goods.image.url"
+        :style="{ aspectRatio: `${goods.image.w} / ${goods.image.h}` }"
+        loading="lazy"
+        :alt="goods.title"
+      />
+      <div v-if="soldOut" class="soldout"><span>已售罄</span></div>
+    </div>
     <div class="body">
       <div class="title ellipsis-2">{{ goods.title }}</div>
       <div class="tags">
-        <span class="tag">自动发货</span>
+        <span class="tag" :class="{ manual }">{{ manual ? '人工发货' : '自动发货' }}</span>
         <span class="sub">{{ goods.subtitle }}</span>
       </div>
       <div class="row">
@@ -38,10 +44,28 @@ const open = () => router.push(`/goods/${props.goods.id}`)
   background: var(--card-bg);
   border-radius: var(--radius);
 }
+.cover-wrap {
+  position: relative;
+}
 .cover {
   width: 100%;
   object-fit: cover;
   background: #eee;
+}
+.soldout {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.45);
+}
+.soldout span {
+  padding: 4px 12px;
+  font-size: 13px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 12px;
 }
 .body {
   padding: 8px 8px 10px;
@@ -66,6 +90,9 @@ const open = () => router.push(`/goods/${props.goods.id}`)
   color: var(--brand);
   border: 1px solid currentColor;
   border-radius: 3px;
+}
+.tag.manual {
+  color: #ff976a;
 }
 .sub {
   color: var(--text-3);

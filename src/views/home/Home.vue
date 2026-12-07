@@ -1,20 +1,34 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onActivated, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import WaterfallList from '@/components/WaterfallList.vue'
 import { useKeepScroll } from '@/composables/useKeepScroll'
 import { getBanners, getGoodsFeed } from '@/api/goods'
-import { SHOP_NAME } from '@/config'
+import { useShopStore } from '@/stores/shop'
 
 defineOptions({ name: 'Home' }) // keep-alive 按名字缓存
 
 const router = useRouter()
+const shop = useShopStore()
 const scrollEl = ref(null)
 useKeepScroll(scrollEl)
 
 const banners = ref([])
-onMounted(async () => {
-  banners.value = await getBanners().catch(() => [])
+const bannersLoaded = ref(false)
+// Banner 列表变了（后台改过）就重建轮播
+const bannerKey = computed(() => banners.value.map((b) => b.id).join(','))
+
+// 店名、公告、Banner 都可能在后台改过：每次回到首页都重新拿一次
+async function loadTop() {
+  const [list] = await Promise.all([getBanners().catch(() => null), shop.fetch()])
+  if (list) banners.value = list
+  bannersLoaded.value = true
+}
+let firstShow = true
+onMounted(loadTop)
+onActivated(() => {
+  if (firstShow) firstShow = false
+  else loadTop()
 })
 
 function openBanner(b) {
@@ -28,18 +42,20 @@ const fetchFeed = (page) => getGoodsFeed({ page, size: 10 }, { silent: true })
 <template>
   <div ref="scrollEl" class="tab-page home">
     <header class="home-header">
-      <span class="logo">{{ SHOP_NAME }}</span>
+      <span class="logo">{{ shop.info.shopName }}</span>
       <span class="slogan">虚拟好物 · 付款秒发货</span>
     </header>
 
-    <div class="banner-wrap">
-      <van-swipe v-if="banners.length" class="banner" :autoplay="3000" indicator-color="#fff" lazy-render>
+    <div v-if="!bannersLoaded || banners.length" class="banner-wrap">
+      <van-swipe v-if="banners.length" :key="bannerKey" class="banner" :autoplay="3000" indicator-color="#fff" lazy-render>
         <van-swipe-item v-for="b in banners" :key="b.id" @click="openBanner(b)">
           <img :src="b.image" :alt="b.title" />
         </van-swipe-item>
       </van-swipe>
       <div v-else class="banner banner-skeleton" />
     </div>
+
+    <van-notice-bar v-if="shop.info.notice" class="notice" left-icon="volume-o" :text="shop.info.notice" />
 
     <div class="section-title">为你推荐</div>
     <WaterfallList :fetcher="fetchFeed" />
@@ -76,6 +92,10 @@ const fetchFeed = (page) => getGoodsFeed({ page, size: 10 }, { silent: true })
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+.notice {
+  margin: 8px 12px 0;
+  border-radius: var(--radius);
 }
 .banner-skeleton {
   background: #e9e9ec;

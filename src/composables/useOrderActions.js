@@ -1,10 +1,11 @@
 import { showConfirmDialog, showToast } from 'vant'
 import { useRouter } from 'vue-router'
-import { cancelOrder, refundOrder } from '@/api/order'
+import { cancelOrder, cancelRefund, refundOrder } from '@/api/order'
+import { askRefundReason } from './useRefundReason'
 
 /**
  * 订单列表和订单详情共用的操作。
- * cancel / refund 返回更新后的订单；用户点了「再想想」或接口失败（已弹过提示）返回 null。
+ * cancel / refund / refundCancel 返回更新后的订单；用户点了「再想想」或接口失败（已弹过提示）返回 null。
  */
 export function useOrderActions() {
   const router = useRouter()
@@ -29,11 +30,24 @@ export function useOrderActions() {
     }
   }
 
+  // 申请退款：先选原因，提交后进「退款中」等商家审核
   async function refund(order) {
-    if (!(await confirm('申请退款', '退款后，这个订单的兑换码 / 链接将失效。确定退款吗？', '确定退款'))) return null
+    const reason = await askRefundReason(order)
+    if (reason === null) return null
     try {
-      const o = await refundOrder(order.id)
-      showToast('退款成功')
+      const o = await refundOrder(order.id, reason)
+      showToast('已提交，等待商家审核')
+      return o
+    } catch {
+      return null
+    }
+  }
+
+  async function refundCancel(order) {
+    if (!(await confirm('撤销退款申请', '撤销后订单恢复原来的状态，之后仍可再次申请。', '撤销申请'))) return null
+    try {
+      const o = await cancelRefund(order.id)
+      showToast('已撤销退款申请')
       return o
     } catch {
       return null
@@ -48,5 +62,5 @@ export function useOrderActions() {
 
   const view = (order) => router.push(`/order/${order.id}`)
 
-  return { cancel, refund, pay, rebuy, view }
+  return { cancel, refund, refundCancel, pay, rebuy, view }
 }

@@ -1,14 +1,15 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showImagePreview, showToast } from 'vant'
+import { showImagePreview } from 'vant'
 import { getGoodsDetail } from '@/api/goods'
-import { DELIVER_TYPE_TEXT } from '@/constants/order'
+import { useContact } from '@/composables/useContact'
 import { formatPrice, formatSales } from '@/utils/format'
 import { goBack } from '@/utils/nav'
 
 const route = useRoute()
 const router = useRouter()
+const { showContact } = useContact()
 
 const goods = ref(null)
 const loading = ref(true)
@@ -24,6 +25,10 @@ onMounted(async () => {
   }
 })
 
+const manual = computed(() => goods.value?.deliverMode === 'manual')
+// 不能买的原因：已下架 / 已售罄（卡密商品库存为 0）
+const blocked = computed(() => (!goods.value?.onSale ? '已下架' : goods.value.stock === 0 ? '已售罄' : ''))
+
 const preview = (i) => showImagePreview({ images: goods.value.images, startPosition: i })
 const buy = () => router.push({ path: '/order/confirm', query: { goodsId: goods.value.id } })
 </script>
@@ -33,6 +38,9 @@ const buy = () => router.push({ path: '/order/confirm', query: { goodsId: goods.
     <van-nav-bar title="商品详情" left-arrow fixed placeholder @click-left="goBack(router)" />
 
     <template v-if="goods">
+      <van-notice-bar v-if="!goods.onSale" color="#ee0a24" background="#fff1f0" left-icon="warning-o" :scrollable="false">
+        该商品已下架，暂时不能购买
+      </van-notice-bar>
       <van-swipe class="gallery" :loop="false" @change="current = $event">
         <van-swipe-item v-for="(src, i) in goods.images" :key="i" @click="preview(i)">
           <img :src="src" :alt="goods.title" />
@@ -45,7 +53,7 @@ const buy = () => router.push({ path: '/order/confirm', query: { goodsId: goods.
       <div class="card">
         <div class="price-row">
           <span class="price big"><small>¥</small>{{ formatPrice(goods.price) }}</span>
-          <span class="origin">¥{{ formatPrice(goods.originPrice) }}</span>
+          <span v-if="goods.originPrice > goods.price" class="origin">¥{{ formatPrice(goods.originPrice) }}</span>
           <span class="sales">已售 {{ formatSales(goods.sales) }}</span>
         </div>
         <h1 class="title">{{ goods.title }}</h1>
@@ -55,8 +63,13 @@ const buy = () => router.push({ path: '/order/confirm', query: { goodsId: goods.
       </div>
 
       <van-cell-group inset>
-        <van-cell title="发货" value="付款后自动发货" />
-        <van-cell title="交付内容" :value="DELIVER_TYPE_TEXT[goods.deliverType]" />
+        <van-cell title="发货" :value="manual ? '付款后商家人工发货' : '付款后自动发货'" :label="manual ? goods.deliverTip : ''" />
+        <van-cell title="交付内容" :value="goods.deliverFields.join(' + ')" />
+        <van-cell v-if="goods.stock !== null" title="库存">
+          <template #value>
+            <span :class="{ 'stock-out': goods.stock === 0 }">{{ goods.stock === 0 ? '已售罄' : `${goods.stock} 件` }}</span>
+          </template>
+        </van-cell>
         <van-cell title="限购" :value="`每单最多 ${goods.limit} 件`" />
         <van-cell title="分类" :value="goods.categoryName" is-link :to="`/category?cid=${goods.categoryId}`" />
       </van-cell-group>
@@ -75,8 +88,8 @@ const buy = () => router.push({ path: '/order/confirm', query: { goodsId: goods.
 
       <van-action-bar safe-area-inset-bottom>
         <van-action-bar-icon icon="home-o" text="首页" to="/home" />
-        <van-action-bar-icon icon="service-o" text="客服" @click="showToast('演示版暂无客服')" />
-        <van-action-bar-button type="danger" text="立即购买" @click="buy" />
+        <van-action-bar-icon icon="service-o" text="客服" @click="showContact" />
+        <van-action-bar-button type="danger" :text="blocked || '立即购买'" :disabled="!!blocked" @click="buy" />
       </van-action-bar>
     </template>
 
@@ -147,6 +160,9 @@ const buy = () => router.push({ path: '/order/confirm', query: { goodsId: goods.
   font-size: 13px;
   line-height: 1.8;
   color: var(--text-2);
+}
+.stock-out {
+  color: var(--price);
 }
 .state {
   padding: 80px 0;

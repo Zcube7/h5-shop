@@ -1,0 +1,327 @@
+<script setup>
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Download, Search } from '@element-plus/icons-vue'
+import { VIP_NAMES } from '@/constants/vip'
+import { usersApi } from '../../api'
+import MeterBar from '../../components/MeterBar.vue'
+import StatTile from '../../components/StatTile.vue'
+import UserCell from '../../components/UserCell.vue'
+import VipTag from '../../components/VipTag.vue'
+import { useAdminStore } from '../../stores/admin'
+import { saveText } from '../../utils/file'
+import { ago, date, int, pct, yuan, yuanShort } from '../../utils/fmt'
+
+const DAY = 24 * 3600 * 1000
+const ACTIVITY = [
+  { value: 'active30', label: '近 30 天下过单' },
+  { value: 'silent30', label: '超过 30 天没下单' },
+  { value: 'never', label: '从未购买' },
+]
+const ACTIVITY_TEXT = Object.fromEntries(ACTIVITY.map((a) => [a.value, a.label]))
+
+const admin = useAdminStore()
+
+// ---------- 顶部指标 + VIP 分层 ----------
+const ov = ref(null)
+async function loadOverview() {
+  ov.value = await usersApi.overview().catch(() => ov.value)
+}
+
+/** 每档的门槛文字：普通 = 不到 VIP1 门槛；VIP3 = 达到门槛以上 */
+function tierRange(level) {
+  const t = ov.value?.thresholds || []
+  if (level === 0) return `累计不到 ${yuan(t[0])}`
+  if (level === t.length) return `累计 ${yuan(t[level - 1])} 起`
+  return `${yuan(t[level - 1])} ~ ${yuan(t[level])}`
+}
+
+// 等级高的排在上面
+const levels = computed(() => [...(ov.value?.levels || [])].reverse())
+
+// ---------- 用户列表 ----------
+const saved = { keyword: '', vip: '', active: '', status: '', range: null, orderBy: 'spent', order: 'desc', page: 1, size: 20 }
+const q = reactive(saved)
+const rows = ref([])
+const total = ref(0)
+const loading = ref(false)
+const exporting = ref(false)
+const listEl = ref(null)
+
+function filters() {
+  const [from, to] = q.range || []
+  return {
+    keyword: q.keyword,
+    vip: q.vip,
+    active: q.active,
+    status: q.status,
+    joinedFrom: from || '',
+    joinedTo: to ? Number(to) + DAY - 1 : '',
+    orderBy: q.orderBy,
+    order: q.order,
+  }
+}
+
+async function load() {
+  loading.value = true
+  try {
+    const res = await usersApi.list({ ...filters(), page: q.page, size: q.size })
+    rows.value = res.list
+    total.value = res.total
+  } catch {
+    /* 已提示 */
+  } finally {
+    loading.value = false
+  }
+}
+
+function search() {
+  q.page = 1
+  load()
+}
+
+function reset() {
+  Object.assign(q, { keyword: '', vip: '', active: '', status: '', range: null })
+  search()
+}
+
+function onSort({ prop, order }) {
+  q.orderBy = order ? prop : 'spent'
+  q.order = order === 'ascending' ? 'asc' : 'desc'
+  search()
+}
+
+/** 点 VIP 分层表的一行：列表只看这一档 */
+function pickLevel(row) {
+  q.vip = row.level
+  search()
+  listEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+async function exportCsv() {
+  exporting.value = true
+  try {
+    const { filename, text, count } = await usersApi.export(filters())
+    saveText(filename, text)
+    ElMessage.success(`已导出 ${count} 位用户`)
+  } catch {
+    /* 已提示 */
+  } finally {
+    exporting.value = false
+  }
+}
+
+onMounted(() => {
+  loadOverview()
+  load()
+})
+
+// 抽屉里改了状态 / 备注，或者订单变了：刷新
+watch(
+  () => admin.version,
+  () => {
+    loadOverview()
+    load()
+  },
+)
+</script>
+
+<template>
+  <div>
+    <div class="tiles">
+      <template v-if="ov">
+        <StatTile label="总用户" :value="int(ov.totalUsers)" hint="含从未下单的注册用户" />
+        <StatTile label="近 30 天新增" :value="int(ov.newUsers30)" hint="按注册时间" />
+        <StatTile label="付费用户" :value="int(ov.payingUsers)" hint="至少有 1 笔有效订单" />
+        <StatTile label="付费率" :value="pct(ov.payRate)" hint="付费用户 ÷ 总用户" />
+        <StatTile label="ARPPU" :value="yuanShort(ov.arppu)" hint="付费用户人均累计消费" />
+        <StatTile label="复购率" :value="pct(ov.repeatRate)" hint="买过 2 单以上的付费用户占比" />
+      </template>
+    </div>
+
+    <div v-if="ov" class="panel">
+      <h3 class="panel-title">
+        VIP 分层
+        <span class="extra muted">累计消费 = 实付 − 已退款 · 全部用户合计 {{ yuan(ov.totalSpent) }} · 点一行筛选下方列表</span>
+      </h3>
+      <el-table :data="levels" class="tier-table" @row-click="pickLevel">
+        <el-table-column label="等级" min-width="190">
+          <template #default="{ row }">
+            <div class="tier">
+              <VipTag :level="row.level" />
+              <span class="muted small">{{ tierRange(row.level) }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="人数" width="120" align="right">
+          <template #default="{ row }">
+            {{ int(row.users) }}<span class="muted small"> · {{ pct(ov.totalUsers ? row.users / ov.totalUsers : 0, 0) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="累计消费合计" width="140" align="right">
+          <template #default="{ row }"><span class="money">{{ yuan(row.spent) }}</span></template>
+        </el-table-column>
+        <el-table-column label="占总消费" min-width="170">
+          <template #default="{ row }">
+            <div class="share">
+              <MeterBar :ratio="row.share" :height="6" />
+              <span class="money">{{ pct(row.share) }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="人均消费" width="120" align="right">
+          <template #default="{ row }"><span class="money">{{ yuan(row.avg) }}</span></template>
+        </el-table-column>
+        <el-table-column label="近 30 天消费" width="130" align="right">
+          <template #default="{ row }"><span class="money">{{ yuan(row.spent30) }}</span></template>
+        </el-table-column>
+        <el-table-column label="近 30 天下单人数" width="140" align="right">
+          <template #default="{ row }">{{ int(row.buyers30) }}</template>
+        </el-table-column>
+      </el-table>
+    </div>
+
+    <div ref="listEl" class="panel">
+      <h3 class="panel-title">
+        用户列表
+        <span class="extra"><el-button :icon="Download" :loading="exporting" @click="exportCsv">导出 CSV</el-button></span>
+      </h3>
+      <div class="toolbar">
+        <el-input v-model="q.keyword" placeholder="昵称 / ID / 手机" clearable :prefix-icon="Search" style="width: 190px" @keyup.enter="search" @clear="search" />
+        <el-select v-model="q.vip" placeholder="VIP 等级" style="width: 120px" @change="search">
+          <el-option label="全部等级" value="" />
+          <el-option v-for="(n, i) in VIP_NAMES" :key="i" :label="n" :value="i" />
+        </el-select>
+        <el-select v-model="q.active" placeholder="活跃情况" style="width: 160px" @change="search">
+          <el-option label="全部活跃情况" value="" />
+          <el-option v-for="a in ACTIVITY" :key="a.value" :label="a.label" :value="a.value" />
+        </el-select>
+        <el-select v-model="q.status" placeholder="状态" style="width: 120px" @change="search">
+          <el-option label="全部状态" value="" />
+          <el-option label="正常" value="active" />
+          <el-option label="已限制下单" value="disabled" />
+        </el-select>
+        <el-date-picker
+          v-model="q.range"
+          type="daterange"
+          value-format="x"
+          range-separator="至"
+          start-placeholder="注册开始日期"
+          end-placeholder="结束日期"
+          style="width: 260px"
+          @change="search"
+        />
+        <el-button type="primary" plain @click="search">查询</el-button>
+        <el-button @click="reset">重置</el-button>
+      </div>
+
+      <el-table
+        v-loading="loading"
+        :data="rows"
+        row-key="id"
+        class="user-table"
+        :default-sort="{ prop: q.orderBy, order: q.order === 'asc' ? 'ascending' : 'descending' }"
+        @sort-change="onSort"
+        @row-click="(row) => admin.openUser(row.id)"
+      >
+        <el-table-column label="用户" min-width="250">
+          <template #default="{ row }">
+            <div class="who">
+              <UserCell :user="row" :size="30" />
+              <el-tag v-if="row.isMe" size="small" effect="plain">商城当前用户</el-tag>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="手机" width="130">
+          <template #default="{ row }"><span class="mono">{{ row.phone || '—' }}</span></template>
+        </el-table-column>
+        <el-table-column label="VIP" width="80">
+          <template #default="{ row }"><VipTag :level="row.vipLevel" /></template>
+        </el-table-column>
+        <el-table-column label="累计消费" prop="spent" width="130" align="right" sortable="custom" :sort-orders="['descending', 'ascending']">
+          <template #default="{ row }"><span class="money">{{ yuan(row.spent) }}</span></template>
+        </el-table-column>
+        <el-table-column label="有效订单" prop="orders" width="110" align="right" sortable="custom" :sort-orders="['descending', 'ascending']">
+          <template #default="{ row }">{{ int(row.spendCount) }}</template>
+        </el-table-column>
+        <el-table-column label="客单价" width="110" align="right">
+          <template #default="{ row }"><span class="money">{{ row.spendCount ? yuan(row.avg) : '—' }}</span></template>
+        </el-table-column>
+        <el-table-column label="最近下单" prop="lastAt" width="150" sortable="custom" :sort-orders="['descending', 'ascending']">
+          <template #default="{ row }">
+            <div>{{ ago(row.lastAt) }}</div>
+            <div class="muted small">{{ ACTIVITY_TEXT[row.activity] }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="注册时间" prop="joinedAt" width="130" sortable="custom" :sort-orders="['descending', 'ascending']">
+          <template #default="{ row }">{{ date(row.joinedAt) }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <span v-if="row.status === 'disabled'" class="disabled">已限制下单</span>
+            <span v-else class="muted">正常</span>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div class="pager">
+        <el-pagination
+          v-model:current-page="q.page"
+          v-model:page-size="q.size"
+          :total="total"
+          :page-sizes="[20, 50, 100]"
+          layout="total, sizes, prev, pager, next"
+          background
+          @current-change="load"
+          @size-change="search"
+        />
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 16px;
+  min-height: 98px;
+  margin-bottom: 16px;
+}
+@media (max-width: 1360px) {
+  .tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.small {
+  font-size: 12px;
+}
+.tier {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.share {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.share .money {
+  flex: none;
+  width: 48px;
+  text-align: right;
+}
+.tier-table :deep(.el-table__row),
+.user-table :deep(.el-table__row) {
+  cursor: pointer;
+}
+.who {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.disabled {
+  color: #dc3c3d;
+}
+</style>

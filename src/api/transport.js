@@ -1,0 +1,53 @@
+// 不带界面的请求层，商城和后台共用：假数据模式直接调假后端，否则发 HTTP。
+// 出错一律抛 ApiError；怎么提示（Vant 的 toast 还是 Element Plus 的消息）由各自的 request.js 决定。
+import { API_BASE, USE_MOCK } from '@/config'
+import { ApiError, ERR } from './errors'
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+let mockServer = null
+async function callMock(method, path, data, { token, delay }) {
+  if (!mockServer) {
+    const { getMockServer } = await import('@/mock/server.js')
+    mockServer = getMockServer()
+  }
+  await sleep(delay ?? 200 + Math.random() * 300) // 模拟网络延迟，让加载态能被看到
+  return mockServer.handle(method, path, data, { token })
+}
+
+// 真后端约定：GET 参数走 query，POST 走 JSON body；返回 { code: 0, data, message }；
+// 后台接口带 Authorization: Bearer <token>
+async function callHttp(method, path, data, { token }) {
+  let url = API_BASE + path
+  const init = { method, headers: {} }
+  if (token) init.headers.Authorization = `Bearer ${token}`
+  if (method === 'GET' && data) {
+    const qs = new URLSearchParams()
+    for (const [k, v] of Object.entries(data)) if (v !== undefined && v !== null && v !== '') qs.append(k, v)
+    const s = qs.toString()
+    if (s) url += `?${s}`
+  } else if (data) {
+    init.headers['Content-Type'] = 'application/json'
+    init.body = JSON.stringify(data)
+  }
+  let res
+  try {
+    res = await fetch(url, init)
+  } catch {
+    throw new ApiError(ERR.NETWORK, '网络异常，请稍后重试')
+  }
+  const body = await res.json().catch(() => null)
+  if (!res.ok || !body) throw new ApiError(res.status || ERR.NETWORK, body?.message || `请求失败（${res.status}）`)
+  if (body.code !== 0) throw new ApiError(body.code, body.message || '请求失败')
+  return body.data
+}
+
+/**
+ * @param {'GET'|'POST'} method
+ * @param {string} path
+ * @param {object} [data]
+ * @param {{token?: string, delay?: number}} [opts] token = 后台登录令牌；delay = 假数据模式的模拟延迟（毫秒）
+ */
+export function send(method, path, data, opts = {}) {
+  return USE_MOCK ? callMock(method, path, data, opts) : callHttp(method, path, data, opts)
+}

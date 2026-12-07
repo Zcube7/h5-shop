@@ -1,5 +1,4 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
-import { SHOP_NAME } from '@/config'
 import Home from '@/views/home/Home.vue'
 
 // meta.tabbar = 显示底部切换栏的一级页面
@@ -21,10 +20,6 @@ const router = createRouter({
   routes,
   // 二级页用整页滚动，进来时回到顶部；Tab 页有自己的滚动容器，由 useKeepScroll 负责
   scrollBehavior: () => ({ top: 0 }),
-})
-
-router.afterEach((to) => {
-  document.title = to.meta.title ? `${to.meta.title} - ${SHOP_NAME}` : SHOP_NAME
 })
 
 export default router

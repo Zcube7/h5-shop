@@ -1,0 +1,216 @@
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus, Search } from '@element-plus/icons-vue'
+import { DELIVER_MODE_TEXT } from '@/constants/order'
+import { categoriesApi, goodsApi } from '../../api'
+import { useAdminStore } from '../../stores/admin'
+import { int, yuan } from '../../utils/fmt'
+
+const route = useRoute()
+const router = useRouter()
+const admin = useAdminStore()
+
+// 筛选条件放在模块里：去编辑页再回来，筛选和页码还在
+const saved = { keyword: '', categoryId: '', status: '', mode: '', orderBy: '', order: '', page: 1, size: 20 }
+const q = reactive(saved)
+
+const rows = ref([])
+const total = ref(0)
+const loading = ref(false)
+const categories = ref([])
+const selected = ref([])
+
+async function load() {
+  loading.value = true
+  try {
+    const res = await goodsApi.list({ ...q })
+    rows.value = res.list
+    total.value = res.total
+  } catch {
+    /* 已提示 */
+  } finally {
+    loading.value = false
+  }
+}
+
+function search() {
+  q.page = 1
+  load()
+}
+
+onMounted(async () => {
+  // 从别的页面带筛选条件跳过来（分类页的商品数、概览的库存告急）
+  const keys = ['categoryId', 'status', 'mode', 'orderBy', 'order']
+  if (keys.some((k) => route.query[k])) {
+    q.keyword = ''
+    for (const k of keys) q[k] = String(route.query[k] || '')
+    q.page = 1
+    router.replace({ query: {} })
+  }
+  categories.value = await categoriesApi.list().catch(() => [])
+  load()
+})
+
+function onSort({ prop, order }) {
+  q.orderBy = order ? prop : ''
+  q.order = order === 'ascending' ? 'asc' : order === 'descending' ? 'desc' : ''
+  search()
+}
+
+async function toggle(row, on) {
+  try {
+    await goodsApi.setStatus([row.id], on ? 'on' : 'off')
+    row.status = on ? 'on' : 'off'
+    ElMessage.success(on ? '已上架' : '已下架')
+  } catch {
+    /* 已提示 */
+  }
+}
+
+async function batchStatus(status) {
+  const ids = selected.value.map((r) => r.id)
+  const { count } = await goodsApi.setStatus(ids, status)
+  ElMessage.success(`${status === 'on' ? '上架' : '下架'}了 ${count} 件`)
+  load()
+}
+
+async function remove(list) {
+  const ids = list.map((r) => r.id)
+  try {
+    await ElMessageBox.confirm(
+      `删除后商城不再显示${ids.length > 1 ? `这 ${ids.length} 件商品` : '这件商品'}，已有订单不受影响。确定删除吗？`,
+      '删除商品',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  const { count } = await goodsApi.remove(ids)
+  ElMessage.success(`已删除 ${count} 件`)
+  load()
+}
+
+const viewInShop = (id) => window.open(`./index.html#/goods/${id}`, '_blank')
+const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' : row.stock <= admin.lowStock ? 'low' : '')
+</script>
+
+<template>
+  <div class="panel">
+    <div class="toolbar">
+      <el-input v-model="q.keyword" placeholder="商品名 / 编号" clearable :prefix-icon="Search" style="width: 200px" @keyup.enter="search" @clear="search" />
+      <el-select v-model="q.categoryId" placeholder="全部分类" clearable style="width: 130px" @change="search">
+        <el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id" />
+      </el-select>
+      <el-select v-model="q.status" placeholder="全部状态" clearable style="width: 120px" @change="search">
+        <el-option label="在售" value="on" />
+        <el-option label="已下架" value="off" />
+        <el-option label="售罄" value="soldout" />
+      </el-select>
+      <el-select v-model="q.mode" placeholder="交付方式" clearable style="width: 120px" @change="search">
+        <el-option v-for="(t, k) in DELIVER_MODE_TEXT" :key="k" :label="t" :value="k" />
+      </el-select>
+      <el-button type="primary" plain @click="search">查询</el-button>
+      <span class="spacer" />
+      <template v-if="selected.length">
+        <span class="muted">已选 {{ selected.length }} 件</span>
+        <el-button @click="batchStatus('on')">上架</el-button>
+        <el-button @click="batchStatus('off')">下架</el-button>
+        <el-button type="danger" plain @click="remove(selected)">删除</el-button>
+      </template>
+      <el-button type="primary" :icon="Plus" @click="router.push('/goods/new')">新增商品</el-button>
+    </div>
+
+    <el-table
+      v-loading="loading"
+      :data="rows"
+      row-key="id"
+      :default-sort="q.orderBy ? { prop: q.orderBy, order: q.order === 'asc' ? 'ascending' : 'descending' } : undefined"
+      @selection-change="selected = $event"
+      @sort-change="onSort"
+    >
+      <el-table-column type="selection" width="42" />
+      <el-table-column label="商品" min-width="240">
+        <template #default="{ row }">
+          <div class="goods-cell">
+            <img :src="row.image.url" alt="" />
+            <div class="t">
+              <div class="ellipsis">{{ row.title }}</div>
+              <div class="muted">{{ row.id }}<template v-if="row.subtitle"> · {{ row.subtitle }}</template></div>
+            </div>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="分类" prop="categoryName" width="100" />
+      <el-table-column label="售价" prop="price" width="120" sortable="custom">
+        <template #default="{ row }">
+          <div class="money">{{ yuan(row.price) }}</div>
+          <div v-if="row.originPrice" class="muted money strike">{{ yuan(row.originPrice) }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column label="库存" prop="stock" width="100" sortable="custom">
+        <template #default="{ row }">
+          <span v-if="row.stock === null" class="muted">不限</span>
+          <span v-else :class="['stock', stockClass(row)]">{{ row.stock === 0 ? '售罄' : int(row.stock) }}</span>
+          <div v-if="row.locked" class="muted small">锁定 {{ row.locked }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column label="销量" prop="sales" width="90" sortable="custom">
+        <template #default="{ row }">{{ int(row.sales) }}</template>
+      </el-table-column>
+      <el-table-column label="排序" prop="sort" width="70" />
+      <el-table-column label="交付" width="90">
+        <template #default="{ row }">
+          <el-tag size="small" :type="row.deliverMode === 'manual' ? 'warning' : row.deliverMode === 'fixed' ? 'success' : 'primary'" effect="plain">
+            {{ DELIVER_MODE_TEXT[row.deliverMode] }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="上架" width="70">
+        <template #default="{ row }">
+          <el-switch :model-value="row.status === 'on'" size="small" @change="toggle(row, $event)" />
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="224" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="router.push(`/goods/${row.id}/edit`)">编辑</el-button>
+          <el-button v-if="row.deliverMode === 'card'" link type="primary" @click="router.push(`/goods/${row.id}/cards`)">卡密</el-button>
+          <el-button link @click="viewInShop(row.id)">商城查看</el-button>
+          <el-button link type="danger" @click="remove([row])">删除</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <div class="pager">
+      <el-pagination
+        v-model:current-page="q.page"
+        v-model:page-size="q.size"
+        :total="total"
+        :page-sizes="[20, 50, 100]"
+        layout="total, sizes, prev, pager, next"
+        background
+        @current-change="load"
+        @size-change="search"
+      />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.strike {
+  font-size: 12px;
+  text-decoration: line-through;
+}
+.stock.low {
+  font-weight: 600;
+  color: #ff7d00;
+}
+.stock.out {
+  font-weight: 600;
+  color: var(--price);
+}
+.small {
+  font-size: 12px;
+}
+</style>

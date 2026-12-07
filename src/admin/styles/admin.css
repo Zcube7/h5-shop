@@ -1,0 +1,114 @@
+/* 管理后台全局样式 */
+:root {
+  --admin-bg: #f3f4f6;
+  --admin-aside-w: 208px;
+  --admin-header-h: 56px;
+  --text-1: #1f2329;
+  --text-2: #4e5969;
+  --text-3: #86909c;
+  --price: #f53f3f;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  color: var(--text-1);
+  background: var(--admin-bg);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 页面里的白色区块 */
+.panel {
+  padding: 16px 20px;
+  background: #fff;
+  border-radius: 8px;
+}
+.panel + .panel {
+  margin-top: 16px;
+}
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.panel-title .extra {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: normal;
+}
+
+/* 列表页上方的筛选栏 */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+.toolbar .spacer {
+  flex: 1;
+}
+
+.muted {
+  color: var(--text-3);
+}
+.money {
+  font-variant-numeric: tabular-nums;
+}
+.price {
+  color: var(--price);
+}
+.mono {
+  font-family: Menlo, Consolas, monospace;
+}
+.nowrap {
+  white-space: nowrap;
+}
+.ellipsis {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 表格里的商品缩略图 + 标题 */
+.goods-cell {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+.goods-cell img {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: #f2f3f5;
+}
+.goods-cell .t {
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+/* 抽屉里的分组 */
+.drawer-section + .drawer-section {
+  margin-top: 22px;
+}
+.drawer-section h4 {
+  margin: 0 0 10px;
+  font-size: 14px;
+}

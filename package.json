@@ -10,6 +10,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@element-plus/icons-vue": "^2.3.2",
+    "echarts": "^6.1.0",
+    "element-plus": "^2.14.9",
     "pinia": "^4.1.0",
     "vant": "^4.10.2",
     "vue": "^3.5.45",

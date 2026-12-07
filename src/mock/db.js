@@ -1,5 +1,9 @@
-// 假数据的持久化：浏览器里存 localStorage，测试里用内存版
-const PREFIX = 'h5shop:'
+// 假数据的持久化：浏览器里存 localStorage，测试里用内存版。
+// 每个集合一个 key（h5shop:goods、h5shop:orders……）。每次请求都现读、不缓存，
+// 所以另一个标签页（商城 / 后台）改过的数据，下一次请求就能看到。
+import { ApiError, ERR } from '../api/errors.js'
+
+export const PREFIX = 'h5shop:'
 
 export function createMemoryStorage() {
   const map = new Map()
@@ -18,6 +22,9 @@ function storageKeys(storage) {
   return out
 }
 
+const isQuotaError = (e) =>
+  !!e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014)
+
 export function createDb(storage) {
   return {
     load(key, fallback) {
@@ -29,12 +36,30 @@ export function createDb(storage) {
       }
     },
     save(key, value) {
-      storage.setItem(PREFIX + key, JSON.stringify(value))
+      try {
+        storage.setItem(PREFIX + key, JSON.stringify(value))
+      } catch (e) {
+        if (isQuotaError(e)) {
+          throw new ApiError(ERR.STORAGE, '本地存储空间不足：请删掉一些上传的图片，或在后台「设置」里重置演示数据')
+        }
+        throw e
+      }
+    },
+    remove(key) {
+      storage.removeItem(PREFIX + key)
     },
     resetAll() {
       storageKeys(storage)
         .filter((k) => k && k.startsWith(PREFIX))
         .forEach((k) => storage.removeItem(k))
+    },
+    /** 本店数据占用的字符数（localStorage 按字符计，Chrome 上限约 500 万） */
+    usage() {
+      let chars = 0
+      for (const k of storageKeys(storage)) {
+        if (k && k.startsWith(PREFIX)) chars += k.length + (storage.getItem(k) || '').length
+      }
+      return chars
     },
   }
 }

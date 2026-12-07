@@ -1,0 +1,824 @@
+// 管理后台接口（路径都以 /admin 开头）。除了登录，都要带登录时拿到的 token，否则返回 401。
+import { ERR } from '../api/errors.js'
+import { STATUS_META } from '../constants/order.js'
+import { VIP_NAMES } from '../constants/vip.js'
+import { formatPrice, formatTime, maskPhone } from '../utils/format.js'
+import { CURRENT_USER_ID } from './demo.js'
+import { canRefund } from './orders.js'
+import { publicImage, resolveImage } from './placeholder.js'
+import { fakeCardValues } from './seed.js'
+import { bySort } from './shop.js'
+import {
+  activityOf,
+  cardStatsByGoods,
+  dashboardSummary,
+  EMPTY_SUMMARY,
+  summarizeByUser,
+  userSpendDetail,
+  usersOverview,
+  vipLevelOf,
+  vipProgress,
+} from './stats.js'
+import { ALNUM, DAY, fail, inRange, nextId, paginate, textLen, toCsv, toInt, trimStr } from './util.js'
+
+// 假数据模式的演示账号（登录页上有提示）。接真后端后，账号密码由服务端配置
+export const DEMO_ADMIN = { username: 'admin', password: 'admin123', name: '店主' }
+const SESSION_MS = 7 * DAY
+
+export const PUBLIC_ADMIN_ROUTES = new Set(['POST /admin/login'])
+
+export function checkAdmin(ctx, token) {
+  const t = ctx.now()
+  if (!token || !ctx.load('adminSessions').some((s) => s.token === token && s.expireAt > t)) {
+    fail(ERR.UNAUTHORIZED, '登录已过期，请重新登录')
+  }
+}
+
+const EMPTY_STATS = Object.freeze({ unused: 0, locked: 0, sold: 0, void: 0 })
+const CARD_SEPARATORS = { '----': '----', tab: '\t', comma: ',', space: ' ' }
+const MAX_DATA_URL = 2_000_000 // 单张上传图片（压缩后的 data URL）最多约 2MB 字符
+
+const ids = (v) => (Array.isArray(v) ? v.map(String) : [])
+const csvFile = (name, header, rows) => ({ filename: name, text: toCsv(header, rows), count: rows.length })
+const yuan = (cents) => formatPrice(cents)
+
+// ---------- 输入校验 ----------
+function readImage(img, what) {
+  if (!img || typeof img !== 'object') fail(ERR.BAD_REQUEST, `请上传${what}`)
+  const w = toInt(img.w)
+  const h = toInt(img.h)
+  if (!inRange(w, 1, 10000) || !inRange(h, 1, 10000)) fail(ERR.BAD_REQUEST, `${what}缺少宽高`)
+  if (img.ph && typeof img.ph === 'object') {
+    const hue = toInt(img.ph.hue)
+    if (!inRange(hue, 0, 359)) fail(ERR.BAD_REQUEST, '占位图颜色不对')
+    const ph = { hue, title: trimStr(img.ph.title).slice(0, 30), sub: trimStr(img.ph.sub).slice(0, 30) }
+    if (img.ph.mark) ph.mark = Array.from(trimStr(img.ph.mark)).slice(0, 1).join('')
+    if (img.ph.layout === 'banner') ph.layout = 'banner'
+    return { ph, w, h }
+  }
+  const url = String(img.url || '')
+  if (!/^(data:image\/|https?:\/\/|\/)/.test(url)) fail(ERR.BAD_REQUEST, `${what}地址不对`)
+  if (url.length > MAX_DATA_URL) fail(ERR.BAD_REQUEST, `${what}太大了，请换一张小一点的图`)
+  return { url, w, h }
+}
+
+function readLines(v, what, maxItems, maxLen) {
+  const list = (Array.isArray(v) ? v : String(v ?? '').split('\n')).map(trimStr).filter(Boolean)
+  if (list.length > maxItems) fail(ERR.BAD_REQUEST, `${what}最多 ${maxItems} 条`)
+  if (list.some((s) => textLen(s) > maxLen)) fail(ERR.BAD_REQUEST, `${what}每条最多 ${maxLen} 个字`)
+  return list
+}
+
+function readDeliver(dv) {
+  const mode = dv?.mode
+  if (!['card', 'fixed', 'manual'].includes(mode)) fail(ERR.BAD_REQUEST, '请选择交付方式')
+  const fields = (Array.isArray(dv.fields) ? dv.fields : []).map(trimStr).filter(Boolean)
+  const content = (Array.isArray(dv.content) ? dv.content : [])
+    .map((f) => ({ label: trimStr(f?.label), value: trimStr(f?.value) }))
+    .filter((f) => f.label || f.value)
+  const tip = trimStr(dv.tip)
+  if (fields.some((f) => textLen(f) > 8)) fail(ERR.BAD_REQUEST, '字段名最多 8 个字')
+  if (mode === 'card') {
+    if (!fields.length) fail(ERR.BAD_REQUEST, '请填写卡密的字段名，比如「兑换码」或「账号、密码」')
+    if (fields.length > 3) fail(ERR.BAD_REQUEST, '卡密最多 3 个字段')
+    return { mode, fields, content: [], tip: '' }
+  }
+  if (mode === 'fixed') {
+    if (!content.length) fail(ERR.BAD_REQUEST, '请填写交付内容')
+    if (content.length > 5) fail(ERR.BAD_REQUEST, '交付内容最多 5 项')
+    for (const f of content) {
+      if (!f.label || !f.value) fail(ERR.BAD_REQUEST, '交付内容的名称和内容都要填写')
+      if (textLen(f.label) > 8) fail(ERR.BAD_REQUEST, '交付内容的名称最多 8 个字')
+      if (textLen(f.value) > 500) fail(ERR.BAD_REQUEST, '交付内容最多 500 个字')
+    }
+    return { mode, fields: [], content, tip: '' }
+  }
+  if (fields.length > 3) fail(ERR.BAD_REQUEST, '最多 3 个字段')
+  if (textLen(tip) > 30) fail(ERR.BAD_REQUEST, '发货说明最多 30 个字')
+  return { mode, fields, content: [], tip }
+}
+
+function readGoodsInput(d, categories) {
+  const title = trimStr(d.title)
+  if (!title) fail(ERR.BAD_REQUEST, '请填写商品标题')
+  if (textLen(title) > 30) fail(ERR.BAD_REQUEST, '标题最多 30 个字')
+  const subtitle = trimStr(d.subtitle)
+  if (textLen(subtitle) > 20) fail(ERR.BAD_REQUEST, '副标题最多 20 个字')
+  if (!categories.some((c) => c.id === d.categoryId)) fail(ERR.BAD_REQUEST, '请选择分类')
+  const tags = (Array.isArray(d.tags) ? d.tags : []).map(trimStr).filter(Boolean)
+  if (tags.length > 3) fail(ERR.BAD_REQUEST, '标签最多 3 个')
+  if (tags.some((s) => textLen(s) > 10)) fail(ERR.BAD_REQUEST, '每个标签最多 10 个字')
+  const price = toInt(d.price)
+  if (!inRange(price, 1, 9999999)) fail(ERR.BAD_REQUEST, '售价需在 0.01 ~ 99999.99 元之间')
+  const originPrice = d.originPrice ? toInt(d.originPrice) : 0
+  if (!inRange(originPrice, 0, 9999999)) fail(ERR.BAD_REQUEST, '划线价不对')
+  if (originPrice && originPrice <= price) fail(ERR.BAD_REQUEST, '划线价要高于售价；不需要可以留空')
+  const limit = toInt(d.limit)
+  if (!inRange(limit, 1, 99)) fail(ERR.BAD_REQUEST, '每单限购需在 1 ~ 99 之间')
+  const sort = d.sort === undefined || d.sort === '' ? 0 : toInt(d.sort)
+  if (!inRange(sort, -99999, 99999)) fail(ERR.BAD_REQUEST, '排序值需在 -99999 ~ 99999 之间')
+  const images = Array.isArray(d.images) ? d.images : []
+  if (images.length > 6) fail(ERR.BAD_REQUEST, '详情图最多 6 张')
+  return {
+    title,
+    subtitle,
+    categoryId: d.categoryId,
+    tags,
+    price,
+    originPrice,
+    limit,
+    sort,
+    status: d.status === 'off' ? 'off' : 'on',
+    image: readImage(d.image, '封面图'),
+    images: images.map((img) => readImage(img, '详情图')),
+    description: readLines(d.description, '商品说明', 10, 300),
+    notice: readLines(d.notice, '购买须知', 10, 100),
+    deliver: readDeliver(d.deliver),
+  }
+}
+
+function readSettings(patch, current) {
+  const s = { ...current }
+  if ('shopName' in patch) {
+    s.shopName = trimStr(patch.shopName)
+    if (!s.shopName) fail(ERR.BAD_REQUEST, '请填写店铺名称')
+    if (textLen(s.shopName) > 12) fail(ERR.BAD_REQUEST, '店铺名称最多 12 个字')
+  }
+  if ('contact' in patch) {
+    s.contact = trimStr(patch.contact)
+    if (textLen(s.contact) > 50) fail(ERR.BAD_REQUEST, '客服联系方式最多 50 个字')
+  }
+  if ('notice' in patch) {
+    s.notice = trimStr(patch.notice)
+    if (textLen(s.notice) > 100) fail(ERR.BAD_REQUEST, '首页公告最多 100 个字')
+  }
+  if ('payTimeoutMin' in patch) {
+    s.payTimeoutMin = toInt(patch.payTimeoutMin)
+    if (!inRange(s.payTimeoutMin, 5, 120)) fail(ERR.BAD_REQUEST, '付款时限需在 5 ~ 120 分钟之间')
+  }
+  if ('refundEnabled' in patch) s.refundEnabled = !!patch.refundEnabled
+  if ('refundDays' in patch) {
+    s.refundDays = toInt(patch.refundDays)
+    if (!inRange(s.refundDays, 1, 90)) fail(ERR.BAD_REQUEST, '退款期限需在 1 ~ 90 天之间')
+  }
+  if ('lowStock' in patch) {
+    s.lowStock = toInt(patch.lowStock)
+    if (!inRange(s.lowStock, 0, 999)) fail(ERR.BAD_REQUEST, '库存告急阈值需在 0 ~ 999 之间')
+  }
+  if ('vipThresholds' in patch) {
+    const v = Array.isArray(patch.vipThresholds) ? patch.vipThresholds.map(toInt) : []
+    if (v.length !== 3 || !v.every((n) => inRange(n, 1, 99999999))) fail(ERR.BAD_REQUEST, '请填写三档 VIP 门槛（0.01 ~ 999999.99 元）')
+    if (!(v[0] < v[1] && v[1] < v[2])) fail(ERR.BAD_REQUEST, 'VIP 门槛要一档比一档高')
+    s.vipThresholds = v
+  }
+  return s
+}
+
+// ---------- 卡密导入 ----------
+/** 解析粘贴的卡密：一行一条；多字段按分隔符拆开。返回有效、重复、格式错误三类 */
+export function parseCards(text, fieldCount, existingKeys, sep = 'auto') {
+  const valid = []
+  const duplicates = []
+  const errors = []
+  const seen = new Set(existingKeys)
+  String(text ?? '')
+    .split(/\r?\n/)
+    .forEach((raw, i) => {
+      const line = raw.trim()
+      if (!line) return
+      let parts = [line]
+      if (fieldCount > 1) {
+        const s =
+          sep !== 'auto'
+            ? CARD_SEPARATORS[sep]
+            : line.includes('----')
+              ? '----'
+              : line.includes('\t')
+                ? '\t'
+                : line.includes(',')
+                  ? ','
+                  : ' '
+        parts = (s === ' ' ? line.split(/\s+/) : line.split(s)).map((p) => p.trim())
+      }
+      if (parts.length !== fieldCount) {
+        errors.push({ line: i + 1, text: line, reason: `应该有 ${fieldCount} 个字段，这行有 ${parts.length} 个` })
+        return
+      }
+      if (parts.some((p) => !p)) {
+        errors.push({ line: i + 1, text: line, reason: '有空字段' })
+        return
+      }
+      if (parts.some((p) => textLen(p) > 200)) {
+        errors.push({ line: i + 1, text: line, reason: '单个字段最多 200 个字' })
+        return
+      }
+      const key = parts.join('\u0001')
+      if (seen.has(key)) {
+        duplicates.push({ line: i + 1, text: line })
+        return
+      }
+      seen.add(key)
+      valid.push(parts)
+    })
+  return { valid, duplicates, errors }
+}
+
+export function adminRoutes(ctx, svc) {
+  const { now } = ctx
+
+  // ---------- 通用查询 ----------
+  const liveGoods = () => ctx.load('goods').filter((g) => !g.deleted)
+
+  function findGoods(goods, id) {
+    const g = goods.find((x) => x.id === id && !x.deleted)
+    if (!g) fail(ERR.NOT_FOUND, '商品不存在')
+    return g
+  }
+
+  function findOrder(orders, id) {
+    const o = orders.find((x) => x.id === id)
+    if (!o) fail(ERR.NOT_FOUND, '订单不存在')
+    return o
+  }
+
+  function findUser(users, id) {
+    const u = users.find((x) => x.id === id)
+    if (!u) fail(ERR.NOT_FOUND, '用户不存在')
+    return u
+  }
+
+  const categoryNames = () => new Map(ctx.load('categories').map((c) => [c.id, c.name]))
+
+  function goodsRow(g, stats, catNames) {
+    const s = stats.get(g.id) || EMPTY_STATS
+    return {
+      id: g.id,
+      title: g.title,
+      subtitle: g.subtitle,
+      categoryId: g.categoryId,
+      categoryName: catNames.get(g.categoryId) || '已删除的分类',
+      price: g.price,
+      originPrice: g.originPrice,
+      sales: g.sales,
+      sort: g.sort,
+      status: g.status,
+      image: publicImage(g.image),
+      deliverMode: g.deliver.mode,
+      stock: g.deliver.mode === 'card' ? s.unused : null,
+      locked: s.locked,
+      updatedAt: g.updatedAt,
+    }
+  }
+
+  function goodsDetail(g) {
+    const stats = cardStatsByGoods(ctx.load('cards').filter((c) => c.goodsId === g.id)).get(g.id) || EMPTY_STATS
+    return { ...g, image: resolveImage(g.image), images: g.images.map(resolveImage), cardStats: { ...stats } }
+  }
+
+  // 买家信息（带 VIP 等级）
+  function buyerInfo(users, sums, thresholds) {
+    const byId = new Map(users.map((u) => [u.id, u]))
+    return (userId) => {
+      const u = byId.get(userId)
+      const spent = (sums.get(userId) || EMPTY_SUMMARY).spent
+      return {
+        id: userId,
+        nickname: u?.nickname || '已注销用户',
+        avatarColor: u?.avatarColor || '#909399',
+        status: u?.status || 'active',
+        vipLevel: vipLevelOf(spent, thresholds),
+      }
+    }
+  }
+
+  function orderView(o, buyer, settings) {
+    return { ...o, goods: { ...o.goods, image: publicImage(o.goods.image) }, buyer: buyer(o.userId), canRefund: canRefund(o, settings, now()) }
+  }
+
+  function orderDetail(id) {
+    const orders = ctx.load('orders')
+    const settings = ctx.settings()
+    const o = findOrder(orders, id)
+    return orderView(o, buyerInfo(ctx.load('users'), summarizeByUser(orders), settings.vipThresholds), settings)
+  }
+
+  function filterOrders(orders, users, d) {
+    const nick = new Map(users.map((u) => [u.id, u.nickname.toLowerCase()]))
+    const kw = trimStr(d.keyword).toLowerCase()
+    const buyer = trimStr(d.buyer).toLowerCase()
+    const from = toInt(d.from) || 0
+    const to = toInt(d.to) || Infinity
+    return orders
+      .filter(
+        (o) =>
+          (!d.status || d.status === 'all' || o.status === d.status) &&
+          (!d.userId || o.userId === d.userId) &&
+          (!kw || o.id.includes(kw) || o.goods.title.toLowerCase().includes(kw)) &&
+          (!buyer || o.userId.includes(buyer) || (nick.get(o.userId) || '').includes(buyer)) &&
+          o.createdAt >= from &&
+          o.createdAt <= to,
+      )
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  // 用户行：资料 + 消费汇总 + VIP
+  function userRows(d = {}) {
+    const users = ctx.load('users')
+    const sums = summarizeByUser(ctx.load('orders'))
+    const { vipThresholds } = ctx.settings()
+    const t = now()
+    const kw = trimStr(d.keyword).toLowerCase()
+    const vip = d.vip === '' || d.vip === undefined || d.vip === null ? null : toInt(d.vip)
+    const joinedFrom = toInt(d.joinedFrom) || 0
+    const joinedTo = toInt(d.joinedTo) || Infinity
+    const rows = users
+      .map((u) => {
+        const s = sums.get(u.id) || EMPTY_SUMMARY
+        return {
+          user: u,
+          sum: s,
+          vipLevel: vipLevelOf(s.spent, vipThresholds),
+          activity: activityOf(s, t),
+          avg: s.spendCount ? Math.round(s.spent / s.spendCount) : 0,
+        }
+      })
+      .filter(
+        (r) =>
+          (!kw || r.user.id.includes(kw) || r.user.nickname.toLowerCase().includes(kw) || (r.user.phone || '').includes(kw)) &&
+          (vip === null || r.vipLevel === vip) &&
+          (!d.active || r.activity === d.active) &&
+          (!d.status || r.user.status === d.status) &&
+          r.user.joinedAt >= joinedFrom &&
+          r.user.joinedAt <= joinedTo,
+      )
+    const keyOf = {
+      spent: (r) => r.sum.spent,
+      orders: (r) => r.sum.spendCount,
+      lastAt: (r) => r.sum.lastAt ?? -1,
+      joinedAt: (r) => r.user.joinedAt,
+    }
+    const key = keyOf[d.orderBy] || keyOf.spent
+    const dir = d.order === 'asc' ? 1 : -1
+    rows.sort((a, b) => (key(a) - key(b)) * dir || a.user.id.localeCompare(b.user.id))
+    return rows
+  }
+
+  // ---------- 路由 ----------
+  return {
+    // ===== 登录 =====
+    'POST /admin/login': ({ username, password }) => {
+      if (trimStr(username) !== DEMO_ADMIN.username || String(password ?? '') !== DEMO_ADMIN.password) {
+        fail(ERR.BAD_REQUEST, '账号或密码错误')
+      }
+      const t = now()
+      const token = ctx.randStr(32, ALNUM)
+      const sessions = ctx.load('adminSessions').filter((s) => s.expireAt > t).slice(-9)
+      sessions.push({ token, expireAt: t + SESSION_MS })
+      ctx.save('adminSessions', sessions)
+      return { token, expireAt: t + SESSION_MS, name: DEMO_ADMIN.name }
+    },
+
+    'POST /admin/logout': (d, meta) => {
+      ctx.save('adminSessions', ctx.load('adminSessions').filter((s) => s.token !== meta.token))
+      return true
+    },
+
+    'GET /admin/me': () => ({ username: DEMO_ADMIN.username, name: DEMO_ADMIN.name }),
+
+    // ===== 概览 =====
+    'GET /admin/dashboard': ({ days }) =>
+      dashboardSummary({
+        orders: ctx.load('orders'),
+        users: ctx.load('users'),
+        goods: ctx.load('goods'),
+        cards: ctx.load('cards'),
+        settings: ctx.settings(),
+        now: now(),
+        days: toInt(days) === 30 ? 30 : 7,
+      }),
+
+    // ===== 商品 =====
+    // status：on | off | soldout（卡密卖完）；mode：card | fixed | manual
+    // orderBy：sort | price | sales | stock | updatedAt；order：asc | desc
+    'GET /admin/goods/list': (d) => {
+      const stats = cardStatsByGoods(ctx.load('cards'))
+      const catNames = categoryNames()
+      const kw = trimStr(d.keyword).toLowerCase()
+      let rows = liveGoods()
+        .filter(
+          (g) =>
+            (!kw || g.id.toLowerCase().includes(kw) || g.title.toLowerCase().includes(kw)) &&
+            (!d.categoryId || g.categoryId === d.categoryId) &&
+            (!d.mode || g.deliver.mode === d.mode),
+        )
+        .map((g) => goodsRow(g, stats, catNames))
+      if (d.status === 'on' || d.status === 'off') rows = rows.filter((r) => r.status === d.status)
+      if (d.status === 'soldout') rows = rows.filter((r) => r.stock === 0)
+      const dir = d.order === 'asc' ? 1 : -1
+      const key = { price: 'price', sales: 'sales', stock: 'stock', updatedAt: 'updatedAt' }[d.orderBy]
+      rows.sort(key ? (a, b) => ((a[key] ?? Infinity) - (b[key] ?? Infinity)) * dir || a.id.localeCompare(b.id) : bySort)
+      return paginate(rows, d.page, d.size, 100)
+    },
+
+    'GET /admin/goods/detail': ({ id }) => goodsDetail(findGoods(ctx.load('goods'), id)),
+
+    'POST /admin/goods/save': (d) => {
+      const goods = ctx.load('goods')
+      const existing = d.id ? findGoods(goods, d.id) : null
+      const input = readGoodsInput(d, ctx.load('categories'))
+      // 还有可售 / 锁定的卡密时，不能改卡密字段的个数（旧卡密的格式就对不上了）
+      if (existing?.deliver.mode === 'card' && input.deliver.mode === 'card' && existing.deliver.fields.length !== input.deliver.fields.length) {
+        const busy = ctx.load('cards').some((c) => c.goodsId === existing.id && (c.status === 'unused' || c.status === 'locked'))
+        if (busy) fail(ERR.STATE, '这件商品还有可售卡密，不能改卡密字段的个数；可以先在卡密库存里作废或删除')
+      }
+      const t = now()
+      let g = existing
+      if (g) Object.assign(g, input, { updatedAt: t })
+      else {
+        g = { id: nextId(goods, 'g', 3), ...input, sales: 0, deleted: false, createdAt: t, updatedAt: t }
+        goods.push(g)
+      }
+      ctx.save('goods', goods)
+      return goodsDetail(g)
+    },
+
+    'POST /admin/goods/status': ({ ids: list, status }) => {
+      if (status !== 'on' && status !== 'off') fail(ERR.BAD_REQUEST, '状态不对')
+      const want = new Set(ids(list))
+      const goods = ctx.load('goods')
+      let count = 0
+      for (const g of goods) {
+        if (want.has(g.id) && !g.deleted && g.status !== status) {
+          g.status = status
+          g.updatedAt = now()
+          count += 1
+        }
+      }
+      ctx.save('goods', goods)
+      return { count }
+    },
+
+    // 删除只是商城看不到了（软删除）；历史订单里的商品快照不受影响
+    'POST /admin/goods/delete': ({ ids: list }) => {
+      const want = new Set(ids(list))
+      const goods = ctx.load('goods')
+      let count = 0
+      for (const g of goods) {
+        if (want.has(g.id) && !g.deleted) {
+          g.deleted = true
+          g.status = 'off'
+          g.updatedAt = now()
+          count += 1
+        }
+      }
+      ctx.save('goods', goods)
+      return { count }
+    },
+
+    // ===== 卡密 =====
+    'GET /admin/cards/list': ({ goodsId, status, keyword, page, size }) => {
+      const g = findGoods(ctx.load('goods'), goodsId)
+      const all = ctx.load('cards').filter((c) => c.goodsId === g.id)
+      const stats = cardStatsByGoods(all).get(g.id) || EMPTY_STATS
+      const kw = trimStr(keyword).toLowerCase()
+      const rows = all
+        .filter((c) => (!status || c.status === status) && (!kw || c.values.some((v) => v.toLowerCase().includes(kw)) || c.orderId.includes(kw)))
+        .reverse() // 最近导入的在前
+      return {
+        goods: { id: g.id, title: g.title, deliverMode: g.deliver.mode, fields: g.deliver.fields, status: g.status },
+        stats: { ...stats },
+        ...paginate(rows, page, size, 100),
+      }
+    },
+
+    'POST /admin/cards/preview': ({ goodsId, text, sep }) => {
+      const g = findGoods(ctx.load('goods'), goodsId)
+      if (g.deliver.mode !== 'card') fail(ERR.STATE, '这件商品不是卡密发货')
+      const keys = ctx.load('cards').filter((c) => c.goodsId === g.id).map((c) => c.values.join('\u0001'))
+      const r = parseCards(text, g.deliver.fields.length, keys, sep)
+      return { validCount: r.valid.length, sample: r.valid.slice(0, 5), duplicates: r.duplicates.slice(0, 50), duplicateCount: r.duplicates.length, errors: r.errors.slice(0, 50), errorCount: r.errors.length }
+    },
+
+    'POST /admin/cards/import': ({ goodsId, text, sep }) => {
+      const g = findGoods(ctx.load('goods'), goodsId)
+      if (g.deliver.mode !== 'card') fail(ERR.STATE, '这件商品不是卡密发货')
+      const cards = ctx.load('cards')
+      const keys = cards.filter((c) => c.goodsId === g.id).map((c) => c.values.join('\u0001'))
+      const r = parseCards(text, g.deliver.fields.length, keys, sep)
+      if (!r.valid.length) fail(ERR.BAD_REQUEST, '没有可导入的卡密')
+      if (r.valid.length > 2000) fail(ERR.BAD_REQUEST, '一次最多导入 2000 条')
+      const t = now()
+      for (const values of r.valid) {
+        cards.push({ id: `k${ctx.randStr(10, ALNUM)}`, goodsId: g.id, values, status: 'unused', orderId: '', createdAt: t, soldAt: null })
+      }
+      ctx.save('cards', cards)
+      return { added: r.valid.length, duplicateCount: r.duplicates.length, errorCount: r.errors.length }
+    },
+
+    // 假数据模式：一键生成测试卡密
+    'POST /admin/cards/generate': ({ goodsId, count = 20 }) => {
+      const g = findGoods(ctx.load('goods'), goodsId)
+      if (g.deliver.mode !== 'card') fail(ERR.STATE, '这件商品不是卡密发货')
+      const n = toInt(count)
+      if (!inRange(n, 1, 200)) fail(ERR.BAD_REQUEST, '一次生成 1 ~ 200 条')
+      const cards = ctx.load('cards')
+      const t = now()
+      for (let i = 0; i < n; i++) {
+        cards.push({ id: `k${ctx.randStr(10, ALNUM)}`, goodsId: g.id, values: fakeCardValues(g.deliver.fields, ctx.randStr), status: 'unused', orderId: '', createdAt: t, soldAt: null })
+      }
+      ctx.save('cards', cards)
+      return { added: n }
+    },
+
+    // 作废：只对可售的卡密生效
+    'POST /admin/cards/void': ({ ids: list }) => {
+      const want = new Set(ids(list))
+      const cards = ctx.load('cards')
+      let count = 0
+      for (const c of cards) {
+        if (want.has(c.id) && c.status === 'unused') {
+          c.status = 'void'
+          count += 1
+        }
+      }
+      ctx.save('cards', cards)
+      return { count }
+    },
+
+    // 删除：只能删可售和作废的；已售、锁定中的和订单绑着，不能删
+    'POST /admin/cards/delete': ({ ids: list }) => {
+      const want = new Set(ids(list))
+      const cards = ctx.load('cards')
+      const keep = cards.filter((c) => !(want.has(c.id) && (c.status === 'unused' || c.status === 'void')))
+      ctx.save('cards', keep)
+      return { count: cards.length - keep.length }
+    },
+
+    'GET /admin/cards/export': ({ goodsId, status = 'unused' }) => {
+      const g = findGoods(ctx.load('goods'), goodsId)
+      const rows = ctx
+        .load('cards')
+        .filter((c) => c.goodsId === g.id && (!status || c.status === status))
+        .map((c) => [...c.values, { unused: '可售', locked: '锁定中', sold: '已售', void: '作废' }[c.status], c.orderId, formatTime(c.createdAt)])
+      return csvFile(`卡密_${g.id}.csv`, [...g.deliver.fields, '状态', '订单号', '导入时间'], rows)
+    },
+
+    // ===== 分类 =====
+    'GET /admin/categories': () => {
+      const goods = liveGoods()
+      return ctx.load('categories').map((c) => ({
+        ...c,
+        goodsCount: goods.filter((g) => g.categoryId === c.id).length,
+        onSaleCount: goods.filter((g) => g.categoryId === c.id && g.status === 'on').length,
+      }))
+    },
+
+    'POST /admin/categories/save': ({ id, name, visible = true }) => {
+      const cats = ctx.load('categories')
+      const n = trimStr(name)
+      if (!n) fail(ERR.BAD_REQUEST, '请填写分类名称')
+      if (textLen(n) > 8) fail(ERR.BAD_REQUEST, '分类名称最多 8 个字')
+      if (cats.some((c) => c.name === n && c.id !== id)) fail(ERR.BAD_REQUEST, '已经有同名的分类了')
+      let c = id ? cats.find((x) => x.id === id) : null
+      if (id && !c) fail(ERR.NOT_FOUND, '分类不存在')
+      if (c) Object.assign(c, { name: n, visible: !!visible })
+      else {
+        c = { id: nextId(cats, 'c'), name: n, hue: Math.floor(ctx.random() * 360), visible: !!visible }
+        cats.push(c)
+      }
+      ctx.save('categories', cats)
+      return c
+    },
+
+    'POST /admin/categories/move': ({ id, dir }) => {
+      const cats = ctx.load('categories')
+      const i = cats.findIndex((c) => c.id === id)
+      if (i < 0) fail(ERR.NOT_FOUND, '分类不存在')
+      const j = i + (toInt(dir) < 0 ? -1 : 1)
+      if (j >= 0 && j < cats.length) [cats[i], cats[j]] = [cats[j], cats[i]]
+      ctx.save('categories', cats)
+      return true
+    },
+
+    'POST /admin/categories/delete': ({ id }) => {
+      const cats = ctx.load('categories')
+      if (!cats.some((c) => c.id === id)) fail(ERR.NOT_FOUND, '分类不存在')
+      const n = liveGoods().filter((g) => g.categoryId === id).length
+      if (n) fail(ERR.STATE, `分类下还有 ${n} 件商品，请先移到别的分类或删除`)
+      ctx.save('categories', cats.filter((c) => c.id !== id))
+      return true
+    },
+
+    // ===== Banner =====
+    'GET /admin/banners': () => {
+      const goods = ctx.load('goods')
+      const cats = ctx.load('categories')
+      return ctx.load('banners').map((b) => {
+        let linkText = '不跳转'
+        let linkWarn = ''
+        if (b.link?.type === 'goods') {
+          const g = goods.find((x) => x.id === b.link.id)
+          linkText = g ? `商品：${g.title}` : `商品 ${b.link.id}`
+          if (!g || g.deleted) linkWarn = '商品已删除'
+          else if (g.status !== 'on') linkWarn = '商品已下架'
+        } else if (b.link?.type === 'category') {
+          const c = cats.find((x) => x.id === b.link.id)
+          linkText = c ? `分类：${c.name}` : `分类 ${b.link.id}`
+          if (!c) linkWarn = '分类已删除'
+          else if (!c.visible) linkWarn = '分类已隐藏'
+        }
+        return { ...b, image: resolveImage(b.image), linkText, linkWarn }
+      })
+    },
+
+    'POST /admin/banners/save': ({ id, title, image, link, visible = true }) => {
+      const banners = ctx.load('banners')
+      const t = trimStr(title)
+      if (!t) fail(ERR.BAD_REQUEST, '请填写标题')
+      if (textLen(t) > 20) fail(ERR.BAD_REQUEST, '标题最多 20 个字')
+      const img = readImage(image, 'Banner 图片')
+      const type = link?.type || 'none'
+      let lk = { type: 'none', id: '' }
+      if (type === 'goods') {
+        findGoods(ctx.load('goods'), link.id)
+        lk = { type, id: link.id }
+      } else if (type === 'category') {
+        if (!ctx.load('categories').some((c) => c.id === link.id)) fail(ERR.BAD_REQUEST, '请选择要跳转的分类')
+        lk = { type, id: link.id }
+      } else if (type !== 'none') fail(ERR.BAD_REQUEST, '跳转方式不对')
+      let b = id ? banners.find((x) => x.id === id) : null
+      if (id && !b) fail(ERR.NOT_FOUND, 'Banner 不存在')
+      if (b) Object.assign(b, { title: t, image: img, link: lk, visible: !!visible })
+      else {
+        b = { id: nextId(banners, 'b'), title: t, image: img, link: lk, visible: !!visible }
+        banners.push(b)
+      }
+      ctx.save('banners', banners)
+      return { ...b, image: resolveImage(b.image) }
+    },
+
+    'POST /admin/banners/move': ({ id, dir }) => {
+      const banners = ctx.load('banners')
+      const i = banners.findIndex((b) => b.id === id)
+      if (i < 0) fail(ERR.NOT_FOUND, 'Banner 不存在')
+      const j = i + (toInt(dir) < 0 ? -1 : 1)
+      if (j >= 0 && j < banners.length) [banners[i], banners[j]] = [banners[j], banners[i]]
+      ctx.save('banners', banners)
+      return true
+    },
+
+    'POST /admin/banners/delete': ({ id }) => {
+      const banners = ctx.load('banners')
+      if (!banners.some((b) => b.id === id)) fail(ERR.NOT_FOUND, 'Banner 不存在')
+      ctx.save('banners', banners.filter((b) => b.id !== id))
+      return true
+    },
+
+    // ===== 订单 =====
+    // 筛选：status、keyword（订单号 / 商品名）、buyer（买家 ID / 昵称）、userId、from / to（下单时间）
+    'GET /admin/orders/list': (d) => {
+      const orders = ctx.load('orders')
+      const users = ctx.load('users')
+      const settings = ctx.settings()
+      const buyer = buyerInfo(users, summarizeByUser(orders), settings.vipThresholds)
+      const res = paginate(filterOrders(orders, users, d), d.page, d.size, 100)
+      return { ...res, list: res.list.map((o) => orderView(o, buyer, settings)) }
+    },
+
+    'GET /admin/orders/counts': () => {
+      const counts = { all: 0, pending: 0, delivering: 0, completed: 0, refunding: 0, refunded: 0, cancelled: 0 }
+      for (const o of ctx.load('orders')) {
+        counts.all += 1
+        counts[o.status] += 1
+      }
+      return counts
+    },
+
+    'GET /admin/orders/detail': ({ id }) => orderDetail(id),
+
+    'GET /admin/orders/export': (d) => {
+      const users = ctx.load('users')
+      const nick = new Map(users.map((u) => [u.id, u.nickname]))
+      const rows = filterOrders(ctx.load('orders'), users, d).map((o) => [
+        o.id,
+        STATUS_META[o.status]?.text || o.status,
+        o.goods.title,
+        yuan(o.goods.price),
+        o.quantity,
+        yuan(o.amount),
+        o.userId,
+        nick.get(o.userId) || '',
+        formatTime(o.createdAt),
+        formatTime(o.paidAt),
+        formatTime(o.refundedAt),
+        o.remark,
+        o.adminRemark,
+      ])
+      return csvFile('订单.csv', ['订单号', '状态', '商品', '单价', '数量', '实付', '买家ID', '买家昵称', '下单时间', '付款时间', '退款时间', '买家留言', '后台备注'], rows)
+    },
+
+    // 订单操作都返回操作后的订单详情（和 GET /admin/orders/detail 一样）
+    'POST /admin/orders/cancel': ({ orderId, reason }) => orderDetail(svc.adminCancel(orderId, reason).id),
+    'POST /admin/orders/deliver': ({ orderId, groups, fromStock }) => orderDetail(svc.adminDeliver(orderId, { groups, fromStock }).id),
+    'POST /admin/orders/refund': ({ orderId, reason }) => orderDetail(svc.adminRefund(orderId, reason).id),
+    'POST /admin/orders/review': ({ orderId, approve, reason }) => orderDetail(svc.reviewRefund(orderId, !!approve, reason).id),
+    'POST /admin/orders/remark': ({ orderId, remark }) => orderDetail(svc.adminRemark(orderId, remark).id),
+
+    // ===== 用户 =====
+    'GET /admin/users/overview': () => usersOverview(ctx.load('users'), ctx.load('orders'), ctx.settings().vipThresholds, now()),
+
+    // 筛选：keyword（昵称 / ID / 手机）、vip（0~3）、active（active30 | silent30 | never）、status、joinedFrom / joinedTo
+    // 排序：orderBy = spent | orders | lastAt | joinedAt，order = asc | desc
+    'GET /admin/users/list': (d) => {
+      const res = paginate(userRows(d), d.page, d.size, 100)
+      return {
+        ...res,
+        list: res.list.map((r) => ({
+          id: r.user.id,
+          nickname: r.user.nickname,
+          avatarColor: r.user.avatarColor,
+          phone: maskPhone(r.user.phone),
+          status: r.user.status,
+          joinedAt: r.user.joinedAt,
+          vipLevel: r.vipLevel,
+          spent: r.sum.spent,
+          spendCount: r.sum.spendCount,
+          avg: r.avg,
+          lastAt: r.sum.lastAt,
+          activity: r.activity,
+          isMe: r.user.id === CURRENT_USER_ID,
+        })),
+      }
+    },
+
+    'GET /admin/users/detail': ({ id }) => {
+      const users = ctx.load('users')
+      const u = findUser(users, id)
+      const mine = ctx.load('orders').filter((o) => o.userId === u.id)
+      const s = summarizeByUser(mine).get(u.id) || EMPTY_SUMMARY
+      const t = now()
+      return {
+        ...u,
+        isMe: u.id === CURRENT_USER_ID,
+        vip: vipProgress(s.spent, ctx.settings().vipThresholds),
+        summary: { ...s, avg: s.spendCount ? Math.round(s.spent / s.spendCount) : 0, orderCount: mine.length },
+        activity: activityOf(s, t),
+        ...userSpendDetail(mine, ctx.load('categories'), t),
+      }
+    },
+
+    'GET /admin/users/export': (d) => {
+      const rows = userRows(d).map((r) => [
+        r.user.id,
+        r.user.nickname,
+        r.user.phone,
+        r.user.email,
+        VIP_NAMES[r.vipLevel],
+        yuan(r.sum.spent),
+        r.sum.spendCount,
+        yuan(r.avg),
+        r.sum.refundCount,
+        formatTime(r.sum.firstAt),
+        formatTime(r.sum.lastAt),
+        formatTime(r.user.joinedAt),
+        r.user.status === 'disabled' ? '禁止下单' : '正常',
+        r.user.adminRemark,
+      ])
+      return csvFile('用户.csv', ['用户ID', '昵称', '手机', '邮箱', 'VIP', '累计消费', '有效订单', '客单价', '退款次数', '首次下单', '最近下单', '注册时间', '状态', '后台备注'], rows)
+    },
+
+    'POST /admin/users/status': ({ id, status }) => {
+      if (status !== 'active' && status !== 'disabled') fail(ERR.BAD_REQUEST, '状态不对')
+      const users = ctx.load('users')
+      const u = findUser(users, id)
+      u.status = status
+      ctx.save('users', users)
+      return { id: u.id, status: u.status }
+    },
+
+    'POST /admin/users/remark': ({ id, remark }) => {
+      const r = trimStr(remark)
+      if (textLen(r) > 200) fail(ERR.BAD_REQUEST, '备注最多 200 个字')
+      const users = ctx.load('users')
+      const u = findUser(users, id)
+      u.adminRemark = r
+      ctx.save('users', users)
+      return { id: u.id, adminRemark: u.adminRemark }
+    },
+
+    // ===== 设置 =====
+    'GET /admin/settings': () => ({ ...ctx.settings(), storageChars: ctx.db.usage() }),
+
+    'POST /admin/settings': (patch) => {
+      const s = readSettings(patch, ctx.settings())
+      ctx.save('settings', s)
+      return { ...s, storageChars: ctx.db.usage() }
+    },
+
+    // 假数据模式：恢复全部初始演示数据（商城和后台一起，登录也会失效）
+    'POST /admin/dev/reset': () => {
+      ctx.db.resetAll()
+      return true
+    },
+  }
+}

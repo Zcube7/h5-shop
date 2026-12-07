@@ -59,3 +59,20 @@ export function placeholder({ w, h, hue, title, sub = '', mark = '', layout = 'c
   parts.push('</svg>')
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(parts.join(''))}`
 }
+
+/**
+ * 图片在存储里的两种样子：
+ * - 上传的图：{ url, w, h }
+ * - 占位图：{ ph: { hue, title, sub, mark, layout }, w, h }，只存参数，返回数据时再生成 SVG 地址，省本地存储空间
+ * 返回带 url 的副本（占位图保留 ph，后台编辑时还能接着改）。
+ */
+export function resolveImage(img) {
+  if (!img) return null
+  return img.ph ? { ...img, url: placeholder({ ...img.ph, w: img.w, h: img.h }) } : { ...img }
+}
+
+/** 给商城的图片只要 { url, w, h } */
+export function publicImage(img) {
+  const r = resolveImage(img)
+  return r ? { url: r.url || '', w: r.w || 1, h: r.h || 1 } : { url: '', w: 1, h: 1 }
+}

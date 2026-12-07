@@ -10,6 +10,7 @@ const emit = defineEmits(['changed'])
 const actions = useOrderActions()
 const meta = computed(() => STATUS_META[props.order.status])
 const can = (a) => STATUS_ACTIONS[props.order.status].includes(a)
+const canRefund = computed(() => can('refund') && props.order.canRefund)
 
 async function run(fn) {
   const updated = await fn(props.order)
@@ -28,6 +29,8 @@ async function run(fn) {
       <div class="info">
         <div class="title ellipsis-2">{{ order.goods.title }}</div>
         <div class="muted">¥{{ formatPrice(order.goods.price) }} × {{ order.quantity }}</div>
+        <div v-if="order.status === 'delivering'" class="hint">等待商家发货</div>
+        <div v-else-if="order.status === 'refunding'" class="hint">退款审核中</div>
       </div>
     </div>
     <div class="sum">
@@ -36,7 +39,8 @@ async function run(fn) {
     <div class="btns" @click.stop>
       <van-button v-if="can('cancel')" size="small" round @click="run(actions.cancel)">取消订单</van-button>
       <van-button v-if="can('pay')" size="small" round type="primary" @click="actions.pay(order)">去支付</van-button>
-      <van-button v-if="can('refund')" size="small" round @click="run(actions.refund)">申请退款</van-button>
+      <van-button v-if="canRefund" size="small" round @click="run(actions.refund)">申请退款</van-button>
+      <van-button v-if="can('refundCancel')" size="small" round @click="run(actions.refundCancel)">撤销申请</van-button>
       <van-button v-if="order.status === 'completed'" size="small" round type="primary" plain @click="actions.view(order)">
         查看交付
       </van-button>
@@ -84,6 +88,11 @@ async function run(fn) {
 .info .muted {
   margin-top: 6px;
   font-size: 12px;
+}
+.hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #ff976a;
 }
 .sum {
   margin-top: 8px;

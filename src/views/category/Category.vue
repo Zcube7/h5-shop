@@ -13,6 +13,7 @@ const scrollEl = ref(null)
 const { resetScroll } = useKeepScroll(scrollEl)
 
 const categories = ref([])
+const loaded = ref(false)
 const activeCid = ref('')
 const activeIndex = computed({
   get: () => Math.max(0, categories.value.findIndex((c) => c.id === activeCid.value)),
@@ -25,14 +26,20 @@ function select(cid) {
   activeCid.value = cid
   resetScroll()
   // 把当前分类写进地址，刷新或分享链接时还停在这个分类
-  if (route.query.cid !== cid) router.replace({ path: '/category', query: { cid } })
+  if (route.name === 'Category' && route.query.cid !== cid) router.replace({ path: '/category', query: { cid } })
 }
 
-onMounted(async () => {
-  categories.value = await getCategories().catch(() => [])
-  const fromQuery = categories.value.find((c) => c.id === route.query.cid)
-  select((fromQuery || categories.value[0])?.id)
-})
+// 地址里的分类不存在（被隐藏或删除）就退回第一个分类
+const pick = (cid) => (categories.value.some((c) => c.id === cid) ? cid : categories.value[0]?.id)
+
+async function loadCategories() {
+  const list = await getCategories().catch(() => null)
+  if (list) categories.value = list
+  loaded.value = true
+  if (!categories.value.length) activeCid.value = ''
+  select(pick(route.query.cid || activeCid.value))
+}
+onMounted(loadCategories)
 
 // 从别的页面带 ?cid= 跳进来（比如首页 banner、详情页的分类）时切过去。
 // 页面被缓存时这个 watch 仍在跑，所以只在当前就是分类页时响应；
@@ -40,13 +47,22 @@ onMounted(async () => {
 watch(
   () => route.query.cid,
   (cid) => {
-    if (route.name === 'Category' && cid && categories.value.length) select(cid)
+    if (route.name === 'Category' && cid && categories.value.length) select(pick(cid))
   },
 )
 
-// 点底部 Tab 回来时地址不带 cid，补上当前分类，刷新页面后还停在这里
-onActivated(() => {
-  if (activeCid.value && !route.query.cid) router.replace({ path: '/category', query: { cid: activeCid.value } })
+// 点底部 Tab 回来时：重新拿分类（后台可能改了顺序、隐藏了分类）；
+// 地址不带 cid 就补上当前分类，刷新页面后还停在这里
+let firstShow = true
+onActivated(async () => {
+  if (firstShow) {
+    firstShow = false
+    return
+  }
+  await loadCategories()
+  if (route.name === 'Category' && activeCid.value && !route.query.cid) {
+    router.replace({ path: '/category', query: { cid: activeCid.value } })
+  }
 })
 
 const fetchFeed = (page) => getGoodsFeed({ categoryId: activeCid.value, page, size: 10 }, { silent: true })
@@ -61,6 +77,7 @@ const fetchFeed = (page) => getGoodsFeed({ categoryId: activeCid.value, page, si
     <div ref="scrollEl" class="main">
       <div class="main-head">{{ activeName }}</div>
       <WaterfallList v-if="activeCid" :fetcher="fetchFeed" :reset-key="activeCid" />
+      <van-empty v-else-if="loaded" description="暂无分类" />
     </div>
   </div>
 </template>

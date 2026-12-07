@@ -5,14 +5,20 @@ import { showConfirmDialog, showToast } from 'vant'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { getOrderCounts } from '@/api/order'
 import { resetMockData } from '@/api/user'
+import { useContact } from '@/composables/useContact'
 import { USE_MOCK } from '@/config'
+import { VIP_COLORS } from '@/constants/vip'
+import { useShopStore } from '@/stores/shop'
 import { useUserStore } from '@/stores/user'
-import { maskPhone } from '@/utils/format'
+import { formatPrice, maskPhone } from '@/utils/format'
 
 const router = useRouter()
 const user = useUserStore()
+const shop = useShopStore()
+const { showContact } = useContact()
 const profile = computed(() => user.profile)
-const counts = ref({ all: 0, pending: 0, completed: 0, refunded: 0 })
+const vip = computed(() => profile.value?.vip)
+const counts = ref({ all: 0, pending: 0, delivering: 0, completed: 0, refunding: 0, aftersale: 0 })
 
 async function refresh() {
   const [, c] = await Promise.all([user.fetch().catch(() => null), getOrderCounts().catch(() => null)])
@@ -24,14 +30,20 @@ const badge = (n) => (n > 0 ? n : undefined)
 
 async function onReset() {
   try {
-    await showConfirmDialog({ title: '重置模拟数据', message: '会清空本机保存的所有订单和个人信息，确定吗？' })
+    await showConfirmDialog({
+      title: '重置演示数据',
+      message: '会恢复全部初始演示数据：你的订单和个人信息、后台改过的商品和设置都会还原，确定吗？',
+    })
   } catch {
     return
   }
   await resetMockData()
-  await refresh()
+  await Promise.all([refresh(), shop.fetch()])
   showToast('已重置')
 }
+
+// 管理后台是同一个项目里的另一个页面（admin.html），和商城共用本机的假数据
+const openAdmin = () => window.open('./admin.html', '_blank')
 </script>
 
 <template>
@@ -44,6 +56,11 @@ async function onReset() {
           ID {{ profile?.id }} · {{ profile?.phone ? maskPhone(profile.phone) : '未绑定手机' }}
         </div>
         <div v-if="profile?.bio" class="bio">{{ profile.bio }}</div>
+        <div v-if="vip" class="vip">
+          <span class="vip-chip" :style="{ color: VIP_COLORS[vip.level] }">{{ vip.name }}</span>
+          <span v-if="vip.nextLevel">再消费 ¥{{ formatPrice(vip.need) }} 升 {{ vip.nextName }}</span>
+          <span v-else>已是最高等级</span>
+        </div>
       </div>
       <van-icon name="arrow" class="arrow" />
     </div>
@@ -53,21 +70,26 @@ async function onReset() {
         <span class="card-title">我的订单</span>
         <span class="all" @click="router.push('/orders')">全部订单 <van-icon name="arrow" /></span>
       </div>
-      <van-grid :border="false" :column-num="3">
+      <van-grid :border="false" :column-num="4">
         <van-grid-item icon="pending-payment" text="待付款" :badge="badge(counts.pending)" to="/orders?status=pending" />
+        <van-grid-item icon="logistics" text="待发货" :badge="badge(counts.delivering)" to="/orders?status=delivering" />
         <van-grid-item icon="passed" text="已完成" to="/orders?status=completed" />
-        <van-grid-item icon="after-sale" text="已退款" to="/orders?status=refunded" />
+        <van-grid-item icon="after-sale" text="退款售后" :badge="badge(counts.refunding)" to="/orders?status=aftersale" />
       </van-grid>
     </div>
 
     <van-cell-group inset class="menu">
       <van-cell title="个人信息" icon="contact-o" is-link to="/mine/profile" />
       <van-cell title="全部订单" icon="orders-o" is-link :value="`${counts.all} 单`" to="/orders" />
-      <van-cell title="联系客服" icon="service-o" is-link @click="showToast('演示版暂无客服')" />
-      <van-cell v-if="USE_MOCK" title="重置模拟数据" icon="replay" is-link @click="onReset" />
+      <van-cell title="联系客服" icon="service-o" is-link @click="showContact" />
     </van-cell-group>
 
-    <p class="foot">演示版 v0.1 · 数据只保存在本机浏览器</p>
+    <van-cell-group v-if="USE_MOCK" inset class="menu">
+      <van-cell title="管理后台（演示）" icon="setting-o" label="账号 admin，密码 admin123" is-link @click="openAdmin" />
+      <van-cell title="重置演示数据" icon="replay" is-link @click="onReset" />
+    </van-cell-group>
+
+    <p class="foot">演示版 v0.2 · 数据只保存在本机浏览器</p>
   </div>
 </template>
 
@@ -100,6 +122,20 @@ async function onReset() {
   white-space: nowrap;
   text-overflow: ellipsis;
   opacity: 0.88;
+}
+.vip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.vip-chip {
+  padding: 0 6px;
+  font-weight: 700;
+  line-height: 18px;
+  background: #fff;
+  border-radius: 9px;
 }
 .arrow {
   opacity: 0.8;

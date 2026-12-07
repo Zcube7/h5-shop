@@ -1,0 +1,169 @@
+// 商城（H5）接口。字段形状就是一份能跑的接口说明，换真后端时照着实现即可。
+import { ERR } from '../api/errors.js'
+import { deliverTag, tabMatches } from '../constants/order.js'
+import { AVATAR_COLORS } from '../constants/user.js'
+import { CURRENT_USER_ID } from './demo.js'
+import { canRefund } from './orders.js'
+import { publicImage } from './placeholder.js'
+import { cardStatsByGoods, summarizeByUser, EMPTY_SUMMARY, vipProgress } from './stats.js'
+import { fail, paginate, textLen, trimStr } from './util.js'
+
+/** 商品按排序值从大到小，一样大按编号 */
+export const bySort = (a, b) => b.sort - a.sort || a.id.localeCompare(b.id)
+
+/** 交付内容的字段名：卡密 / 人工发货看 fields，固定内容看 content 的名称 */
+export const deliverLabels = (g) => (g.deliver.mode === 'fixed' ? g.deliver.content.map((f) => f.label) : g.deliver.fields)
+
+export function shopRoutes(ctx, svc) {
+  const uidOf = (meta) => meta?.userId || CURRENT_USER_ID
+
+  const stockOf = (g, stats) => (g.deliver.mode === 'card' ? stats.get(g.id)?.unused || 0 : null)
+
+  // 商品卡片（瀑布流）
+  const toCard = (g, stats) => ({
+    id: g.id,
+    categoryId: g.categoryId,
+    title: g.title,
+    subtitle: g.subtitle,
+    price: g.price,
+    originPrice: g.originPrice,
+    sales: g.sales,
+    tags: [deliverTag(g.deliver.mode), ...g.tags],
+    image: publicImage(g.image),
+    deliverMode: g.deliver.mode,
+    stock: stockOf(g, stats), // null = 不限
+  })
+
+  // 给买家看的订单：去掉卡密编号、后台备注，加上「现在能不能申请退款」
+  function toUserOrder(o) {
+    const { cardIds, adminRemark, ...rest } = o
+    return { ...rest, goods: { ...o.goods, image: publicImage(o.goods.image) }, canRefund: canRefund(o, ctx.settings(), ctx.now()) }
+  }
+
+  const myOrders = (meta) => ctx.load('orders').filter((o) => o.userId === uidOf(meta))
+
+  function findMe(meta) {
+    const me = ctx.load('users').find((u) => u.id === uidOf(meta))
+    if (!me) fail(ERR.NOT_FOUND, '用户不存在')
+    return me
+  }
+
+  function profileOf(me) {
+    const sum = summarizeByUser(ctx.load('orders').filter((o) => o.userId === me.id)).get(me.id) || EMPTY_SUMMARY
+    const { id, nickname, avatarColor, phone, email, bio, joinedAt } = me
+    return { id, nickname, avatarColor, phone, email, bio, joinedAt, vip: vipProgress(sum.spent, ctx.settings().vipThresholds) }
+  }
+
+  function validateProfile(p) {
+    const nickname = trimStr(p.nickname)
+    if (!nickname) fail(ERR.BAD_REQUEST, '昵称不能为空')
+    if (textLen(nickname) > 12) fail(ERR.BAD_REQUEST, '昵称最多 12 个字')
+    if (p.phone && !/^1\d{10}$/.test(p.phone)) fail(ERR.BAD_REQUEST, '手机号格式不正确')
+    if (p.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)) fail(ERR.BAD_REQUEST, '邮箱格式不正确')
+    if (p.bio && textLen(p.bio) > 50) fail(ERR.BAD_REQUEST, '个性签名最多 50 个字')
+    if (p.avatarColor && !AVATAR_COLORS.includes(p.avatarColor)) fail(ERR.BAD_REQUEST, '头像颜色不可用')
+    return { ...p, nickname }
+  }
+
+  return {
+    'GET /shop/info': () => {
+      const s = ctx.settings()
+      return { shopName: s.shopName, contact: s.contact, notice: s.notice, refundEnabled: s.refundEnabled, refundDays: s.refundDays }
+    },
+
+    'GET /banners': () =>
+      ctx
+        .load('banners')
+        .filter((b) => b.visible)
+        .map((b) => ({ id: b.id, title: b.title, image: publicImage(b.image).url, link: b.link })),
+
+    'GET /categories': () =>
+      ctx
+        .load('categories')
+        .filter((c) => c.visible)
+        .map((c) => ({ id: c.id, name: c.name })),
+
+    'GET /goods/feed': ({ categoryId, page = 1, size = 10 }) => {
+      const source = ctx
+        .load('goods')
+        .filter((g) => !g.deleted && g.status === 'on' && (!categoryId || g.categoryId === categoryId))
+        .sort(bySort)
+      const stats = cardStatsByGoods(ctx.load('cards'))
+      const res = paginate(source, page, size)
+      return { ...res, list: res.list.map((g) => toCard(g, stats)) }
+    },
+
+    'GET /goods/detail': ({ id }) => {
+      const g = ctx.load('goods').find((x) => x.id === id && !x.deleted)
+      if (!g) fail(ERR.NOT_FOUND, '商品不存在或已下架')
+      const cat = ctx.load('categories').find((c) => c.id === g.categoryId)
+      const stats = cardStatsByGoods(ctx.load('cards'))
+      return {
+        ...toCard(g, stats),
+        categoryName: cat?.name || '',
+        onSale: g.status === 'on',
+        limit: g.limit,
+        deliverTip: g.deliver.mode === 'manual' ? g.deliver.tip : '',
+        deliverFields: deliverLabels(g),
+        images: [g.image, ...g.images].map((img) => publicImage(img).url),
+        description: g.description,
+        notice: g.notice,
+      }
+    },
+
+    'POST /orders/create': (d, meta) => toUserOrder(svc.createOrder(uidOf(meta), d)),
+
+    // 模拟「支付渠道扣款成功 + 支付回调」
+    'POST /orders/pay': ({ orderId }, meta) => toUserOrder(svc.pay(uidOf(meta), orderId)),
+
+    'POST /orders/cancel': ({ orderId }, meta) => toUserOrder(svc.cancel(uidOf(meta), orderId)),
+
+    'POST /orders/refund': ({ orderId, reason = '' }, meta) => toUserOrder(svc.requestRefund(uidOf(meta), orderId, reason)),
+
+    'POST /orders/refund-cancel': ({ orderId }, meta) => toUserOrder(svc.cancelRefund(uidOf(meta), orderId)),
+
+    // status：all | pending | delivering | completed | refunding | refunded | cancelled | aftersale（退款中 + 已退款）
+    'GET /orders/list': ({ status = 'all', page = 1, size = 10 }, meta) => {
+      const source = myOrders(meta)
+        .filter((o) => tabMatches(status, o.status))
+        .sort((a, b) => b.createdAt - a.createdAt)
+      const res = paginate(source, page, size)
+      return { ...res, list: res.list.map(toUserOrder) }
+    },
+
+    'GET /orders/detail': ({ id }, meta) => {
+      const o = myOrders(meta).find((x) => x.id === id)
+      if (!o) fail(ERR.NOT_FOUND, '订单不存在')
+      return toUserOrder(o)
+    },
+
+    'GET /orders/counts': (d, meta) => {
+      const counts = { all: 0, pending: 0, delivering: 0, completed: 0, refunding: 0, refunded: 0, cancelled: 0, aftersale: 0 }
+      for (const o of myOrders(meta)) {
+        counts.all += 1
+        counts[o.status] += 1
+        if (tabMatches('aftersale', o.status)) counts.aftersale += 1
+      }
+      return counts
+    },
+
+    'GET /user/profile': (d, meta) => profileOf(findMe(meta)),
+
+    'POST /user/profile': (patch, meta) => {
+      const users = ctx.load('users')
+      const me = users.find((u) => u.id === uidOf(meta))
+      if (!me) fail(ERR.NOT_FOUND, '用户不存在')
+      const merged = { ...me }
+      for (const k of ['nickname', 'avatarColor', 'phone', 'email', 'bio']) if (k in patch) merged[k] = patch[k]
+      Object.assign(me, validateProfile(merged)) // id、注册时间、状态都不在可改字段里
+      ctx.save('users', users)
+      return profileOf(me)
+    },
+
+    // 开发辅助：恢复全部初始演示数据（商城和后台一起）
+    'POST /dev/reset': () => {
+      ctx.db.resetAll()
+      return true
+    },
+  }
+}
