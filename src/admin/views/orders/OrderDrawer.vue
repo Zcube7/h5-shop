@@ -173,6 +173,14 @@ async function reject() {
 // ---------- 发货 ----------
 const dlg = reactive({ open: false, canStock: false, stock: 0, fromStock: false, groups: [] })
 
+// 抽屉关了或换了订单（比如按浏览器返回键换了页面），发货弹窗跟着关，不然它会留在别的页面上
+watch(
+  () => admin.orderId,
+  () => {
+    dlg.open = false
+  },
+)
+
 async function openDeliver() {
   const o = order.value
   // 字段名按商品当前的设置预填（商品删了就给一个通用的）
@@ -252,7 +260,7 @@ async function openBuyer() {
             <img :src="order.goods.image.url" alt="" />
             <div class="t">
               <div class="ellipsis">{{ order.goods.title }}</div>
-              <div class="muted">
+              <div class="muted meta">
                 {{ yuan(order.goods.price) }} × {{ order.quantity }} · {{ DELIVER_MODE_TEXT[order.goods.deliverMode] }} · {{ order.goods.id }}
               </div>
             </div>
@@ -378,8 +386,14 @@ async function openBuyer() {
   font-weight: 600;
   color: var(--text-1);
 }
+/* 抽屉默认字号是 16px，正文统一成 14px，次要信息 12px */
 .body {
   min-height: 300px;
+  font-size: 14px;
+}
+.meta {
+  margin-top: 2px;
+  font-size: 12px;
 }
 .status-box {
   padding: 12px 14px;

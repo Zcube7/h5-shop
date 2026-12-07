@@ -180,10 +180,10 @@ const viewInShop = () => window.open(`./index.html#/goods/${id.value}`, '_blank'
       <div class="panel">
         <h3 class="panel-title">基本信息</h3>
         <el-form-item label="标题" prop="title">
-          <el-input v-model="form.title" maxlength="30" show-word-limit placeholder="比如：视频会员 · 年卡" />
+          <el-input v-model="form.title" maxlength="30" show-word-limit placeholder="比如：视频会员 · 年卡" style="max-width: 520px" />
         </el-form-item>
         <el-form-item label="副标题">
-          <el-input v-model="form.subtitle" maxlength="20" show-word-limit placeholder="选填，显示在商品卡片上" />
+          <el-input v-model="form.subtitle" maxlength="20" show-word-limit placeholder="选填，显示在商品卡片上" style="max-width: 520px" />
         </el-form-item>
         <el-form-item label="分类" prop="categoryId">
           <el-select v-model="form.categoryId" placeholder="选择分类" style="width: 220px">
@@ -288,10 +288,10 @@ const viewInShop = () => window.open(`./index.html#/goods/${id.value}`, '_blank'
       <div class="panel">
         <h3 class="panel-title">详情</h3>
         <el-form-item label="商品说明">
-          <el-input v-model="form.descText" type="textarea" :rows="4" placeholder="一行一段" />
+          <el-input v-model="form.descText" type="textarea" :rows="4" placeholder="一行一段" style="max-width: 720px" />
         </el-form-item>
         <el-form-item label="购买须知">
-          <el-input v-model="form.noticeText" type="textarea" :rows="3" placeholder="一行一条" />
+          <el-input v-model="form.noticeText" type="textarea" :rows="3" placeholder="一行一条" style="max-width: 720px" />
         </el-form-item>
       </div>
     </el-form>

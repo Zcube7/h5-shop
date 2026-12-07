@@ -181,12 +181,18 @@ async function doImport() {
         <el-table-column type="selection" width="42" :selectable="(r) => r.status === 'unused' || r.status === 'void'" />
         <el-table-column v-for="(f, i) in goods?.fields || []" :key="f" :label="f" min-width="180">
           <template #default="{ row }">
-            <span class="mono">{{ shown(row) ? row.values[i] : mask(row.values[i]) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column width="60">
-          <template #default="{ row }">
-            <el-button v-if="!reveal" link :icon="revealed.has(row.id) ? Hide : View" @click="toggleOne(row)" />
+            <span class="code">
+              <span class="mono">{{ shown(row) ? row.values[i] : mask(row.values[i]) }}</span>
+              <!-- 单条查看的小眼睛紧跟在最后一个字段后面，不单占一列（单占一列时离卡密太远） -->
+              <el-tooltip v-if="!reveal && i === goods.fields.length - 1" :content="revealed.has(row.id) ? '打码' : '查看'" placement="top">
+                <el-button
+                  link
+                  :icon="revealed.has(row.id) ? Hide : View"
+                  :aria-label="revealed.has(row.id) ? '打码' : '查看'"
+                  @click="toggleOne(row)"
+                />
+              </el-tooltip>
+            </span>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="90">
@@ -311,6 +317,11 @@ async function doImport() {
 }
 .alert {
   margin-top: 12px;
+}
+.code {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
 }
 .desc {
   margin: 0 0 10px;

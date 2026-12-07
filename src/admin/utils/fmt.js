@@ -15,6 +15,9 @@ export function yuanShort(cents) {
 
 export const int = (n) => intFmt.format(Number(n) || 0)
 
+/** 门槛这类金额：整元不写小数（¥2,000），有零头照常写（¥99.50） */
+export const yuanTrim = (cents) => ((Number(cents) || 0) % 100 === 0 ? `¥${intFmt.format((Number(cents) || 0) / 100)}` : yuan(cents))
+
 /** 0.7531 → '75.3%' */
 export const pct = (x, digits = 1) => `${((Number(x) || 0) * 100).toFixed(digits)}%`
 

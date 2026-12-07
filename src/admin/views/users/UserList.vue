@@ -10,7 +10,7 @@ import UserCell from '../../components/UserCell.vue'
 import VipTag from '../../components/VipTag.vue'
 import { useAdminStore } from '../../stores/admin'
 import { saveText } from '../../utils/file'
-import { ago, date, int, pct, yuan, yuanShort } from '../../utils/fmt'
+import { ago, date, int, pct, yuan, yuanShort, yuanTrim } from '../../utils/fmt'
 
 const DAY = 24 * 3600 * 1000
 const ACTIVITY = [
@@ -31,9 +31,9 @@ async function loadOverview() {
 /** 每档的门槛文字：普通 = 不到 VIP1 门槛；VIP3 = 达到门槛以上 */
 function tierRange(level) {
   const t = ov.value?.thresholds || []
-  if (level === 0) return `累计不到 ${yuan(t[0])}`
-  if (level === t.length) return `累计 ${yuan(t[level - 1])} 起`
-  return `${yuan(t[level - 1])} ~ ${yuan(t[level])}`
+  if (level === 0) return `累计不到 ${yuanTrim(t[0])}`
+  if (level === t.length) return `累计 ${yuanTrim(t[level - 1])} 起`
+  return `${yuanTrim(t[level - 1])} ~ ${yuanTrim(t[level])}`
 }
 
 // 等级高的排在上面
@@ -135,7 +135,7 @@ watch(
         <StatTile label="付费用户" :value="int(ov.payingUsers)" hint="至少有 1 笔有效订单" />
         <StatTile label="付费率" :value="pct(ov.payRate)" hint="付费用户 ÷ 总用户" />
         <StatTile label="ARPPU" :value="yuanShort(ov.arppu)" hint="付费用户人均累计消费" />
-        <StatTile label="复购率" :value="pct(ov.repeatRate)" hint="买过 2 单以上的付费用户占比" />
+        <StatTile label="复购率" :value="pct(ov.repeatRate)" hint="买过 2 单以上 ÷ 付费用户" />
       </template>
     </div>
 
@@ -145,7 +145,7 @@ watch(
         <span class="extra muted">累计消费 = 实付 − 已退款 · 全部用户合计 {{ yuan(ov.totalSpent) }} · 点一行筛选下方列表</span>
       </h3>
       <el-table :data="levels" class="tier-table" @row-click="pickLevel">
-        <el-table-column label="等级" min-width="190">
+        <el-table-column label="等级" min-width="200">
           <template #default="{ row }">
             <div class="tier">
               <VipTag :level="row.level" />
@@ -153,15 +153,15 @@ watch(
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="人数" width="120" align="right">
+        <el-table-column label="人数" width="100" align="right">
           <template #default="{ row }">
             {{ int(row.users) }}<span class="muted small"> · {{ pct(ov.totalUsers ? row.users / ov.totalUsers : 0, 0) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="累计消费合计" width="140" align="right">
+        <el-table-column label="累计消费合计" width="130" align="right">
           <template #default="{ row }"><span class="money">{{ yuan(row.spent) }}</span></template>
         </el-table-column>
-        <el-table-column label="占总消费" min-width="170">
+        <el-table-column label="占总消费" min-width="150">
           <template #default="{ row }">
             <div class="share">
               <MeterBar :ratio="row.share" :height="6" />
@@ -169,13 +169,13 @@ watch(
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="人均消费" width="120" align="right">
+        <el-table-column label="人均消费" width="110" align="right">
           <template #default="{ row }"><span class="money">{{ yuan(row.avg) }}</span></template>
         </el-table-column>
-        <el-table-column label="近 30 天消费" width="130" align="right">
+        <el-table-column label="近 30 天消费" width="120" align="right">
           <template #default="{ row }"><span class="money">{{ yuan(row.spent30) }}</span></template>
         </el-table-column>
-        <el-table-column label="近 30 天下单人数" width="140" align="right">
+        <el-table-column label="近 30 天下单人数" width="150" align="right">
           <template #default="{ row }">{{ int(row.buyers30) }}</template>
         </el-table-column>
       </el-table>
@@ -187,16 +187,16 @@ watch(
         <span class="extra"><el-button :icon="Download" :loading="exporting" @click="exportCsv">导出 CSV</el-button></span>
       </h3>
       <div class="toolbar">
-        <el-input v-model="q.keyword" placeholder="昵称 / ID / 手机" clearable :prefix-icon="Search" style="width: 190px" @keyup.enter="search" @clear="search" />
-        <el-select v-model="q.vip" placeholder="VIP 等级" style="width: 120px" @change="search">
+        <el-input v-model="q.keyword" placeholder="昵称 / ID / 手机" clearable :prefix-icon="Search" style="width: 170px" @keyup.enter="search" @clear="search" />
+        <el-select v-model="q.vip" placeholder="VIP 等级" style="width: 110px" @change="search">
           <el-option label="全部等级" value="" />
           <el-option v-for="(n, i) in VIP_NAMES" :key="i" :label="n" :value="i" />
         </el-select>
-        <el-select v-model="q.active" placeholder="活跃情况" style="width: 160px" @change="search">
+        <el-select v-model="q.active" placeholder="活跃情况" style="width: 150px" @change="search">
           <el-option label="全部活跃情况" value="" />
           <el-option v-for="a in ACTIVITY" :key="a.value" :label="a.label" :value="a.value" />
         </el-select>
-        <el-select v-model="q.status" placeholder="状态" style="width: 120px" @change="search">
+        <el-select v-model="q.status" placeholder="状态" style="width: 110px" @change="search">
           <el-option label="全部状态" value="" />
           <el-option label="正常" value="active" />
           <el-option label="已限制下单" value="disabled" />
@@ -208,7 +208,7 @@ watch(
           range-separator="至"
           start-placeholder="注册开始日期"
           end-placeholder="结束日期"
-          style="width: 260px"
+          style="width: 240px"
           @change="search"
         />
         <el-button type="primary" plain @click="search">查询</el-button>
@@ -224,36 +224,34 @@ watch(
         @sort-change="onSort"
         @row-click="(row) => admin.openUser(row.id)"
       >
-        <el-table-column label="用户" min-width="250">
+        <!-- 手机号放在昵称下面（和搜索框「昵称 / ID / 手机」对上），少一列，1280 宽的屏幕也不用左右滚 -->
+        <el-table-column label="用户" min-width="220">
           <template #default="{ row }">
-            <div class="who">
-              <UserCell :user="row" :size="30" />
-              <el-tag v-if="row.isMe" size="small" effect="plain">商城当前用户</el-tag>
-            </div>
+            <UserCell :user="row" :size="30">
+              <template #tag><el-tag v-if="row.isMe" size="small" effect="plain">商城当前用户</el-tag></template>
+              <template #sub>ID {{ row.id }}<template v-if="row.phone"> · {{ row.phone }}</template></template>
+            </UserCell>
           </template>
         </el-table-column>
-        <el-table-column label="手机" width="130">
-          <template #default="{ row }"><span class="mono">{{ row.phone || '—' }}</span></template>
-        </el-table-column>
-        <el-table-column label="VIP" width="80">
+        <el-table-column label="VIP" width="70">
           <template #default="{ row }"><VipTag :level="row.vipLevel" /></template>
         </el-table-column>
-        <el-table-column label="累计消费" prop="spent" width="130" align="right" sortable="custom" :sort-orders="['descending', 'ascending']">
+        <el-table-column label="累计消费" prop="spent" width="115" align="right" sortable="custom" :sort-orders="['descending', 'ascending']">
           <template #default="{ row }"><span class="money">{{ yuan(row.spent) }}</span></template>
         </el-table-column>
-        <el-table-column label="有效订单" prop="orders" width="110" align="right" sortable="custom" :sort-orders="['descending', 'ascending']">
+        <el-table-column label="有效订单" prop="orders" width="115" align="right" sortable="custom" :sort-orders="['descending', 'ascending']">
           <template #default="{ row }">{{ int(row.spendCount) }}</template>
         </el-table-column>
-        <el-table-column label="客单价" width="110" align="right">
+        <el-table-column label="客单价" width="95" align="right">
           <template #default="{ row }"><span class="money">{{ row.spendCount ? yuan(row.avg) : '—' }}</span></template>
         </el-table-column>
-        <el-table-column label="最近下单" prop="lastAt" width="150" sortable="custom" :sort-orders="['descending', 'ascending']">
+        <el-table-column label="最近下单" prop="lastAt" width="125" sortable="custom" :sort-orders="['descending', 'ascending']">
           <template #default="{ row }">
             <div>{{ ago(row.lastAt) }}</div>
             <div class="muted small">{{ ACTIVITY_TEXT[row.activity] }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="注册时间" prop="joinedAt" width="130" sortable="custom" :sort-orders="['descending', 'ascending']">
+        <el-table-column label="注册时间" prop="joinedAt" width="115" sortable="custom" :sort-orders="['descending', 'ascending']">
           <template #default="{ row }">{{ date(row.joinedAt) }}</template>
         </el-table-column>
         <el-table-column label="状态" width="100">
@@ -314,12 +312,6 @@ watch(
 .tier-table :deep(.el-table__row),
 .user-table :deep(.el-table__row) {
   cursor: pointer;
-}
-.who {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  min-width: 0;
 }
 .disabled {
   color: #dc3c3d;

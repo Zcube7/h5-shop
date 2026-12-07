@@ -98,7 +98,6 @@ async function submit() {
 
       <van-cell-group inset class="sum">
         <van-cell title="商品金额" :value="`¥${formatPrice(total)}`" />
-        <van-cell title="优惠" value="-¥0.00" />
       </van-cell-group>
 
       <van-submit-bar

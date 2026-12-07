@@ -112,3 +112,13 @@ body {
   margin: 0 0 10px;
   font-size: 14px;
 }
+
+/* 下拉菜单里的删除（菜单挂在 body 上，scoped 样式管不到） */
+.el-dropdown-menu__item.danger-item {
+  color: var(--el-color-danger);
+}
+.el-dropdown-menu__item.danger-item:not(.is-disabled):hover,
+.el-dropdown-menu__item.danger-item:not(.is-disabled):focus {
+  color: var(--el-color-danger);
+  background-color: var(--el-color-danger-light-9);
+}

@@ -1,10 +1,20 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { showToast } from 'vant'
 import { REFUND_REASONS } from '@/constants/order'
 import { finishRefundSheet, OTHER_REASON, refundSheet as s } from '@/composables/useRefundReason'
 
+const route = useRoute()
 const needNote = computed(() => s.reason === OTHER_REASON)
+
+// 弹层挂在 App 上，换页面（包括按手机返回键）时要当作取消关掉，不然会盖在下一个页面上
+watch(
+  () => route.fullPath,
+  () => {
+    if (s.show) finishRefundSheet(null)
+  },
+)
 
 function submit() {
   if (!s.reason) return showToast('请选择退款原因')

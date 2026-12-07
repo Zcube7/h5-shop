@@ -2,7 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Search } from '@element-plus/icons-vue'
+import { ArrowDown, Plus, Search } from '@element-plus/icons-vue'
 import { DELIVER_MODE_TEXT } from '@/constants/order'
 import { categoriesApi, goodsApi } from '../../api'
 import { useAdminStore } from '../../stores/admin'
@@ -93,6 +93,11 @@ async function remove(list) {
 }
 
 const viewInShop = (id) => window.open(`./index.html#/goods/${id}`, '_blank')
+// 「更多」里的操作：商城查看、删除（删除放进下拉里，也不容易误点）
+function onMore(cmd, row) {
+  if (cmd === 'view') viewInShop(row.id)
+  else if (cmd === 'delete') remove([row])
+}
 const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' : row.stock <= admin.lowStock ? 'low' : '')
 </script>
 
@@ -131,7 +136,7 @@ const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' :
       @sort-change="onSort"
     >
       <el-table-column type="selection" width="42" />
-      <el-table-column label="商品" min-width="240">
+      <el-table-column label="商品" min-width="200">
         <template #default="{ row }">
           <div class="goods-cell">
             <img :src="row.image.url" alt="" />
@@ -142,24 +147,24 @@ const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' :
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="分类" prop="categoryName" width="100" />
-      <el-table-column label="售价" prop="price" width="120" sortable="custom">
+      <el-table-column label="分类" prop="categoryName" width="90" />
+      <el-table-column label="售价" prop="price" width="100" sortable="custom">
         <template #default="{ row }">
           <div class="money">{{ yuan(row.price) }}</div>
           <div v-if="row.originPrice" class="muted money strike">{{ yuan(row.originPrice) }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="库存" prop="stock" width="100" sortable="custom">
+      <el-table-column label="库存" prop="stock" width="80" sortable="custom">
         <template #default="{ row }">
           <span v-if="row.stock === null" class="muted">不限</span>
           <span v-else :class="['stock', stockClass(row)]">{{ row.stock === 0 ? '售罄' : int(row.stock) }}</span>
           <div v-if="row.locked" class="muted small">锁定 {{ row.locked }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="销量" prop="sales" width="90" sortable="custom">
+      <el-table-column label="销量" prop="sales" width="80" sortable="custom">
         <template #default="{ row }">{{ int(row.sales) }}</template>
       </el-table-column>
-      <el-table-column label="排序" prop="sort" width="70" />
+      <el-table-column label="排序" prop="sort" width="60" />
       <el-table-column label="交付" width="90">
         <template #default="{ row }">
           <el-tag size="small" :type="row.deliverMode === 'manual' ? 'warning' : row.deliverMode === 'fixed' ? 'success' : 'primary'" effect="plain">
@@ -167,17 +172,26 @@ const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' :
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="上架" width="70">
+      <el-table-column label="上架" width="60">
         <template #default="{ row }">
           <el-switch :model-value="row.status === 'on'" size="small" @change="toggle(row, $event)" />
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="224" fixed="right">
+      <el-table-column label="操作" width="160" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" @click="router.push(`/goods/${row.id}/edit`)">编辑</el-button>
-          <el-button v-if="row.deliverMode === 'card'" link type="primary" @click="router.push(`/goods/${row.id}/cards`)">卡密</el-button>
-          <el-button link @click="viewInShop(row.id)">商城查看</el-button>
-          <el-button link type="danger" @click="remove([row])">删除</el-button>
+          <div class="ops">
+            <el-button link type="primary" @click="router.push(`/goods/${row.id}/edit`)">编辑</el-button>
+            <el-button v-if="row.deliverMode === 'card'" link type="primary" @click="router.push(`/goods/${row.id}/cards`)">卡密</el-button>
+            <el-dropdown trigger="click" @command="(cmd) => onMore(cmd, row)">
+              <el-button link type="primary">更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="view">商城查看</el-dropdown-item>
+                  <el-dropdown-item command="delete" class="danger-item">删除</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
         </template>
       </el-table-column>
     </el-table>
@@ -212,5 +226,13 @@ const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' :
 }
 .small {
   font-size: 12px;
+}
+.ops {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.ops .el-button + .el-button {
+  margin-left: 0;
 }
 </style>

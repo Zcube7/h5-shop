@@ -62,8 +62,13 @@ const buy = () => router.push({ path: '/order/confirm', query: { goodsId: goods.
         </div>
       </div>
 
-      <van-cell-group inset>
-        <van-cell title="发货" :value="manual ? '付款后商家人工发货' : '付款后自动发货'" :label="manual ? goods.deliverTip : ''" />
+      <van-cell-group inset class="kv-cells">
+        <van-cell title="发货">
+          <template #value>
+            <div>{{ manual ? '付款后商家人工发货' : '付款后自动发货' }}</div>
+            <div v-if="manual && goods.deliverTip" class="cell-sub">{{ goods.deliverTip }}</div>
+          </template>
+        </van-cell>
         <van-cell title="交付内容" :value="goods.deliverFields.join(' + ')" />
         <van-cell v-if="goods.stock !== null" title="库存">
           <template #value>
@@ -154,12 +159,34 @@ const buy = () => router.push({ path: '/order/confirm', query: { goodsId: goods.
   line-height: 1.7;
   color: var(--text-2);
 }
+/* Vant 的基础样式把列表的序号去掉了（list-style: none），这里加回来 */
 .notice {
   margin: 0;
   padding-left: 18px;
   font-size: 13px;
-  line-height: 1.8;
+  line-height: 1.7;
   color: var(--text-2);
+  list-style: decimal;
+}
+.notice li + li {
+  margin-top: 6px;
+}
+.notice li::marker {
+  color: var(--text-3);
+}
+/* 标题列固定宽度，长的值（交付内容、发货说明）不用挤在半边里折行 */
+.kv-cells :deep(.van-cell__title) {
+  flex: none;
+  width: 5em;
+}
+.kv-cells :deep(.van-cell__value) {
+  flex: 1;
+}
+.cell-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-3);
 }
 .stock-out {
   color: var(--price);

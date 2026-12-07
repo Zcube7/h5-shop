@@ -28,6 +28,15 @@ onMounted(refresh)
 
 const badge = (n) => (n > 0 ? n : undefined)
 
+// 当前等级到下一级走了多少（0~1）；最高等级不显示进度条
+const vipRatio = computed(() => {
+  const v = vip.value
+  if (!v?.nextLevel) return null
+  const from = v.level > 0 ? v.thresholds[v.level - 1] : 0
+  const to = v.thresholds[v.level]
+  return to > from ? Math.min(1, Math.max(0, (v.spent - from) / (to - from))) : 0
+})
+
 async function onReset() {
   try {
     await showConfirmDialog({
@@ -61,6 +70,7 @@ const openAdmin = () => window.open('./admin.html', '_blank')
           <span v-if="vip.nextLevel">再消费 ¥{{ formatPrice(vip.need) }} 升 {{ vip.nextName }}</span>
           <span v-else>已是最高等级</span>
         </div>
+        <div v-if="vipRatio !== null" class="vip-bar"><i :style="{ width: `${vipRatio * 100}%` }" /></div>
       </div>
       <van-icon name="arrow" class="arrow" />
     </div>
@@ -80,7 +90,6 @@ const openAdmin = () => window.open('./admin.html', '_blank')
 
     <van-cell-group inset class="menu">
       <van-cell title="个人信息" icon="contact-o" is-link to="/mine/profile" />
-      <van-cell title="全部订单" icon="orders-o" is-link :value="`${counts.all} 单`" to="/orders" />
       <van-cell title="联系客服" icon="service-o" is-link @click="showContact" />
     </van-cell-group>
 
@@ -136,6 +145,21 @@ const openAdmin = () => window.open('./admin.html', '_blank')
   line-height: 18px;
   background: #fff;
   border-radius: 9px;
+}
+.vip-bar {
+  width: 180px;
+  max-width: 100%;
+  height: 4px;
+  margin-top: 6px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.3);
+  border-radius: 2px;
+}
+.vip-bar i {
+  display: block;
+  height: 100%;
+  background: #fff;
+  border-radius: 2px;
 }
 .arrow {
   opacity: 0.8;

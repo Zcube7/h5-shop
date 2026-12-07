@@ -34,6 +34,8 @@ const boxStyle = computed(() => {
   const [w, h] = props.modelValue ? [props.modelValue.w, props.modelValue.h] : props.size
   return { width: `${props.width}px`, aspectRatio: `${w} / ${h}` }
 })
+// 预览框窄（详情图）时按钮只放图标，整行不超过图片宽，几张图之间的间距才整齐
+const compact = computed(() => props.width < 150)
 
 async function onFile(e) {
   const file = e.target.files?.[0]
@@ -63,12 +65,23 @@ function generate() {
 </script>
 
 <template>
-  <div class="picker">
+  <div class="picker" :style="{ width: `${width}px` }">
     <div class="box" :style="boxStyle" v-loading="busy">
       <img v-if="src" :src="src" alt="" />
       <span v-else class="empty">未选择</span>
     </div>
-    <div class="ops">
+    <div v-if="compact" class="ops compact">
+      <el-tooltip content="上传图片" placement="bottom">
+        <el-button size="small" :icon="Upload" circle aria-label="上传图片" @click="fileRef.click()" />
+      </el-tooltip>
+      <el-tooltip content="换一张占位图" placement="bottom">
+        <el-button size="small" :icon="MagicStick" circle aria-label="换一张占位图" @click="generate" />
+      </el-tooltip>
+      <el-tooltip v-if="removable" content="移除" placement="bottom">
+        <el-button size="small" :icon="Delete" circle type="danger" plain aria-label="移除" @click="emit('remove')" />
+      </el-tooltip>
+    </div>
+    <div v-else class="ops">
       <el-button size="small" :icon="Upload" @click="fileRef.click()">上传</el-button>
       <el-button size="small" :icon="MagicStick" @click="generate">占位图</el-button>
       <el-button v-if="removable" size="small" :icon="Delete" type="danger" link @click="emit('remove')">移除</el-button>
@@ -108,5 +121,9 @@ function generate() {
 }
 .ops .el-button + .el-button {
   margin-left: 0;
+}
+.ops.compact {
+  gap: 8px;
+  justify-content: center;
 }
 </style>
