@@ -5,7 +5,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Plus } from '@element-plus/icons-vue'
 import ImagePicker from '../../components/ImagePicker.vue'
 import MoneyInput from '../../components/MoneyInput.vue'
-import { categoriesApi, goodsApi } from '../../api'
+import { FORM_VISIBLE_TEXT, SERVICE_UNITS } from '@/constants/order'
+import { categoriesApi, goodsApi, settingsApi } from '../../api'
 
 const route = useRoute()
 const router = useRouter()
@@ -21,7 +22,18 @@ const MODES = [
   { value: 'card', label: '卡密', desc: '后台导入，一条只卖一次，付款后自动发给买家' },
   { value: 'fixed', label: '固定内容', desc: '所有买家拿到同一份内容（比如网盘链接 + 提取码），不限库存' },
   { value: 'manual', label: '人工发货', desc: '付款后订单进入「待发货」，由你在订单里填写交付内容' },
+  { value: 'service', label: '陪玩服务', desc: '付款后客服派单给打手，打手服务完报单，客服确认后完成' },
 ]
+const DEFAULT_FORM = [
+  { label: '游戏区服', required: true, visible: 'booster' },
+  { label: '游戏昵称', required: true, visible: 'booster' },
+  { label: 'QQ / 微信', required: true, visible: 'staff' },
+]
+const orderTypes = ref([])
+settingsApi
+  .get()
+  .then((st) => (orderTypes.value = st.orderTypes))
+  .catch(() => {})
 
 const form = reactive({
   title: '',
@@ -37,7 +49,7 @@ const form = reactive({
   images: [],
   descText: '',
   noticeText: '付款成功后，可在「我的 - 订单」里查看交付内容。\n如有问题请联系客服。',
-  deliver: { mode: 'card', fields: ['兑换码'], content: [{ label: '下载链接', value: '' }, { label: '提取码', value: '' }], tip: '' },
+  deliver: { mode: 'card', fields: ['兑换码'], content: [{ label: '下载链接', value: '' }, { label: '提取码', value: '' }], tip: '', unit: '小时', min: 1, orderType: 't1', form: [] },
 })
 
 const rules = {
@@ -93,6 +105,10 @@ function fill(g) {
       fields: [...g.deliver.fields],
       content: g.deliver.content.length ? g.deliver.content.map((f) => ({ ...f })) : [{ label: '下载链接', value: '' }],
       tip: g.deliver.tip,
+      unit: g.deliver.unit || '小时',
+      min: g.deliver.min || 1,
+      orderType: g.deliver.orderType || 't1',
+      form: (g.deliver.form || []).map((f) => ({ ...f })),
     },
   })
   cardStats.value = g.cardStats
@@ -104,6 +120,7 @@ function onModeChange(mode) {
   if (mode === 'card' && !d.fields.length) d.fields = ['兑换码']
   if (mode === 'fixed' && !d.content.length) d.content = [{ label: '下载链接', value: '' }]
   if (mode === 'fixed' && form.limit > 1) form.limit = 1 // 人人拿同一份，买多件没有意义
+  if (mode === 'service' && !d.form.length) d.form = DEFAULT_FORM.map((f) => ({ ...f }))
 }
 
 const addImage = () => form.images.push(null)
@@ -134,12 +151,16 @@ function payload() {
     images: form.images.filter(Boolean).map(slim),
     description: lines(form.descText),
     notice: lines(form.noticeText),
-    deliver: {
-      mode: d.mode,
-      fields: d.mode === 'fixed' ? [] : d.fields,
-      content: d.mode === 'fixed' ? d.content : [],
-      tip: d.mode === 'manual' ? d.tip : '',
-    },
+    deliver:
+      d.mode === 'service'
+        ? { mode: 'service', unit: d.unit, min: d.min, orderType: d.orderType, form: d.form, fields: [], content: [], tip: d.tip }
+        : {
+            mode: d.mode,
+            fields: d.mode === 'fixed' ? [] : d.fields,
+            content: d.mode === 'fixed' ? d.content : [],
+            tip: d.mode === 'manual' ? d.tip : '',
+            ...(d.mode === 'manual' && d.form.length ? { form: d.form } : {}),
+          },
   }
 }
 
@@ -275,6 +296,36 @@ const viewInShop = () => window.open(`./index.html#/goods/${id.value}`, '_blank'
           </el-form-item>
         </template>
 
+        <template v-else-if="form.deliver.mode === 'service'">
+          <el-form-item label="计价单位">
+            <el-radio-group v-model="form.deliver.unit">
+              <el-radio-button v-for="u in SERVICE_UNITS" :key="u" :value="u">{{ u }}</el-radio-button>
+            </el-radio-group>
+            <span class="hint">售价按每{{ form.deliver.unit }}计，买家下单时选{{ form.deliver.unit === '小时' ? '时长' : '数量' }}</span>
+          </el-form-item>
+          <el-form-item label="起购数量">
+            <el-input-number v-model="form.deliver.min" :min="1" :max="99" />
+            <span class="hint">每单最多买多少，看上面的「每单限购」</span>
+          </el-form-item>
+          <el-form-item label="订单类型">
+            <el-select v-model="form.deliver.orderType" style="width: 220px">
+              <el-option v-for="t in orderTypes" :key="t.id" :label="`${t.name} · 打手分成 ${t.ratio}%`" :value="t.id" />
+            </el-select>
+            <span class="hint">下单时类型和比例存进订单，管理员之后还能单独改某一单</span>
+          </el-form-item>
+          <el-form-item label="服务说明">
+            <el-input v-model="form.deliver.tip" maxlength="30" show-word-limit placeholder="比如：派单后一般 10 分钟内开黑" style="max-width: 420px" />
+          </el-form-item>
+          <el-form-item label="下单信息">
+            <div>
+              <el-tag v-for="f in form.deliver.form" :key="f.label" class="form-tag" effect="plain" :type="f.visible === 'booster' ? 'success' : f.visible === 'serving' ? 'warning' : 'info'">
+                {{ f.label }}{{ f.required ? '' : '（选填）' }} · {{ FORM_VISIBLE_TEXT[f.visible] }}
+              </el-tag>
+              <div class="hint block">买家下单时填写。演示版只能看，编辑字段和可见范围下一轮再做。</div>
+            </div>
+          </el-form-item>
+        </template>
+
         <template v-else>
           <el-form-item label="发货说明">
             <el-input v-model="form.deliver.tip" maxlength="30" show-word-limit placeholder="比如：付款后 2 小时内人工发货" style="max-width: 420px" />
@@ -317,6 +368,9 @@ const viewInShop = () => window.open(`./index.html#/goods/${id.value}`, '_blank'
 }
 .hint.top {
   align-self: flex-start;
+}
+.form-tag {
+  margin: 0 6px 6px 0;
 }
 .hint.block {
   display: block;

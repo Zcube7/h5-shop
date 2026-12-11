@@ -18,7 +18,8 @@ const submitting = ref(false)
 
 const total = computed(() => (goods.value ? goods.value.price * qty.value : 0))
 // 数量上限 = 限购数和库存里较小的那个（stock 为 null 表示不限库存）
-const maxQty = computed(() => Math.max(1, Math.min(goods.value.limit, goods.value.stock ?? Infinity)))
+const minQty = computed(() => goods.value?.min || 1) // 陪玩服务有起购数量（比如代练 3 星起）
+const maxQty = computed(() => Math.max(minQty.value, Math.min(goods.value.limit, goods.value.stock ?? Infinity)))
 // 不能买的原因：已下架 / 已售罄
 const blocked = computed(() => (!goods.value.onSale ? '已下架' : goods.value.stock === 0 ? '已售罄' : ''))
 const manual = computed(() => goods.value.deliverMode === 'manual')
@@ -31,7 +32,7 @@ onMounted(async () => {
   try {
     await loadGoods()
     const q = parseInt(route.query.qty, 10)
-    qty.value = Number.isFinite(q) ? Math.min(Math.max(q, 1), maxQty.value) : 1
+    qty.value = Number.isFinite(q) ? Math.min(Math.max(q, minQty.value), maxQty.value) : minQty.value
   } catch {
     goods.value = null
   } finally {
@@ -89,10 +90,10 @@ async function submit() {
           center
         >
           <template #value>
-            <van-stepper v-model="qty" :min="1" :max="maxQty" integer :disabled="!!blocked" />
+            <van-stepper v-model="qty" :min="minQty" :max="maxQty" integer :disabled="!!blocked" />
           </template>
         </van-cell>
-        <van-cell title="交付方式" :value="`${deliverTag(goods.deliverMode)} · ${goods.deliverFields.join(' + ')}`" />
+        <van-cell title="交付方式" :value="goods.deliverFields.length ? `${deliverTag(goods.deliverMode)} · ${goods.deliverFields.join(' + ')}` : deliverTag(goods.deliverMode)" />
         <van-field v-model="remark" label="备注" placeholder="选填，最多 50 字" maxlength="50" />
       </van-cell-group>
 

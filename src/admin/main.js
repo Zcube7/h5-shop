@@ -10,4 +10,8 @@ import 'element-plus/es/components/message-box/style/css'
 import 'element-plus/es/components/loading/style/css'
 import './styles/admin.css'
 
-createApp(App).use(createPinia()).use(router).mount('#app')
+import { loginFromQuery } from './utils/demo'
+
+const app = createApp(App).use(createPinia())
+// admin.html?as=kefu1：先用这个演示账号登录，再挂载页面
+loginFromQuery().finally(() => app.use(router).mount('#app'))

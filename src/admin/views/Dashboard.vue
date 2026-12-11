@@ -55,6 +55,8 @@ const tableRows = computed(() =>
     .map((p) => ({ date: p.date, gmv: yuan(p.gmv), refund: yuan(p.refund), orders: int(p.orders) })),
 )
 const maxQty = computed(() => Math.max(1, ...(data.value?.topGoods || []).map((g) => g.qty)))
+const team = computed(() => data.value?.team)
+const maxIncome = computed(() => Math.max(1, ...(team.value?.rank || []).map((r) => r.income)))
 </script>
 
 <template>
@@ -68,7 +70,9 @@ const maxQty = computed(() => Math.max(1, ...(data.value?.topGoods || []).map((g
     </div>
 
     <div class="section-label">待处理</div>
-    <div class="grid3">
+    <div class="grid5">
+      <StatTile label="待派单" :value="int(data.todo.dispatching)" hint="陪玩服务单，付款后等客服派单" clickable @click="router.push('/work')" />
+      <StatTile label="待确认" :value="int(data.todo.confirming)" hint="打手已报单，等客服核对" clickable @click="router.push('/work')" />
       <StatTile label="待发货" :value="int(data.todo.delivering)" hint="人工发货商品，付款后等你发货" clickable @click="router.push('/orders?status=delivering')" />
       <StatTile label="退款申请" :value="int(data.todo.refunding)" hint="买家申请了退款，等你审核" clickable @click="router.push('/orders?status=refunding')" />
       <StatTile
@@ -79,6 +83,42 @@ const maxQty = computed(() => Math.max(1, ...(data.value?.topGoods || []).map((g
         @click="router.push({ path: '/goods', query: { status: 'on', mode: 'card', orderBy: 'stock', order: 'asc' } })"
       />
     </div>
+
+    <template v-if="team">
+      <div class="section-label">团队</div>
+      <div class="grid6">
+        <StatTile label="打手在线" :value="`${team.boostersOnline} / ${team.boostersTotal}`" hint="接单中 / 启用的打手" clickable @click="router.push('/staff')" />
+        <StatTile label="进行中" :value="`${int(team.serving)} 单`" hint="打手正在服务" clickable @click="router.push('/work')" />
+        <StatTile label="今日完成" :value="`${int(team.doneToday)} 单`" hint="客服今天确认完成的" />
+        <StatTile label="本月服务流水" :value="yuanShort(team.month.gmv)" :hint="`本月完成 ${int(team.month.done)} 单`" />
+        <StatTile label="本月打手分成" :value="yuanShort(team.month.share)" hint="按每单的类型和比例算" />
+        <StatTile label="本月店铺留存" :value="yuanShort(team.month.keep)" hint="服务流水 - 打手分成" />
+      </div>
+      <div class="grid2">
+        <div class="panel">
+          <h3 class="panel-title">打手本月排行 <span class="extra muted">按收入；完成后退款的不计</span></h3>
+          <div v-for="(r, i) in team.rank" :key="r.id" class="rank-row">
+            <span class="rank" :class="{ top3: i < 3 && r.income > 0 }">{{ i + 1 }}</span>
+            <div class="rank-main">
+              <div>{{ r.name }} <span class="online" :class="{ on: r.online }">{{ r.online ? '接单中' : '休息' }}</span></div>
+              <MeterBar :ratio="r.income / maxIncome" :height="6" />
+            </div>
+            <div class="rank-fig">
+              <div>{{ yuan(r.income) }}</div>
+              <div class="muted">{{ int(r.done) }} 单</div>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <h3 class="panel-title">客服今日 <span class="extra muted">派单含改派</span></h3>
+          <el-table :data="team.cs" size="small">
+            <el-table-column prop="name" label="客服" />
+            <el-table-column label="派单" align="right"><template #default="{ row }">{{ row.dispatches }} 次</template></el-table-column>
+            <el-table-column label="确认完成" align="right"><template #default="{ row }">{{ row.confirms }} 单</template></el-table-column>
+          </el-table>
+        </div>
+      </div>
+    </template>
 
     <div class="filters">
       <el-radio-group v-model="days" size="default" @change="load">
@@ -155,6 +195,8 @@ const maxQty = computed(() => Math.max(1, ...(data.value?.topGoods || []).map((g
   font-weight: 600;
   color: #666;
 }
+.grid6,
+.grid5,
 .grid4,
 .grid3,
 .grid2 {
@@ -162,8 +204,22 @@ const maxQty = computed(() => Math.max(1, ...(data.value?.topGoods || []).map((g
   gap: 16px;
   margin-bottom: 20px;
 }
+.grid6 {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.grid5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
 .grid4 {
   grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.online {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.online.on {
+  color: #00b42a;
 }
 .grid3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));

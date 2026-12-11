@@ -1,41 +1,43 @@
 <script setup>
-import { onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowDown, Goods, Menu as MenuIcon, Odometer, Picture, Setting, Shop, Tickets, User } from '@element-plus/icons-vue'
+import { ArrowDown, Shop, Switch } from '@element-plus/icons-vue'
+import { USE_MOCK } from '@/config'
+import { ROLE_TEXT, SWITCH_ACCOUNTS } from '@/constants/staff'
 import OrderDrawer from '../views/orders/OrderDrawer.vue'
 import UserDrawer from '../views/users/UserDrawer.vue'
 import { authApi } from '../api'
+import { menuOf } from '../roles'
 import { useAdminStore } from '../stores/admin'
 import { useAuthStore } from '../stores/auth'
-
-const MENU = [
-  { path: '/dashboard', title: '概览', icon: Odometer },
-  { path: '/goods', title: '商品', icon: Goods },
-  { path: '/orders', title: '订单', icon: Tickets, todo: true },
-  { path: '/users', title: '用户', icon: User },
-  { path: '/categories', title: '分类', icon: MenuIcon },
-  { path: '/banners', title: 'Banner', icon: Picture },
-  { path: '/settings', title: '设置', icon: Setting },
-]
+import { switchTo } from '../utils/demo'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const admin = useAdminStore()
 
-// 切回这个标签页时刷新待办数：商城那边可能刚下了单、申请了退款
+const menu = computed(() => menuOf(auth.role))
+const badge = (m) => (m.todo === 'work' ? admin.workCount : m.todo === 'orders' ? admin.ordersCount : 0)
+const badgeTitle = (m) =>
+  m.todo === 'work' ? `待派单 ${admin.todo.dispatching}，待确认 ${admin.todo.confirming}` : `待发货 ${admin.todo.delivering}，退款申请 ${admin.todo.refunding}`
+
+// 待办数：切回这个标签页时、以及每 15 秒刷新一次（别的标签页可能刚派了单、报了单）
 const onFocus = () => admin.refreshTodo()
+let timer = 0
 
 onMounted(() => {
   admin.refreshShop()
   admin.refreshTodo()
-  authApi
-    .me()
-    .then((m) => (auth.name = m.name))
-    .catch(() => {})
   window.addEventListener('focus', onFocus)
+  timer = window.setInterval(() => {
+    if (!document.hidden) admin.refreshTodo()
+  }, 15_000)
 })
-onBeforeUnmount(() => window.removeEventListener('focus', onFocus))
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', onFocus)
+  window.clearInterval(timer)
+})
 
 // 换页面时关掉订单 / 用户抽屉（抽屉挂在布局上，不随页面卸载）
 watch(
@@ -49,10 +51,13 @@ watch(
 const openShop = () => window.open('./index.html', '_blank')
 
 async function onCommand(cmd) {
-  if (cmd !== 'logout') return
-  await authApi.logout().catch(() => {})
-  auth.clear()
-  router.replace({ name: 'login' })
+  if (cmd === 'logout') {
+    await authApi.logout().catch(() => {})
+    auth.clear()
+    router.replace({ name: 'login' })
+  } else if (cmd.startsWith('as:')) {
+    switchTo(cmd.slice(3)).catch(() => {})
+  }
 }
 </script>
 
@@ -65,16 +70,10 @@ async function onCommand(cmd) {
         <small>后台</small>
       </div>
       <el-menu :default-active="route.meta.menu" router class="menu">
-        <el-menu-item v-for="m in MENU" :key="m.path" :index="m.path">
+        <el-menu-item v-for="m in menu" :key="m.path" :index="m.path">
           <el-icon><component :is="m.icon" /></el-icon>
           <span>{{ m.title }}</span>
-          <el-badge
-            v-if="m.todo && admin.todoCount"
-            :value="admin.todoCount"
-            :max="99"
-            class="menu-badge"
-            :title="`待发货 ${admin.todo.delivering}，退款申请 ${admin.todo.refunding}`"
-          />
+          <el-badge v-if="m.todo && badge(m)" :value="badge(m)" :max="99" class="menu-badge" :title="badgeTitle(m)" />
         </el-menu-item>
       </el-menu>
     </el-aside>
@@ -83,10 +82,22 @@ async function onCommand(cmd) {
       <el-header class="header">
         <span class="page-title">{{ route.meta.title }}</span>
         <div class="header-right">
-          <el-button link type="primary" @click="openShop">打开商城</el-button>
+          <el-button v-if="auth.role === 'admin'" link type="primary" @click="openShop">打开商城</el-button>
+          <el-dropdown v-if="USE_MOCK" trigger="click" @command="onCommand">
+            <span class="switch-btn"><el-icon><Switch /></el-icon>切换角色</span>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item v-for="a in SWITCH_ACCOUNTS" :key="a.username" :command="`as:${a.username}`" :disabled="a.username === auth.username">
+                  <span class="sw-role">{{ ROLE_TEXT[a.role] }}</span>{{ a.name }}
+                  <span class="sw-user">{{ a.username }}</span>
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <el-dropdown trigger="click" @command="onCommand">
             <span class="who">
-              {{ auth.name || '管理员' }}
+              <el-tag size="small" effect="plain" :type="auth.role === 'admin' ? 'danger' : auth.role === 'cs' ? 'primary' : 'success'">{{ ROLE_TEXT[auth.role] }}</el-tag>
+              {{ auth.name }}
               <el-icon><ArrowDown /></el-icon>
             </span>
             <template #dropdown>
@@ -175,5 +186,31 @@ async function onCommand(cmd) {
 }
 .main {
   padding: 20px;
+}
+.switch-btn {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 10px;
+  font-size: 13px;
+  color: var(--text-2);
+  cursor: pointer;
+  outline: none;
+  border: 1px solid #dcdfe6;
+  border-radius: 4px;
+}
+.switch-btn:hover {
+  color: #ff6034;
+  border-color: #ffb199;
+}
+.sw-role {
+  display: inline-block;
+  width: 3.6em;
+  color: var(--text-3);
+}
+.sw-user {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--text-3);
 }
 </style>

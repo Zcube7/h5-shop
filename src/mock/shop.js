@@ -1,18 +1,18 @@
 // 商城（H5）接口。字段形状就是一份能跑的接口说明，换真后端时照着实现即可。
 import { ERR } from '../api/errors.js'
-import { deliverTag, tabMatches } from '../constants/order.js'
+import { deliverTag, ORDER_STATUS, tabMatches } from '../constants/order.js'
 import { AVATAR_COLORS } from '../constants/user.js'
 import { CURRENT_USER_ID } from './demo.js'
-import { canRefund } from './orders.js'
 import { publicImage } from './placeholder.js'
 import { cardStatsByGoods, summarizeByUser, EMPTY_SUMMARY, vipProgress } from './stats.js'
 import { fail, paginate, textLen, trimStr } from './util.js'
+import { buyerOrderView, viewContext } from './views.js'
 
 /** 商品按排序值从大到小，一样大按编号 */
 export const bySort = (a, b) => b.sort - a.sort || a.id.localeCompare(b.id)
 
-/** 交付内容的字段名：卡密 / 人工发货看 fields，固定内容看 content 的名称 */
-export const deliverLabels = (g) => (g.deliver.mode === 'fixed' ? g.deliver.content.map((f) => f.label) : g.deliver.fields)
+/** 交付内容的字段名：卡密 / 人工发货看 fields，固定内容看 content 的名称；陪玩服务没有交付内容 */
+export const deliverLabels = (g) => (g.deliver.mode === 'fixed' ? g.deliver.content.map((f) => f.label) : g.deliver.fields || [])
 
 export function shopRoutes(ctx, svc) {
   const uidOf = (meta) => meta?.userId || CURRENT_USER_ID
@@ -31,14 +31,12 @@ export function shopRoutes(ctx, svc) {
     tags: [deliverTag(g.deliver.mode), ...g.tags],
     image: publicImage(g.image),
     deliverMode: g.deliver.mode,
+    unit: g.deliver.mode === 'service' ? g.deliver.unit : '', // 陪玩服务的计价单位：¥30 / 小时
     stock: stockOf(g, stats), // null = 不限
   })
 
-  // 给买家看的订单：去掉卡密编号、后台备注，加上「现在能不能申请退款」
-  function toUserOrder(o) {
-    const { cardIds, adminRemark, ...rest } = o
-    return { ...rest, goods: { ...o.goods, image: publicImage(o.goods.image) }, canRefund: canRefund(o, ctx.settings(), ctx.now()) }
-  }
+  // 给买家看的订单（白名单，见 views.js）：看不到打手、卡密编号、后台备注；带上「现在能不能申请退款」
+  const toUserOrder = (o, detail = false) => buyerOrderView(o, viewContext(ctx), detail)
 
   const myOrders = (meta) => ctx.load('orders').filter((o) => o.userId === uidOf(meta))
 
@@ -103,45 +101,49 @@ export function shopRoutes(ctx, svc) {
         categoryName: cat?.name || '',
         onSale: g.status === 'on',
         limit: g.limit,
-        deliverTip: g.deliver.mode === 'manual' ? g.deliver.tip : '',
+        min: g.deliver.mode === 'service' ? g.deliver.min || 1 : 1,
+        deliverTip: g.deliver.mode === 'manual' || g.deliver.mode === 'service' ? g.deliver.tip : '',
         deliverFields: deliverLabels(g),
+        form: (g.deliver.form || []).map(({ label, required, visible }) => ({ label, required, visible })), // 下单时要填的信息
         images: [g.image, ...g.images].map((img) => publicImage(img).url),
         description: g.description,
         notice: g.notice,
       }
     },
 
-    'POST /orders/create': (d, meta) => toUserOrder(svc.createOrder(uidOf(meta), d)),
+    'POST /orders/create': (d, meta) => toUserOrder(svc.createOrder(uidOf(meta), d), true),
 
     // 模拟「支付渠道扣款成功 + 支付回调」
-    'POST /orders/pay': ({ orderId }, meta) => toUserOrder(svc.pay(uidOf(meta), orderId)),
+    'POST /orders/pay': ({ orderId }, meta) => toUserOrder(svc.pay(uidOf(meta), orderId), true),
 
-    'POST /orders/cancel': ({ orderId }, meta) => toUserOrder(svc.cancel(uidOf(meta), orderId)),
+    'POST /orders/cancel': ({ orderId }, meta) => toUserOrder(svc.cancel(uidOf(meta), orderId), true),
 
-    'POST /orders/refund': ({ orderId, reason = '' }, meta) => toUserOrder(svc.requestRefund(uidOf(meta), orderId, reason)),
+    'POST /orders/refund': ({ orderId, reason = '' }, meta) => toUserOrder(svc.requestRefund(uidOf(meta), orderId, reason), true),
 
-    'POST /orders/refund-cancel': ({ orderId }, meta) => toUserOrder(svc.cancelRefund(uidOf(meta), orderId)),
+    'POST /orders/refund-cancel': ({ orderId }, meta) => toUserOrder(svc.cancelRefund(uidOf(meta), orderId), true),
 
-    // status：all | pending | delivering | completed | refunding | refunded | cancelled | aftersale（退款中 + 已退款）
+    // status：all | ongoing（待发货 + 服务中）| aftersale（退款中 + 已退款）| 或者某个具体状态
     'GET /orders/list': ({ status = 'all', page = 1, size = 10 }, meta) => {
       const source = myOrders(meta)
         .filter((o) => tabMatches(status, o.status))
         .sort((a, b) => b.createdAt - a.createdAt)
       const res = paginate(source, page, size)
-      return { ...res, list: res.list.map(toUserOrder) }
+      return { ...res, list: res.list.map((o) => toUserOrder(o)) }
     },
 
     'GET /orders/detail': ({ id }, meta) => {
       const o = myOrders(meta).find((x) => x.id === id)
       if (!o) fail(ERR.NOT_FOUND, '订单不存在')
-      return toUserOrder(o)
+      return toUserOrder(o, true)
     },
 
+    // 每个状态各几单，外加 all、ongoing（进行中）、aftersale（退款售后）
     'GET /orders/counts': (d, meta) => {
-      const counts = { all: 0, pending: 0, delivering: 0, completed: 0, refunding: 0, refunded: 0, cancelled: 0, aftersale: 0 }
+      const counts = { all: 0, ...Object.fromEntries(Object.values(ORDER_STATUS).map((k) => [k, 0])), ongoing: 0, aftersale: 0 }
       for (const o of myOrders(meta)) {
         counts.all += 1
-        counts[o.status] += 1
+        if (o.status in counts) counts[o.status] += 1
+        if (tabMatches('ongoing', o.status)) counts.ongoing += 1
         if (tabMatches('aftersale', o.status)) counts.aftersale += 1
       }
       return counts

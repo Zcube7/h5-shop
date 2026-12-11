@@ -9,12 +9,14 @@ import MeterBar from '../../components/MeterBar.vue'
 import StatusTag from '../../components/StatusTag.vue'
 import VipTag from '../../components/VipTag.vue'
 import { useAdminStore } from '../../stores/admin'
+import { useAuthStore } from '../../stores/auth'
 import { barOption, centsToNum } from '../../utils/charts'
 import { ago, date, dateTime, int, yuan } from '../../utils/fmt'
 
 const ACTIVITY_TEXT = { active30: '近 30 天下过单', silent30: '超过 30 天没下单', never: '从未购买' }
 
 const admin = useAdminStore()
+const auth = useAuthStore() // 客服只能看、写备注；限制下单只有管理员能做
 const user = ref(null)
 const loading = ref(false)
 const showPhone = ref(false)
@@ -316,7 +318,7 @@ const initial = (name) => Array.from(name || '?')[0]
 
         <section class="drawer-section">
           <h4>管理</h4>
-          <div class="manage">
+          <div v-if="auth.role === 'admin'" class="manage">
             <div>
               <div>下单权限</div>
               <div class="muted small">

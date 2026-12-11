@@ -73,7 +73,7 @@ describe('旧数据迁移', () => {
     const env = withOldData()
     env.shop('GET', '/shop/info')
     expect(env.storage.getItem(`${PREFIX}profile`)).toBe(null)
-    expect(env.read('schema')).toBe(2)
+    expect(env.read('schema')).toBe(3)
     expect(env.read('users')).toHaveLength(81)
     expect(env.read('goods')).toHaveLength(120)
     // 迁移过的旧订单在后台也能看到

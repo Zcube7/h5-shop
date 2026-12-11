@@ -5,6 +5,39 @@ export const authApi = {
   login: (username, password) => post('/login', { username, password }),
   logout: () => post('/logout', {}, { silent: true }),
   me: () => get('/me'),
+  /** 打手：接单中 / 休息 */
+  setStatus: (data) => post('/me/status', data),
+}
+
+// ===== 陪玩服务：派单台、打手工作台、员工 =====
+export const workApi = {
+  /** 客服派单台 { counts, columns, boosters }；mine = 只看我负责的 */
+  csBoard: (mine) => get('/workbench/cs', { mine }, { silent: true }),
+  /** 派单 / 改派 */
+  dispatch: (orderId, boosterId, note) => post('/orders/dispatch', { orderId, boosterId, note }),
+  withdraw: (orderId, reason) => post('/orders/withdraw', { orderId, reason }),
+  confirm: (orderId) => post('/orders/confirm', { orderId }),
+  rejectReport: (orderId, reason) => post('/orders/reject-report', { orderId, reason }),
+  /** 管理员改订单类型和分成比例 */
+  split: (orderId, orderType, ratio) => post('/orders/split', { orderId, orderType, ratio }),
+}
+
+export const boosterApi = {
+  workbench: () => get('/booster/workbench', undefined, { silent: true }),
+  /** month：'YYYY-MM' */
+  orders: (month) => get('/booster/orders', { month }),
+  detail: (id) => get('/booster/order', { id }),
+  accept: (orderId) => post('/booster/accept', { orderId }),
+  decline: (orderId, reason) => post('/booster/decline', { orderId, reason }),
+  /** images：data URL 数组 */
+  report: (orderId, text, images) => post('/booster/report', { orderId, text, images }),
+  giveUp: (orderId, reason) => post('/booster/give-up', { orderId, reason }),
+}
+
+export const staffApi = {
+  /** 管理员拿到全部员工 + 近 30 天业绩；客服只拿到启用的打手 */
+  list: () => get('/staff/list'),
+  setStatus: (id, status) => post('/staff/status', { id, status }),
 }
 
 /** days：7 或 30 */

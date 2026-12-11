@@ -14,7 +14,7 @@ import { dateTime, yuan } from '../../utils/fmt'
 
 const DAY = 24 * 3600 * 1000
 // 需要商家处理的页签，数量标成醒目色
-const TODO_TABS = new Set(['delivering', 'refunding'])
+const TODO_TABS = new Set(['dispatching', 'confirming', 'delivering', 'refunding'])
 
 const route = useRoute()
 const router = useRouter()
@@ -144,7 +144,7 @@ async function exportCsv() {
     </div>
 
     <el-table v-loading="loading" :data="rows" row-key="id" class="table" @row-click="(row) => admin.openOrder(row.id)">
-      <el-table-column label="商品" min-width="280">
+      <el-table-column label="商品" min-width="250">
         <template #default="{ row }">
           <div class="goods-cell">
             <img :src="row.goods.image.url" alt="" />
@@ -157,7 +157,7 @@ async function exportCsv() {
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="买家" min-width="190">
+      <el-table-column label="买家" min-width="170">
         <template #default="{ row }">
           <div class="buyer">
             <UserCell :user="row.buyer" :size="28" />
@@ -165,7 +165,17 @@ async function exportCsv() {
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="实付" width="120" align="right">
+      <el-table-column label="处理人" width="120">
+        <template #default="{ row }">
+          <template v-if="row.goods.deliverMode === 'service'">
+            <div v-if="row.booster" class="small">打手 {{ row.booster.name }}</div>
+            <div v-if="row.cs" class="muted small">客服 {{ row.cs.name }}</div>
+            <span v-if="!row.booster && !row.cs" class="muted small">未派单</span>
+          </template>
+          <span v-else class="muted small">—</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="实付" width="110" align="right">
         <template #default="{ row }">
           <span class="money">{{ yuan(row.amount) }}</span>
         </template>

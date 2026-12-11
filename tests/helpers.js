@@ -1,14 +1,21 @@
 // 测试共用：内存存储 + 可拨动的时钟 + 固定随机数
 import { expect } from 'vitest'
+import { demoAccount } from '../src/constants/staff.js'
 import { createMemoryStorage, PREFIX } from '../src/mock/db.js'
 import { createMockServer } from '../src/mock/server.js'
 import { mulberry32 } from '../src/mock/seed.js'
+import { buildLegacyData } from './fixtures/legacy.js'
 
 export const START = Date.UTC(2026, 10, 20, 2, 0, 0)
 
-export function setup() {
+/**
+ * catalog：'legacy' = 冻结的旧商品目录（加陪玩服务之前的 120 件商品，老测试都基于它）；
+ *          'new' = 现在的陪玩目录和演示数据。
+ */
+export function setup({ catalog = 'legacy' } = {}) {
   const env = { storage: createMemoryStorage(), clock: START }
-  env.make = () => createMockServer({ storage: env.storage, now: () => env.clock, random: mulberry32(7) })
+  const extra = catalog === 'legacy' ? { buildData: buildLegacyData } : {}
+  env.make = () => createMockServer({ storage: env.storage, now: () => env.clock, random: mulberry32(7), ...extra })
   env.api = env.make()
   /** 商城接口（当前用户 10001） */
   env.shop = (method, path, data) => env.api.handle(method, path, data)
@@ -18,7 +25,15 @@ export function setup() {
     if (!env.token) env.token = env.api.handle('POST', '/admin/login', { username: 'admin', password: 'admin123' }).token
     return env.api.handle(method, path, data, { token: env.token })
   }
-  env.create = (goodsId = 'g001', quantity = 1) => env.shop('POST', '/orders/create', { goodsId, quantity })
+  /** 用某个演示员工的身份调后台接口（kefu1、dashou1……），第一次调用时自动登录 */
+  const tokens = {}
+  env.as = (username) => (method, path, data) => {
+    if (!tokens[username]) tokens[username] = env.api.handle('POST', '/admin/login', { username, password: demoAccount(username).password }).token
+    return env.api.handle(method, path, data, { token: tokens[username] })
+  }
+  /** 员工记录（按账号找） */
+  env.staffOf = (username) => env.read('staff').find((s) => s.username === username)
+  env.create = (goodsId = 'g001', quantity = 1, extraData = {}) => env.shop('POST', '/orders/create', { goodsId, quantity, ...extraData })
   env.pay = (orderId) => env.shop('POST', '/orders/pay', { orderId })
   /** 直接读写存储里的集合（模拟极端情况用） */
   env.read = (name) => JSON.parse(env.storage.getItem(PREFIX + name))

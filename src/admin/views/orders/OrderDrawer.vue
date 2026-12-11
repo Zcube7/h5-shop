@@ -3,8 +3,9 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Delete, Plus } from '@element-plus/icons-vue'
-import { DELIVER_MODE_TEXT, STATUS_META } from '@/constants/order'
-import { goodsApi, ordersApi } from '../../api'
+import { DELIVER_MODE_TEXT, FORM_VISIBLE_TEXT, STATUS_META } from '@/constants/order'
+import { goodsApi, ordersApi, settingsApi, workApi } from '../../api'
+import DispatchDialog from '../work/DispatchDialog.vue'
 import StatusTag from '../../components/StatusTag.vue'
 import UserCell from '../../components/UserCell.vue'
 import VipTag from '../../components/VipTag.vue'
@@ -12,12 +13,12 @@ import { useAdminStore } from '../../stores/admin'
 import { copy } from '../../utils/clipboard'
 import { dateTime, yuan } from '../../utils/fmt'
 
-// 每个状态下商家能做的操作（真正的校验在服务端）
-const ACTIONS = {
-  pending: ['cancel'],
-  delivering: ['refund', 'deliver'],
-  completed: ['refund'],
-  refunding: ['reject', 'approve'],
+// 能做的操作由接口按订单状态和角色算好（order.actions），这里只管按它显示按钮
+const ALIAS = {
+  deliver: ['deliver', 'deliverStock'],
+  review: ['review'],
+  dispatch: ['dispatch', 'redispatch'],
+  rejectReport: ['reject'],
 }
 
 const admin = useAdminStore()
@@ -58,8 +59,10 @@ watch(
   { immediate: true },
 )
 
-const has = (a) => !!order.value && (ACTIONS[order.value.status] || []).includes(a)
-const anyAction = computed(() => ['cancel', 'refund', 'deliver', 'reject', 'approve'].some(has))
+const has = (a) => !!order.value && (ALIAS[a] || [a]).some((x) => (order.value.actions || []).includes(x))
+const anyAction = computed(() => ['cancel', 'refund', 'deliver', 'review', 'dispatch', 'withdraw', 'confirm', 'rejectReport'].some(has))
+const isService = computed(() => order.value?.goods.deliverMode === 'service')
+const reports = computed(() => [...(order.value?.reports || [])].reverse())
 const revoked = computed(() => order.value?.status === 'refunded')
 // 被拒绝过、现在不在退款中：显示上次的拒绝原因
 const rejected = computed(() => !!order.value?.refundRejectReason && order.value.status !== 'refunding')
@@ -72,10 +75,18 @@ const headline = computed(() => {
   switch (o.status) {
     case 'pending':
       return `等待买家付款，${dateTime(o.expireAt)} 前没付款会自动取消`
+    case 'dispatching':
+      return '买家已付款，等客服派单'
+    case 'assigned':
+      return `已派给打手 ${o.booster?.name || ''}，等他接单`
+    case 'serving':
+      return `打手 ${o.booster?.name || ''} 正在服务（${dateTime(o.acceptedAt)} 接单）`
+    case 'confirming':
+      return '打手已报单，等客服核对确认'
     case 'delivering':
       return o.goods.deliverMode === 'card' ? '付款时卡密不够，已转为人工发货：补充卡密后可以从库存发，也可以手动填写' : '买家已付款，等你发货'
     case 'completed':
-      return `已交付 · ${dateTime(o.deliveredAt)}`
+      return `${o.goods.deliverMode === 'service' ? '已完成' : '已交付'} · ${dateTime(o.deliveredAt)}`
     case 'refunding':
       return `买家申请退款，等你审核（申请前的状态：${STATUS_META[o.refundFrom]?.text || '已完成'}）`
     case 'refunded':
@@ -169,6 +180,58 @@ async function reject() {
   })
   if (r) run(() => ordersApi.review(o.id, false, r.value), '已拒绝退款')
 }
+
+// ---------- 陪玩服务：派单、撤回、确认、驳回、改分成 ----------
+const dispatchOpen = ref(false)
+function onDispatched(o) {
+  admin.changed()
+  if (o) order.value = o
+  else load(order.value.id)
+}
+
+async function withdraw() {
+  const o = order.value
+  const serving = o.status === 'serving'
+  const r = await ask('prompt', '撤回订单', serving ? `打手 ${o.booster?.name} 正在服务，撤回后订单回到「待派单」。请写明原因（打手能看到）：` : '撤回后订单回到「待派单」，可以重新派给别人。原因（选填）：', {
+    confirmButtonText: '撤回',
+    inputPlaceholder: '比如：买家要求换人',
+    inputValidator: (v) => (serving && !textLen(v) ? '请填写原因' : textLen(v) <= 100 || '最多 100 个字'),
+  })
+  if (r) run(() => workApi.withdraw(o.id, r.value), '已撤回，订单回到待派单')
+}
+
+async function confirmDone() {
+  const o = order.value
+  const r = await ask('confirm', '确认完成', '确认后订单完成，打手这单的收入计入本月；游戏账号密码会自动清除。', { confirmButtonText: '确认完成' })
+  if (r) run(() => workApi.confirm(o.id), '已确认，订单完成')
+}
+
+async function rejectReport() {
+  const r = await ask('prompt', '驳回报单', '驳回后订单回到「进行中」，打手补充后重新报单。驳回原因（打手能看到）：', {
+    confirmButtonText: '驳回',
+    inputPlaceholder: '比如：截图看不到战绩，请补一张结算截图',
+    inputValidator: (v) => (!textLen(v) ? '请填写驳回原因' : textLen(v) <= 100 || '最多 100 个字'),
+  })
+  if (r) run(() => workApi.rejectReport(order.value.id, r.value), '已驳回')
+}
+
+const sp = reactive({ open: false, types: [], type: '', ratio: 0 })
+async function openSplit() {
+  const s = await settingsApi.get().catch(() => null)
+  if (!s) return
+  sp.types = s.orderTypes
+  sp.type = sp.types.some((t) => t.id === order.value.orderType) ? order.value.orderType : sp.types[0]?.id
+  sp.ratio = order.value.ratio
+  sp.open = true
+}
+function onSplitType(id) {
+  const t = sp.types.find((x) => x.id === id)
+  if (t) sp.ratio = t.ratio
+}
+async function submitSplit() {
+  if (await run(() => workApi.split(order.value.id, sp.type, sp.ratio), '分成已修改')) sp.open = false
+}
+const splitPreview = computed(() => (order.value ? Math.round((order.value.amount * (Number(sp.ratio) || 0)) / 100) : 0))
 
 // ---------- 发货 ----------
 const dlg = reactive({ open: false, canStock: false, stock: 0, fromStock: false, groups: [] })
@@ -285,7 +348,53 @@ async function openBuyer() {
           </div>
         </section>
 
-        <section class="drawer-section">
+        <template v-if="isService">
+          <section class="drawer-section">
+            <h4>下单信息</h4>
+            <div v-if="!order.form.length" class="muted">没有下单信息</div>
+            <div v-for="f in order.form" :key="f.label" class="kv">
+              <span class="k">{{ f.label }}</span>
+              <span class="v" :class="{ secret: f.visible === 'serving' }">{{ f.cleared ? '（订单结束，已清除）' : f.value || '—' }}</span>
+              <el-tag size="small" :type="f.visible === 'booster' ? 'success' : f.visible === 'serving' ? 'warning' : 'info'" effect="plain">{{ FORM_VISIBLE_TEXT[f.visible] }}</el-tag>
+            </div>
+          </section>
+
+          <section class="drawer-section">
+            <h4>服务</h4>
+            <div class="kv"><span class="k">负责客服</span><span class="v">{{ order.cs?.name || '—' }}</span></div>
+            <div class="kv"><span class="k">打手</span><span class="v">{{ order.booster?.name || '还没派单' }}</span></div>
+            <div v-if="order.dispatchNote" class="kv"><span class="k">派单备注</span><span class="v">{{ order.dispatchNote }}</span></div>
+            <div v-if="order.dispatchedAt" class="kv"><span class="k">派单时间</span><span class="v">{{ dateTime(order.dispatchedAt) }}</span></div>
+            <div v-if="order.acceptedAt" class="kv"><span class="k">接单时间</span><span class="v">{{ dateTime(order.acceptedAt) }}</span></div>
+            <div class="kv">
+              <span class="k">打手分成</span>
+              <span class="v">
+                {{ order.orderTypeName }} · {{ order.ratio }}% · <b class="money">{{ yuan(order.split) }}</b>
+                <span class="muted">{{ order.incomeCounted ? '（已计入打手收入）' : order.status === 'refunded' ? '（已退款，不计收入）' : '（完成后计入）' }}</span>
+              </span>
+              <el-button v-if="has('split')" link type="primary" size="small" @click="openSplit">修改</el-button>
+            </div>
+          </section>
+
+          <section class="drawer-section">
+            <h4>报单记录</h4>
+            <div v-if="!reports.length" class="muted">还没有报单</div>
+            <div v-for="(r, i) in reports" :key="i" class="report">
+              <div class="r-head">
+                <b>第 {{ reports.length - i }} 次</b>
+                <span class="muted">{{ dateTime(r.at) }}</span>
+                <el-tag v-if="r.rejectedAt" size="small" type="danger" effect="plain">已驳回</el-tag>
+              </div>
+              <div>{{ r.text }}</div>
+              <div v-if="r.images.length" class="r-imgs">
+                <el-image v-for="(u, j) in r.images" :key="j" :src="u" fit="cover" :preview-src-list="r.images" :initial-index="j" preview-teleported />
+              </div>
+              <div v-if="r.rejectedAt" class="r-reject">驳回原因：{{ r.rejectReason }}（{{ dateTime(r.rejectedAt) }}）</div>
+            </div>
+          </section>
+        </template>
+
+        <section v-if="!isService || order.deliverables.length" class="drawer-section">
           <h4>
             交付内容
             <el-tag v-if="revoked && order.deliverables.length" size="small" type="info" effect="plain">已失效</el-tag>
@@ -305,7 +414,7 @@ async function openBuyer() {
           <h4>订单信息</h4>
           <div class="kv"><span class="k">下单时间</span><span class="v">{{ dateTime(order.createdAt) }}</span></div>
           <div v-if="order.paidAt" class="kv"><span class="k">付款时间</span><span class="v">{{ dateTime(order.paidAt) }}</span></div>
-          <div v-if="order.deliveredAt" class="kv"><span class="k">交付时间</span><span class="v">{{ dateTime(order.deliveredAt) }}</span></div>
+          <div v-if="order.deliveredAt" class="kv"><span class="k">{{ isService ? '完成时间' : '交付时间' }}</span><span class="v">{{ dateTime(order.deliveredAt) }}</span></div>
           <template v-if="order.refundRequestedAt">
             <div class="kv"><span class="k">退款原因</span><span class="v">{{ order.refundReason }}</span></div>
             <div class="kv"><span class="k">申请退款</span><span class="v">{{ dateTime(order.refundRequestedAt) }}</span></div>
@@ -318,7 +427,7 @@ async function openBuyer() {
           <h4>处理记录</h4>
           <el-timeline class="timeline">
             <el-timeline-item v-for="(e, i) in events" :key="i" :timestamp="dateTime(e.at)" :type="i === 0 ? 'primary' : ''" placement="top">
-              {{ e.text }}
+              {{ e.text }}<span v-if="e.by" class="muted by"> · {{ e.by }}</span>
             </el-timeline-item>
           </el-timeline>
         </section>
@@ -337,12 +446,41 @@ async function openBuyer() {
       <div class="footer">
         <el-button v-if="has('cancel')" :loading="busy" @click="cancelOrder">取消订单</el-button>
         <el-button v-if="has('refund')" type="danger" plain :loading="busy" @click="refund">退款</el-button>
-        <el-button v-if="has('reject')" :loading="busy" @click="reject">拒绝退款</el-button>
-        <el-button v-if="has('approve')" type="primary" :loading="busy" @click="approve">同意退款</el-button>
+        <el-button v-if="has('review')" :loading="busy" @click="reject">拒绝退款</el-button>
+        <el-button v-if="has('review')" type="primary" :loading="busy" @click="approve">同意退款</el-button>
         <el-button v-if="has('deliver')" type="primary" :loading="busy" @click="openDeliver">发货</el-button>
+        <el-button v-if="has('withdraw')" :loading="busy" @click="withdraw">撤回</el-button>
+        <el-button v-if="has('rejectReport')" :loading="busy" @click="rejectReport">驳回报单</el-button>
+        <el-button v-if="has('confirm')" type="primary" :loading="busy" @click="confirmDone">确认完成</el-button>
+        <el-button v-if="has('dispatch')" type="primary" :loading="busy" @click="dispatchOpen = true">{{ order.status === 'assigned' ? '改派' : '派单' }}</el-button>
       </div>
     </template>
   </el-drawer>
+
+  <DispatchDialog v-model="dispatchOpen" :order="order" @done="onDispatched" />
+
+  <el-dialog v-model="sp.open" title="修改订单类型和分成" width="440px" append-to-body>
+    <el-form label-width="90px">
+      <el-form-item label="订单类型">
+        <el-select v-model="sp.type" @change="onSplitType">
+          <el-option v-for="t in sp.types" :key="t.id" :label="`${t.name}（默认 ${t.ratio}%）`" :value="t.id" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="打手分成">
+        <el-input-number v-model="sp.ratio" :min="0" :max="100" :step="5" />
+        <span class="muted" style="margin-left: 8px">%</span>
+      </el-form-item>
+      <el-form-item label="打手拿到">
+        <b class="money">{{ yuan(splitPreview) }}</b>
+        <span class="muted" style="margin-left: 8px">店铺留 {{ yuan((order?.amount || 0) - splitPreview) }}</span>
+      </el-form-item>
+    </el-form>
+    <p class="muted" style="margin: 0; font-size: 12px">只改这一单；修改会记进处理记录。</p>
+    <template #footer>
+      <el-button @click="sp.open = false">取消</el-button>
+      <el-button type="primary" :loading="busy" @click="submitSplit">保存</el-button>
+    </template>
+  </el-dialog>
 
   <el-dialog v-model="dlg.open" title="发货" width="600px" append-to-body :close-on-click-modal="false">
     <template v-if="order">
@@ -496,6 +634,41 @@ async function openBuyer() {
 }
 .timeline :deep(.el-timeline-item) {
   padding-bottom: 12px;
+}
+.secret {
+  font-family: ui-monospace, Consolas, monospace;
+  color: #722ed1;
+}
+.by {
+  font-size: 12px;
+}
+.report {
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  background: #f7f8fa;
+  border-radius: 6px;
+}
+.r-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+.r-imgs {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.r-imgs .el-image {
+  width: 96px;
+  height: 64px;
+  border-radius: 4px;
+}
+.r-reject {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #b35900;
 }
 .remark-bar {
   display: flex;

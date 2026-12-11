@@ -1,11 +1,107 @@
 // 经营数据：累计消费、VIP 定级、用户指标、概览汇总。都是纯函数，单独有测试。
-import { ORDER_STATUS as S } from '../constants/order.js'
+import { BOOSTER_ACTIVE_STATUSES, ORDER_STATUS as S, PAID_STATUSES } from '../constants/order.js'
 import { VIP_NAMES } from '../constants/vip.js'
 import { publicImage } from './placeholder.js'
 import { DAY, dateKey, dayStart, monthStart } from './util.js'
 
-/** 算作消费的订单：待发货、已完成、退款中（退款完成后就不算了） */
-export const isSpendOrder = (o) => o.status === S.DELIVERING || o.status === S.COMPLETED || o.status === S.REFUNDING
+/** 算作消费的订单：已付款、还没退款的（服务中、待发货、已完成、退款中；退款完成后就不算了） */
+export const isSpendOrder = (o) => PAID_STATUSES.includes(o.status)
+
+// ---------- 陪玩服务：分成和收入 ----------
+/** 打手这单能分到的钱（分）= 实付 × 分成比例，四舍五入到分 */
+export const splitAmount = (o) => Math.round((o.amount * (o.ratio || 0)) / 100)
+
+/** 计入打手收入的单：客服确认完成的服务单（完成后申请售后、还在审核的照算；同意退款后不算） */
+export function isIncomeOrder(o) {
+  if (!o.boosterId || o.goods?.deliverMode !== 'service') return false
+  return o.status === S.COMPLETED || (o.status === S.REFUNDING && o.refundFrom === S.COMPLETED)
+}
+
+export const orderIncome = (o) => (isIncomeOrder(o) ? splitAmount(o) : 0)
+
+/** 打手手上的单：待接单、进行中、待确认（这几个状态里申请了退款、暂停服务的也算） */
+export const isBoosterActive = (o) =>
+  BOOSTER_ACTIVE_STATUSES.includes(o.status) || (o.status === S.REFUNDING && BOOSTER_ACTIVE_STATUSES.includes(o.refundFrom))
+
+/**
+ * 员工业绩 Map(staffId → {...})，[from, to) 时间段内：
+ * 打手：done 完成单数、income 收入、declines 拒单、giveups 退单、avgMinutes 平均用时（接单到客服确认）；
+ * 客服：dispatches 派单（含改派）、confirms 确认完成。
+ * active = 打手现在手上的单数（不看时间段）。拒单、派单这些按处理记录里的 byId 统计。
+ */
+export function staffPerformance(orders, from = 0, to = Infinity) {
+  const map = new Map()
+  const get = (id) => {
+    let p = map.get(id)
+    if (!p) map.set(id, (p = { active: 0, done: 0, income: 0, declines: 0, giveups: 0, dispatches: 0, confirms: 0, avgMinutes: 0, minutes: 0, timed: 0 }))
+    return p
+  }
+  for (const o of orders) {
+    if (o.boosterId) {
+      const p = get(o.boosterId)
+      if (isBoosterActive(o)) p.active += 1
+      if (isIncomeOrder(o) && o.deliveredAt >= from && o.deliveredAt < to) {
+        p.done += 1
+        p.income += splitAmount(o)
+        if (o.acceptedAt) {
+          p.minutes += (o.deliveredAt - o.acceptedAt) / 60000
+          p.timed += 1
+        }
+      }
+    }
+    for (const e of o.events || []) {
+      if (!e.byId || !e.kind || e.at < from || e.at >= to) continue
+      const p = get(e.byId)
+      if (e.kind === 'decline') p.declines += 1
+      else if (e.kind === 'giveup') p.giveups += 1
+      else if (e.kind === 'dispatch' || e.kind === 'redispatch') p.dispatches += 1
+      else if (e.kind === 'confirm') p.confirms += 1
+    }
+  }
+  for (const p of map.values()) {
+    p.avgMinutes = p.timed ? Math.round(p.minutes / p.timed) : 0
+    delete p.minutes
+    delete p.timed
+  }
+  return map
+}
+
+export const EMPTY_PERF = Object.freeze({ active: 0, done: 0, income: 0, declines: 0, giveups: 0, dispatches: 0, confirms: 0, avgMinutes: 0 })
+
+/** 概览「团队」一栏 */
+export function teamSummary(orders, staff, now) {
+  const today0 = dayStart(now)
+  const month0 = monthStart(now)
+  const boosters = staff.filter((s) => s.role === 'booster' && s.status === 'active')
+  const month = staffPerformance(orders, month0)
+  const today = staffPerformance(orders, today0)
+  let gmv = 0
+  let share = 0
+  let done = 0
+  let doneToday = 0
+  for (const o of orders) {
+    if (!isIncomeOrder(o)) continue
+    if (o.deliveredAt >= month0) {
+      gmv += o.amount
+      share += splitAmount(o)
+      done += 1
+    }
+    if (o.deliveredAt >= today0) doneToday += 1
+  }
+  return {
+    boostersOnline: boosters.filter((b) => b.online).length,
+    boostersTotal: boosters.length,
+    serving: orders.filter((o) => o.status === S.SERVING).length,
+    doneToday,
+    month: { gmv, share, keep: gmv - share, done },
+    rank: boosters
+      .map((b) => ({ id: b.id, name: b.name, online: b.online, done: month.get(b.id)?.done || 0, income: month.get(b.id)?.income || 0 }))
+      .sort((a, b) => b.income - a.income || b.done - a.done || a.id.localeCompare(b.id)),
+    cs: staff
+      .filter((s) => s.role === 'cs' && s.status === 'active')
+      .map((c) => ({ id: c.id, name: c.name, dispatches: today.get(c.id)?.dispatches || 0, confirms: today.get(c.id)?.confirms || 0 })),
+  }
+}
 
 /** 累计消费对应的 VIP 等级：0 = 普通，1~3 = VIP1~3 */
 export function vipLevelOf(spent, thresholds) {
@@ -180,7 +276,7 @@ export function lowStockGoods(goods, cards, threshold) {
 }
 
 /** 后台概览 */
-export function dashboardSummary({ orders, users, goods, cards, settings, now, days }) {
+export function dashboardSummary({ orders, users, goods, cards, settings, now, days, staff = [] }) {
   const today0 = dayStart(now)
   const tomorrow0 = dayStart(now, 1)
   const yesterday0 = dayStart(now, -1)
@@ -214,10 +310,13 @@ export function dashboardSummary({ orders, users, goods, cards, settings, now, d
     // 今天还没过完：和昨天的同一时段比（0 点到现在这个钟点），不和昨天全天比
     yesterday: periodSummary(orders, users, yesterday0, Math.min(today0, yesterday0 + (now - today0))),
     todo: {
+      dispatching: orders.filter((o) => o.status === S.DISPATCHING).length,
+      confirming: orders.filter((o) => o.status === S.CONFIRMING).length,
       delivering: orders.filter((o) => o.status === S.DELIVERING).length,
       refunding: orders.filter((o) => o.status === S.REFUNDING).length,
       lowStock: low.length,
     },
+    team: teamSummary(orders, staff, now),
     lowStock: low.slice(0, 10),
     trend,
     topGoods,

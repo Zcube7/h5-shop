@@ -3,8 +3,11 @@ import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Lock, Shop, User } from '@element-plus/icons-vue'
 import { USE_MOCK } from '@/config'
+import { ROLE_TEXT, SWITCH_ACCOUNTS } from '@/constants/staff'
 import { authApi } from '../api'
+import { homeOf } from '../roles'
 import { useAuthStore } from '../stores/auth'
+import { loginAs } from '../utils/demo'
 
 const route = useRoute()
 const router = useRouter()
@@ -23,8 +26,9 @@ async function submit() {
   if (!(await formRef.value.validate().catch(() => false))) return
   loading.value = true
   try {
-    auth.set(await authApi.login(form.username, form.password))
-    const to = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') ? route.query.redirect : '/dashboard'
+    const r = await authApi.login(form.username, form.password)
+    auth.set(r)
+    const to = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') ? route.query.redirect : homeOf(r.role)
     router.replace(to)
   } catch {
     /* request 已提示 */
@@ -32,6 +36,20 @@ async function submit() {
     loading.value = false
   }
 }
+
+// 演示账号：点一下直接以这个角色进入
+const quick = ref('')
+async function enter(username) {
+  quick.value = username
+  try {
+    router.replace(await loginAs(username))
+  } catch {
+    /* request 已提示 */
+  } finally {
+    quick.value = ''
+  }
+}
+const ROLE_TAG = { admin: 'danger', cs: 'primary', booster: 'success' }
 </script>
 
 <template>
@@ -58,9 +76,17 @@ async function submit() {
         </el-form-item>
         <el-button type="primary" size="large" class="btn" :loading="loading" native-type="submit">登录</el-button>
       </el-form>
-      <el-alert v-if="USE_MOCK" type="info" :closable="false" show-icon class="tip">
-        演示账号 admin，密码 admin123。数据只存在这台电脑的浏览器里，和商城共用。
-      </el-alert>
+      <div v-if="USE_MOCK" class="demo">
+        <div class="demo-title">演示账号，点一下直接进入</div>
+        <div class="demo-grid">
+          <button v-for="a in SWITCH_ACCOUNTS" :key="a.username" type="button" class="demo-btn" :disabled="!!quick" @click="enter(a.username)">
+            <el-tag size="small" effect="plain" :type="ROLE_TAG[a.role]">{{ ROLE_TEXT[a.role] }}</el-tag>
+            <span class="demo-name">{{ a.name }}</span>
+            <span class="demo-user">{{ a.username }}</span>
+          </button>
+        </div>
+        <p class="demo-note">数据都是演示用的假数据，只存在你这台电脑的浏览器里。进去后右上角可以随时切换角色。</p>
+      </div>
     </div>
   </div>
 </template>
@@ -74,7 +100,7 @@ async function submit() {
   background: linear-gradient(135deg, #fff1eb 0%, #f3f4f6 60%);
 }
 .box {
-  width: 380px;
+  width: 420px;
   padding: 36px 32px 28px;
   background: #fff;
   border-radius: 12px;
@@ -93,7 +119,53 @@ async function submit() {
 .btn {
   width: 100%;
 }
-.tip {
-  margin-top: 18px;
+.demo {
+  padding-top: 18px;
+  margin-top: 22px;
+  border-top: 1px dashed #e5e6eb;
+}
+.demo-title {
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.demo-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.demo-btn {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 10px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: #fff;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+}
+.demo-btn:hover:not(:disabled) {
+  background: #fff7f3;
+  border-color: #ffb199;
+}
+.demo-btn:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+.demo-name {
+  font-size: 14px;
+}
+.demo-user {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.demo-note {
+  margin: 12px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-3);
 }
 </style>

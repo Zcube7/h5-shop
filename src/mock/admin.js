@@ -1,37 +1,31 @@
-// 管理后台接口（路径都以 /admin 开头）。除了登录，都要带登录时拿到的 token，否则返回 401。
+// 管理后台接口（路径都以 /admin 开头）。除了登录，都要带登录时拿到的 token，否则返回 401；角色不对返回 403。
+// 登录和员工管理在 staff.js，派单 / 报单这些在 work.js。
 import { ERR } from '../api/errors.js'
-import { STATUS_META } from '../constants/order.js'
+import { ORDER_STATUS, SERVICE_UNITS, STATUS_META } from '../constants/order.js'
 import { VIP_NAMES } from '../constants/vip.js'
 import { formatPrice, formatTime, maskPhone } from '../utils/format.js'
 import { CURRENT_USER_ID } from './demo.js'
-import { canRefund } from './orders.js'
 import { publicImage, resolveImage } from './placeholder.js'
 import { fakeCardValues } from './seed.js'
 import { bySort } from './shop.js'
-import {
-  activityOf,
-  cardStatsByGoods,
-  dashboardSummary,
-  EMPTY_SUMMARY,
-  summarizeByUser,
-  userSpendDetail,
-  usersOverview,
-  vipLevelOf,
-  vipProgress,
-} from './stats.js'
-import { ALNUM, DAY, fail, inRange, nextId, paginate, textLen, toCsv, toInt, trimStr } from './util.js'
+import { activityOf, cardStatsByGoods, dashboardSummary, EMPTY_SUMMARY, summarizeByUser, userSpendDetail, usersOverview, vipLevelOf, vipProgress } from './stats.js'
+import { ALNUM, fail, inRange, nextId, paginate, textLen, toCsv, toInt, trimStr } from './util.js'
+import { staffOrderView, viewContext } from './views.js'
 
-// 假数据模式的演示账号（登录页上有提示）。接真后端后，账号密码由服务端配置
-export const DEMO_ADMIN = { username: 'admin', password: 'admin123', name: '店主' }
-const SESSION_MS = 7 * DAY
+const STAFF = ['admin', 'cs']
 
-export const PUBLIC_ADMIN_ROUTES = new Set(['POST /admin/login'])
-
-export function checkAdmin(ctx, token) {
-  const t = ctx.now()
-  if (!token || !ctx.load('adminSessions').some((s) => s.token === token && s.expireAt > t)) {
-    fail(ERR.UNAUTHORIZED, '登录已过期，请重新登录')
-  }
+// 管理员和客服都能用的接口；没写在这里的默认只有管理员能用
+export const ADMIN_ROUTE_ROLES = {
+  'GET /admin/orders/list': STAFF,
+  'GET /admin/orders/counts': STAFF,
+  'GET /admin/orders/detail': STAFF,
+  'GET /admin/orders/export': STAFF,
+  'POST /admin/orders/cancel': STAFF,
+  'POST /admin/orders/deliver': STAFF,
+  'POST /admin/orders/review': STAFF,
+  'POST /admin/orders/remark': STAFF,
+  'GET /admin/users/detail': STAFF,
+  'POST /admin/users/remark': STAFF,
 }
 
 const EMPTY_STATS = Object.freeze({ unused: 0, locked: 0, sold: 0, void: 0 })
@@ -69,9 +63,32 @@ function readLines(v, what, maxItems, maxLen) {
   return list
 }
 
-function readDeliver(dv) {
+const FORM_VISIBLE = ['booster', 'serving', 'staff']
+
+/** 下单信息的字段定义：[{ label, required, visible }]，最多 6 个 */
+function readFormDefs(v) {
+  const list = (Array.isArray(v) ? v : [])
+    .map((f) => ({ label: trimStr(f?.label), required: !!f?.required, visible: FORM_VISIBLE.includes(f?.visible) ? f.visible : 'booster' }))
+    .filter((f) => f.label)
+  if (list.length > 6) fail(ERR.BAD_REQUEST, '下单信息最多 6 项')
+  if (list.some((f) => textLen(f.label) > 10)) fail(ERR.BAD_REQUEST, '下单信息的名称最多 10 个字')
+  if (new Set(list.map((f) => f.label)).size < list.length) fail(ERR.BAD_REQUEST, '下单信息的名称不能重复')
+  return list
+}
+
+function readDeliver(dv, settings) {
   const mode = dv?.mode
-  if (!['card', 'fixed', 'manual'].includes(mode)) fail(ERR.BAD_REQUEST, '请选择交付方式')
+  if (!['card', 'fixed', 'manual', 'service'].includes(mode)) fail(ERR.BAD_REQUEST, '请选择交付方式')
+  if (mode === 'service') {
+    const unit = trimStr(dv.unit)
+    if (!SERVICE_UNITS.includes(unit)) fail(ERR.BAD_REQUEST, '请选择计价单位')
+    const min = dv.min === undefined || dv.min === '' ? 1 : toInt(dv.min)
+    if (!inRange(min, 1, 99)) fail(ERR.BAD_REQUEST, '最少购买数量需在 1 ~ 99 之间')
+    if (!settings.orderTypes.some((t) => t.id === dv.orderType)) fail(ERR.BAD_REQUEST, '请选择订单类型')
+    const tip = trimStr(dv.tip)
+    if (textLen(tip) > 30) fail(ERR.BAD_REQUEST, '服务说明最多 30 个字')
+    return { mode, unit, min, orderType: dv.orderType, form: readFormDefs(dv.form), fields: [], content: [], tip }
+  }
   const fields = (Array.isArray(dv.fields) ? dv.fields : []).map(trimStr).filter(Boolean)
   const content = (Array.isArray(dv.content) ? dv.content : [])
     .map((f) => ({ label: trimStr(f?.label), value: trimStr(f?.value) }))
@@ -95,10 +112,11 @@ function readDeliver(dv) {
   }
   if (fields.length > 3) fail(ERR.BAD_REQUEST, '最多 3 个字段')
   if (textLen(tip) > 30) fail(ERR.BAD_REQUEST, '发货说明最多 30 个字')
-  return { mode, fields, content: [], tip }
+  const form = readFormDefs(dv.form)
+  return form.length ? { mode, fields, content: [], tip, form } : { mode, fields, content: [], tip }
 }
 
-function readGoodsInput(d, categories) {
+function readGoodsInput(d, categories, settings) {
   const title = trimStr(d.title)
   if (!title) fail(ERR.BAD_REQUEST, '请填写商品标题')
   if (textLen(title) > 30) fail(ERR.BAD_REQUEST, '标题最多 30 个字')
@@ -115,6 +133,8 @@ function readGoodsInput(d, categories) {
   if (originPrice && originPrice <= price) fail(ERR.BAD_REQUEST, '划线价要高于售价；不需要可以留空')
   const limit = toInt(d.limit)
   if (!inRange(limit, 1, 99)) fail(ERR.BAD_REQUEST, '每单限购需在 1 ~ 99 之间')
+  const deliver = readDeliver(d.deliver, settings)
+  if (deliver.mode === 'service' && deliver.min > limit) fail(ERR.BAD_REQUEST, '最少购买数量不能超过每单限购')
   const sort = d.sort === undefined || d.sort === '' ? 0 : toInt(d.sort)
   if (!inRange(sort, -99999, 99999)) fail(ERR.BAD_REQUEST, '排序值需在 -99999 ~ 99999 之间')
   const images = Array.isArray(d.images) ? d.images : []
@@ -133,8 +153,28 @@ function readGoodsInput(d, categories) {
     images: images.map((img) => readImage(img, '详情图')),
     description: readLines(d.description, '商品说明', 10, 300),
     notice: readLines(d.notice, '购买须知', 10, 100),
-    deliver: readDeliver(d.deliver),
+    deliver,
   }
+}
+
+/** 订单类型：[{ id, name, ratio }]，至少一个；新加的没有 id，这里按顺序补 t1、t2…… */
+function readOrderTypes(v) {
+  const list = Array.isArray(v) ? v : []
+  if (!list.length) fail(ERR.BAD_REQUEST, '至少要有一个订单类型')
+  if (list.length > 10) fail(ERR.BAD_REQUEST, '订单类型最多 10 个')
+  const out = []
+  for (const x of list) {
+    const name = trimStr(x?.name)
+    if (!name) fail(ERR.BAD_REQUEST, '请填写订单类型的名称')
+    if (textLen(name) > 8) fail(ERR.BAD_REQUEST, '订单类型的名称最多 8 个字')
+    const ratio = toInt(x?.ratio)
+    if (!inRange(ratio, 0, 100)) fail(ERR.BAD_REQUEST, '分成比例需在 0 ~ 100 之间')
+    out.push({ id: /^t\d+$/.test(x?.id) ? x.id : '', name, ratio })
+  }
+  if (new Set(out.map((t) => t.name)).size < out.length) fail(ERR.BAD_REQUEST, '订单类型的名称不能重复')
+  for (const t of out) if (!t.id) t.id = nextId(out.filter((x) => x.id), 't')
+  if (new Set(out.map((t) => t.id)).size < out.length) fail(ERR.BAD_REQUEST, '订单类型重复了')
+  return out
 }
 
 function readSettings(patch, current) {
@@ -165,6 +205,7 @@ function readSettings(patch, current) {
     s.lowStock = toInt(patch.lowStock)
     if (!inRange(s.lowStock, 0, 999)) fail(ERR.BAD_REQUEST, '库存告急阈值需在 0 ~ 999 之间')
   }
+  if ('orderTypes' in patch) s.orderTypes = readOrderTypes(patch.orderTypes)
   if ('vipThresholds' in patch) {
     const v = Array.isArray(patch.vipThresholds) ? patch.vipThresholds.map(toInt) : []
     if (v.length !== 3 || !v.every((n) => inRange(n, 1, 99999999))) fail(ERR.BAD_REQUEST, '请填写三档 VIP 门槛（0.01 ~ 999999.99 元）')
@@ -264,6 +305,7 @@ export function adminRoutes(ctx, svc) {
       status: g.status,
       image: publicImage(g.image),
       deliverMode: g.deliver.mode,
+      unit: g.deliver.mode === 'service' ? g.deliver.unit : '',
       stock: g.deliver.mode === 'card' ? s.unused : null,
       locked: s.locked,
       updatedAt: g.updatedAt,
@@ -275,33 +317,11 @@ export function adminRoutes(ctx, svc) {
     return { ...g, image: resolveImage(g.image), images: g.images.map(resolveImage), cardStats: { ...stats } }
   }
 
-  // 买家信息（带 VIP 等级）
-  function buyerInfo(users, sums, thresholds) {
-    const byId = new Map(users.map((u) => [u.id, u]))
-    return (userId) => {
-      const u = byId.get(userId)
-      const spent = (sums.get(userId) || EMPTY_SUMMARY).spent
-      return {
-        id: userId,
-        nickname: u?.nickname || '已注销用户',
-        avatarColor: u?.avatarColor || '#909399',
-        status: u?.status || 'active',
-        vipLevel: vipLevelOf(spent, thresholds),
-      }
-    }
+  function orderDetail(id, me) {
+    return staffOrderView(findOrder(ctx.load('orders'), id), viewContext(ctx, me), true)
   }
 
-  function orderView(o, buyer, settings) {
-    return { ...o, goods: { ...o.goods, image: publicImage(o.goods.image) }, buyer: buyer(o.userId), canRefund: canRefund(o, settings, now()) }
-  }
-
-  function orderDetail(id) {
-    const orders = ctx.load('orders')
-    const settings = ctx.settings()
-    const o = findOrder(orders, id)
-    return orderView(o, buyerInfo(ctx.load('users'), summarizeByUser(orders), settings.vipThresholds), settings)
-  }
-
+  // 筛选：status、keyword（订单号 / 商品名）、buyer（买家 ID / 昵称）、userId、csId、boosterId、from / to（下单时间）
   function filterOrders(orders, users, d) {
     const nick = new Map(users.map((u) => [u.id, u.nickname.toLowerCase()]))
     const kw = trimStr(d.keyword).toLowerCase()
@@ -313,6 +333,8 @@ export function adminRoutes(ctx, svc) {
         (o) =>
           (!d.status || d.status === 'all' || o.status === d.status) &&
           (!d.userId || o.userId === d.userId) &&
+          (!d.csId || o.csId === d.csId) &&
+          (!d.boosterId || o.boosterId === d.boosterId) &&
           (!kw || o.id.includes(kw) || o.goods.title.toLowerCase().includes(kw)) &&
           (!buyer || o.userId.includes(buyer) || (nick.get(o.userId) || '').includes(buyer)) &&
           o.createdAt >= from &&
@@ -365,26 +387,6 @@ export function adminRoutes(ctx, svc) {
 
   // ---------- 路由 ----------
   return {
-    // ===== 登录 =====
-    'POST /admin/login': ({ username, password }) => {
-      if (trimStr(username) !== DEMO_ADMIN.username || String(password ?? '') !== DEMO_ADMIN.password) {
-        fail(ERR.BAD_REQUEST, '账号或密码错误')
-      }
-      const t = now()
-      const token = ctx.randStr(32, ALNUM)
-      const sessions = ctx.load('adminSessions').filter((s) => s.expireAt > t).slice(-9)
-      sessions.push({ token, expireAt: t + SESSION_MS })
-      ctx.save('adminSessions', sessions)
-      return { token, expireAt: t + SESSION_MS, name: DEMO_ADMIN.name }
-    },
-
-    'POST /admin/logout': (d, meta) => {
-      ctx.save('adminSessions', ctx.load('adminSessions').filter((s) => s.token !== meta.token))
-      return true
-    },
-
-    'GET /admin/me': () => ({ username: DEMO_ADMIN.username, name: DEMO_ADMIN.name }),
-
     // ===== 概览 =====
     'GET /admin/dashboard': ({ days }) =>
       dashboardSummary({
@@ -393,6 +395,7 @@ export function adminRoutes(ctx, svc) {
         goods: ctx.load('goods'),
         cards: ctx.load('cards'),
         settings: ctx.settings(),
+        staff: ctx.load('staff'),
         now: now(),
         days: toInt(days) === 30 ? 30 : 7,
       }),
@@ -425,7 +428,7 @@ export function adminRoutes(ctx, svc) {
     'POST /admin/goods/save': (d) => {
       const goods = ctx.load('goods')
       const existing = d.id ? findGoods(goods, d.id) : null
-      const input = readGoodsInput(d, ctx.load('categories'))
+      const input = readGoodsInput(d, ctx.load('categories'), ctx.settings())
       // 还有可售 / 锁定的卡密时，不能改卡密字段的个数（旧卡密的格式就对不上了）
       if (existing?.deliver.mode === 'card' && input.deliver.mode === 'card' && existing.deliver.fields.length !== input.deliver.fields.length) {
         const busy = ctx.load('cards').some((c) => c.goodsId === existing.id && (c.status === 'unused' || c.status === 'locked'))
@@ -675,30 +678,34 @@ export function adminRoutes(ctx, svc) {
     },
 
     // ===== 订单 =====
-    // 筛选：status、keyword（订单号 / 商品名）、buyer（买家 ID / 昵称）、userId、from / to（下单时间）
-    'GET /admin/orders/list': (d) => {
+    'GET /admin/orders/list': (d, meta) => {
       const orders = ctx.load('orders')
-      const users = ctx.load('users')
-      const settings = ctx.settings()
-      const buyer = buyerInfo(users, summarizeByUser(orders), settings.vipThresholds)
-      const res = paginate(filterOrders(orders, users, d), d.page, d.size, 100)
-      return { ...res, list: res.list.map((o) => orderView(o, buyer, settings)) }
+      const res = paginate(filterOrders(orders, ctx.load('users'), d), d.page, d.size, 100)
+      const c = viewContext(ctx, meta.me)
+      return { ...res, list: res.list.map((o) => staffOrderView(o, c)) }
     },
 
     'GET /admin/orders/counts': () => {
-      const counts = { all: 0, pending: 0, delivering: 0, completed: 0, refunding: 0, refunded: 0, cancelled: 0 }
+      const counts = { all: 0, ...Object.fromEntries(Object.values(ORDER_STATUS).map((k) => [k, 0])) }
       for (const o of ctx.load('orders')) {
         counts.all += 1
-        counts[o.status] += 1
+        if (o.status in counts) counts[o.status] += 1
       }
       return counts
     },
 
-    'GET /admin/orders/detail': ({ id }) => orderDetail(id),
+    'GET /admin/orders/detail': ({ id }, meta) => orderDetail(id, meta.me),
 
+    // 账号密码（接单后可见的字段）不导出
     'GET /admin/orders/export': (d) => {
       const users = ctx.load('users')
       const nick = new Map(users.map((u) => [u.id, u.nickname]))
+      const staffName = new Map(ctx.load('staff').map((s) => [s.id, s.name]))
+      const formText = (o) =>
+        (o.form || [])
+          .filter((f) => f.visible !== 'serving' && f.value)
+          .map((f) => `${f.label}：${f.value}`)
+          .join('；')
       const rows = filterOrders(ctx.load('orders'), users, d).map((o) => [
         o.id,
         STATUS_META[o.status]?.text || o.status,
@@ -713,16 +720,27 @@ export function adminRoutes(ctx, svc) {
         formatTime(o.refundedAt),
         o.remark,
         o.adminRemark,
+        formText(o),
+        staffName.get(o.csId) || '',
+        staffName.get(o.boosterId) || '',
+        o.orderTypeName,
+        o.goods.deliverMode === 'service' ? `${o.ratio}%` : '',
+        o.goods.deliverMode === 'service' ? yuan(Math.round((o.amount * o.ratio) / 100)) : '',
+        formatTime(o.deliveredAt),
       ])
-      return csvFile('订单.csv', ['订单号', '状态', '商品', '单价', '数量', '实付', '买家ID', '买家昵称', '下单时间', '付款时间', '退款时间', '买家留言', '后台备注'], rows)
+      return csvFile(
+        '订单.csv',
+        ['订单号', '状态', '商品', '单价', '数量', '实付', '买家ID', '买家昵称', '下单时间', '付款时间', '退款时间', '买家留言', '后台备注', '下单信息', '负责客服', '打手', '订单类型', '分成比例', '打手分成', '完成时间'],
+        rows,
+      )
     },
 
     // 订单操作都返回操作后的订单详情（和 GET /admin/orders/detail 一样）
-    'POST /admin/orders/cancel': ({ orderId, reason }) => orderDetail(svc.adminCancel(orderId, reason).id),
-    'POST /admin/orders/deliver': ({ orderId, groups, fromStock }) => orderDetail(svc.adminDeliver(orderId, { groups, fromStock }).id),
-    'POST /admin/orders/refund': ({ orderId, reason }) => orderDetail(svc.adminRefund(orderId, reason).id),
-    'POST /admin/orders/review': ({ orderId, approve, reason }) => orderDetail(svc.reviewRefund(orderId, !!approve, reason).id),
-    'POST /admin/orders/remark': ({ orderId, remark }) => orderDetail(svc.adminRemark(orderId, remark).id),
+    'POST /admin/orders/cancel': ({ orderId, reason }, meta) => orderDetail(svc.adminCancel(orderId, reason, meta.me).id, meta.me),
+    'POST /admin/orders/deliver': ({ orderId, groups, fromStock }, meta) => orderDetail(svc.adminDeliver(orderId, { groups, fromStock }, meta.me).id, meta.me),
+    'POST /admin/orders/refund': ({ orderId, reason }, meta) => orderDetail(svc.adminRefund(orderId, reason, meta.me).id, meta.me),
+    'POST /admin/orders/review': ({ orderId, approve, reason }, meta) => orderDetail(svc.reviewRefund(orderId, !!approve, reason, meta.me).id, meta.me),
+    'POST /admin/orders/remark': ({ orderId, remark }, meta) => orderDetail(svc.adminRemark(orderId, remark).id, meta.me),
 
     // ===== 用户 =====
     'GET /admin/users/overview': () => usersOverview(ctx.load('users'), ctx.load('orders'), ctx.settings().vipThresholds, now()),

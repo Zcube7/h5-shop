@@ -282,11 +282,16 @@ describe('列表与统计', () => {
     expect(env.shop('GET', '/orders/counts')).toEqual({
       all: 12,
       pending: 9,
+      dispatching: 0,
+      assigned: 0,
+      serving: 0,
+      confirming: 0,
       delivering: 0,
       completed: 1,
       refunding: 1,
       refunded: 0,
       cancelled: 1,
+      ongoing: 0, // 待发货 + 服务单的四个状态
       aftersale: 1,
     })
   })
