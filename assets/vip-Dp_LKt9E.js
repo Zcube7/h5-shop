@@ -1,0 +1,1 @@
+var e=[`普通`,`VIP1`,`VIP2`,`VIP3`],t=[`#909399`,`#409eff`,`#e6a23c`,`#9b59b6`],n=[1e4,5e4,2e5];export{t as n,e as r,n as t};
