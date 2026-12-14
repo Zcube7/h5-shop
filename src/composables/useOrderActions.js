@@ -1,7 +1,19 @@
 import { showConfirmDialog, showToast } from 'vant'
 import { useRouter } from 'vue-router'
 import { cancelOrder, cancelRefund, refundOrder } from '@/api/order'
+import { STATUS_ACTIONS } from '@/constants/order'
 import { askRefundReason } from './useRefundReason'
+
+// 订单列表和详情遵循同一份操作权限，服务订单不打开收银台。
+export function canOrderAction(order, action) {
+  if (!order || !STATUS_ACTIONS[order.status]?.includes(action)) return false
+  const service = order.goods.deliverMode === 'service'
+  if (action === 'pay') return !service
+  if (action === 'cancel') return order.canCancel ?? !service
+  if (action === 'refund') return !!order.canRefund
+  if (action === 'rebuy') return !order.goods.retired
+  return true
+}
 
 /**
  * 订单列表和订单详情共用的操作。
@@ -36,7 +48,7 @@ export function useOrderActions() {
     if (reason === null) return null
     try {
       const o = await refundOrder(order.id, reason)
-      showToast('已提交，等待商家审核')
+      showToast(order.goods.deliverMode === 'service' ? '已提交，等待客服处理' : '已提交，等待商家审核')
       return o
     } catch {
       return null
@@ -44,10 +56,11 @@ export function useOrderActions() {
   }
 
   async function refundCancel(order) {
-    if (!(await confirm('撤销退款申请', '撤销后订单恢复原来的状态，之后仍可再次申请。', '撤销申请'))) return null
+    const label = order.goods.deliverMode === 'service' ? '售后申请' : '退款申请'
+    if (!(await confirm('撤销' + label, '撤销后订单恢复原来的状态，之后仍可再次申请。', '撤销申请'))) return null
     try {
       const o = await cancelRefund(order.id)
-      showToast('已撤销退款申请')
+      showToast('已撤销' + label)
       return o
     } catch {
       return null
@@ -58,7 +71,9 @@ export function useOrderActions() {
   const pay = (order) => router.push({ path: `/order/${order.id}`, query: { pay: '1' } })
 
   const rebuy = (order) =>
-    router.push({ path: '/order/confirm', query: { goodsId: order.goods.id, qty: String(order.quantity) } })
+    order.goods.deliverMode === 'service'
+      ? router.push({ path: `/goods/${order.goods.id}`, query: { book: '1' } })
+      : router.push({ path: '/order/confirm', query: { goodsId: order.goods.id, qty: String(order.quantity) } })
 
   const view = (order) => router.push(`/order/${order.id}`)
 

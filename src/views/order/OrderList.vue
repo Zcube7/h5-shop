@@ -1,8 +1,8 @@
 <script setup>
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import OrderCard from '@/components/OrderCard.vue'
-import { listOrders } from '@/api/order'
+import { getOrderCounts, listOrders } from '@/api/order'
 import { ORDER_TABS, tabMatches } from '@/constants/order'
 import { goBack } from '@/utils/nav'
 
@@ -10,7 +10,18 @@ const route = useRoute()
 const router = useRouter()
 
 const validKeys = ORDER_TABS.map((t) => t.key)
-const active = ref(validKeys.includes(route.query.status) ? route.query.status : 'all')
+// 兼容旧版「我的」分享出来的待发货链接。
+const initialTab = route.query.status === 'delivering' ? 'ongoing' : route.query.status
+const active = ref(validKeys.includes(initialTab) ? initialTab : 'all')
+// 只有普通虚拟商品可能待付款。保留旧链接，避免筛选中途移走当前页签。
+const hasPending = ref(active.value === 'pending')
+const tabs = computed(() => ORDER_TABS.filter((t) => t.key !== 'pending' || hasPending.value || active.value === 'pending'))
+
+async function refreshPending() {
+  const counts = await getOrderCounts().catch(() => null)
+  if (counts) hasPending.value = counts.pending > 0
+}
+refreshPending()
 
 const listRef = ref(null)
 const list = ref([])
@@ -56,12 +67,16 @@ function onTab(name) {
   reset()
 }
 
-const onRefresh = () => reset()
+function onRefresh() {
+  refreshPending()
+  reset()
+}
 
 // 卡片上做了操作（取消 / 申请退款 / 撤销申请）后，就地更新；不再属于当前 Tab 的移出列表
 function onChanged(updated) {
   const i = list.value.findIndex((o) => o.id === updated.id)
   if (i < 0) return
+  if (list.value[i].status === 'pending' && updated.status !== 'pending') refreshPending()
   if (!tabMatches(active.value, updated.status)) list.value.splice(i, 1)
   else list.value.splice(i, 1, updated)
 }
@@ -71,7 +86,7 @@ function onChanged(updated) {
   <div class="order-list">
     <van-nav-bar title="我的订单" left-arrow fixed placeholder @click-left="goBack(router, '/mine')" />
     <van-tabs v-model:active="active" sticky :offset-top="46" @change="onTab">
-      <van-tab v-for="t in ORDER_TABS" :key="t.key" :name="t.key" :title="t.title" />
+      <van-tab v-for="t in tabs" :key="t.key" :name="t.key" :title="t.key === 'aftersale' ? '售后' : t.title" />
     </van-tabs>
 
     <van-pull-refresh v-model="refreshing" class="body" @refresh="onRefresh">

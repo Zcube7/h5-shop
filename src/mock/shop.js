@@ -4,7 +4,9 @@ import { deliverTag, ORDER_STATUS, tabMatches } from '../constants/order.js'
 import { AVATAR_COLORS } from '../constants/user.js'
 import { CURRENT_USER_ID } from './demo.js'
 import { publicImage } from './placeholder.js'
-import { cardStatsByGoods, summarizeByUser, EMPTY_SUMMARY, vipProgress } from './stats.js'
+import { cardStatsByGoods } from './stats.js'
+import { availableBoosters, boosterRoster, buyerVip, quoteService } from './booking.js'
+import { buyerFamily, lockFamily } from './vipFamily.js'
 import { fail, paginate, textLen, trimStr } from './util.js'
 import { buyerOrderView, viewContext } from './views.js'
 
@@ -14,22 +16,35 @@ export const bySort = (a, b) => b.sort - a.sort || a.id.localeCompare(b.id)
 /** 交付内容的字段名：卡密 / 人工发货看 fields，固定内容看 content 的名称；陪玩服务没有交付内容 */
 export const deliverLabels = (g) => (g.deliver.mode === 'fixed' ? g.deliver.content.map((f) => f.label) : g.deliver.fields || [])
 
+const STATUS_ORDER = { available: 0, busy: 1, offline: 2 }
+
+const pricedService = (g) => g.deliver.mode === 'service' && (g.options?.length ? g.options.some((o) => o.price > 0) : g.price > 0)
+
 export function shopRoutes(ctx, svc) {
   const uidOf = (meta) => meta?.userId || CURRENT_USER_ID
 
   const stockOf = (g, stats) => (g.deliver.mode === 'card' ? stats.get(g.id)?.unused || 0 : null)
 
+  function cardCover(g) {
+    const image = publicImage(g.image)
+    // 后台只上传了一张长图时也限制列表里的预览高度，详情仍使用原图。
+    return g.poster ? { ...image, h: Math.min(image.h, Math.round(image.w * 1.2)) } : image
+  }
+
   // 商品卡片（瀑布流）
   const toCard = (g, stats) => ({
     id: g.id,
+    poster: !!g.poster,
     categoryId: g.categoryId,
     title: g.title,
     subtitle: g.subtitle,
     price: g.price,
+    minPrice: g.options?.length ? Math.min(...g.options.map((o) => o.price)) : g.price,
+    multiPrice: !!g.options?.length,
     originPrice: g.originPrice,
     sales: g.sales,
     tags: [deliverTag(g.deliver.mode), ...g.tags],
-    image: publicImage(g.image),
+    image: cardCover(g),
     deliverMode: g.deliver.mode,
     unit: g.deliver.mode === 'service' ? g.deliver.unit : '', // 陪玩服务的计价单位：¥30 / 小时
     stock: stockOf(g, stats), // null = 不限
@@ -40,16 +55,31 @@ export function shopRoutes(ctx, svc) {
 
   const myOrders = (meta) => ctx.load('orders').filter((o) => o.userId === uidOf(meta))
 
-  function findMe(meta) {
-    const me = ctx.load('users').find((u) => u.id === uidOf(meta))
+  function findMe(meta, users = ctx.load('users')) {
+    const me = users.find((u) => u.id === uidOf(meta))
     if (!me) fail(ERR.NOT_FOUND, '用户不存在')
     return me
   }
 
+  function listedGoods({ categoryId, sectionId } = {}) {
+    const visible = new Set(ctx.load('categories')
+      .filter((c) => c.visible && (!sectionId || c.sectionId === sectionId) && (!categoryId || c.id === categoryId))
+      .map((c) => c.id))
+    return ctx.load('goods').filter((g) => !g.deleted && g.status === 'on' && visible.has(g.categoryId))
+  }
+
+  function rosterFor(services, meta) {
+    const categoryIds = new Set(services.map((g) => g.categoryId))
+    const user = findMe(meta)
+    const orders = ctx.load('orders')
+    const { level } = buyerVip(orders, user.id, ctx.settings(), ctx.now())
+    return boosterRoster(ctx.load('staff'), orders, categoryIds, user, level)
+  }
+
   function profileOf(me) {
-    const sum = summarizeByUser(ctx.load('orders').filter((o) => o.userId === me.id)).get(me.id) || EMPTY_SUMMARY
+    const vip = buyerVip(ctx.load('orders'), me.id, ctx.settings(), ctx.now())
     const { id, nickname, avatarColor, phone, email, bio, joinedAt } = me
-    return { id, nickname, avatarColor, phone, email, bio, joinedAt, vip: vipProgress(sum.spent, ctx.settings().vipThresholds) }
+    return { id, nickname, avatarColor, phone, email, bio, joinedAt, vip }
   }
 
   function validateProfile(p) {
@@ -69,43 +99,68 @@ export function shopRoutes(ctx, svc) {
       return { shopName: s.shopName, contact: s.contact, notice: s.notice, refundEnabled: s.refundEnabled, refundDays: s.refundDays }
     },
 
-    'GET /banners': () =>
-      ctx
+    'GET /banners': () => {
+      const visible = new Set(ctx.load('categories').filter((c) => c.visible).map((c) => c.id))
+      const goods = ctx.load('goods')
+      return ctx
         .load('banners')
-        .filter((b) => b.visible)
-        .map((b) => ({ id: b.id, title: b.title, image: publicImage(b.image).url, link: b.link })),
+        .filter((b) => {
+          if (!b.visible) return false
+          if (b.link?.type === 'category') return visible.has(b.link.id)
+          if (b.link?.type === 'goods') return goods.some((g) => g.id === b.link.id && !g.deleted && g.status === 'on' && visible.has(g.categoryId))
+          return true
+        })
+        .map((b) => ({ id: b.id, title: b.title, image: publicImage(b.image).url, link: b.link }))
+    },
 
     'GET /categories': () =>
       ctx
         .load('categories')
         .filter((c) => c.visible)
-        .map((c) => ({ id: c.id, name: c.name })),
+        .map(({ id, name, sectionId, sectionName, label }) => ({ id, name, sectionId, sectionName, label })),
 
-    'GET /goods/feed': ({ categoryId, page = 1, size = 10 }) => {
-      const source = ctx
-        .load('goods')
-        .filter((g) => !g.deleted && g.status === 'on' && (!categoryId || g.categoryId === categoryId))
-        .sort(bySort)
+    'GET /boosters': (_, meta) => rosterFor(listedGoods().filter(pricedService), meta)
+      .map((b) => ({ ...b, platform: 'PC' }))
+      .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]),
+
+    'GET /goods/feed': ({ categoryId, sectionId, boosterId, page = 1, size = 10 }, meta) => {
+      let source = listedGoods({ categoryId, sectionId })
+      if (boosterId) {
+        const services = source.filter(pricedService)
+        const booster = rosterFor(services, meta).find((b) => b.id === boosterId && b.status === 'available')
+        source = booster ? services.filter((g) => booster.categoryIds.includes(g.categoryId)) : []
+      }
       const stats = cardStatsByGoods(ctx.load('cards'))
-      const res = paginate(source, page, size)
+      const res = paginate(source.sort(bySort), page, size)
       return { ...res, list: res.list.map((g) => toCard(g, stats)) }
     },
 
-    'GET /goods/detail': ({ id }) => {
+    'GET /goods/detail': ({ id }, meta) => {
       const g = ctx.load('goods').find((x) => x.id === id && !x.deleted)
       if (!g) fail(ERR.NOT_FOUND, '商品不存在或已下架')
       const cat = ctx.load('categories').find((c) => c.id === g.categoryId)
       const stats = cardStatsByGoods(ctx.load('cards'))
+      const orders = ctx.load('orders')
+      let booking = {}
+      if (g.deliver.mode === 'service') {
+        const user = findMe(meta)
+        booking = quoteService(g, orders, user, ctx.settings(), ctx.now())
+        booking.boosters = availableBoosters(ctx.load('staff'), orders, g.categoryId, user, booking.vip.level)
+      } else if (g.minVip || g.userLimit) {
+        const rule = quoteService(g, orders, findMe(meta), ctx.settings(), ctx.now()).options[0]
+        if (rule) booking = { purchaseBlock: rule.blocked, remainingLimit: rule.max }
+      }
       return {
         ...toCard(g, stats),
+        ...booking,
         categoryName: cat?.name || '',
-        onSale: g.status === 'on',
+        onSale: g.status === 'on' && !!cat?.visible,
         limit: g.limit,
         min: g.deliver.mode === 'service' ? g.deliver.min || 1 : 1,
         deliverTip: g.deliver.mode === 'manual' || g.deliver.mode === 'service' ? g.deliver.tip : '',
         deliverFields: deliverLabels(g),
         form: (g.deliver.form || []).map(({ label, required, visible }) => ({ label, required, visible })), // 下单时要填的信息
-        images: [g.image, ...g.images].map((img) => publicImage(img).url),
+        images: (g.poster && g.images.length ? g.images : [g.image, ...g.images]).map((img) => publicImage(img).url),
         description: g.description,
         notice: g.notice,
       }
@@ -150,6 +205,13 @@ export function shopRoutes(ctx, svc) {
     },
 
     'GET /user/profile': (d, meta) => profileOf(findMe(meta)),
+
+    'GET /user/vip-family': (d, meta) => buyerFamily(ctx, findMe(meta)),
+
+    'POST /user/vip-family': (d, meta) => {
+      const users = ctx.load('users')
+      return lockFamily(ctx, users, findMe(meta, users), d)
+    },
 
     'POST /user/profile': (patch, meta) => {
       const users = ctx.load('users')

@@ -5,6 +5,8 @@ import { ORDER_STATUS, SERVICE_UNITS, STATUS_META } from '../constants/order.js'
 import { VIP_NAMES } from '../constants/vip.js'
 import { formatPrice, formatTime, maskPhone } from '../utils/format.js'
 import { CURRENT_USER_ID } from './demo.js'
+import { assignedBoosterIds } from './dispatch.js'
+import { familyList, lockedFamily } from './vipFamily.js'
 import { publicImage, resolveImage } from './placeholder.js'
 import { fakeCardValues } from './seed.js'
 import { bySort } from './shop.js'
@@ -16,6 +18,12 @@ const STAFF = ['admin', 'cs']
 
 // 管理员和客服都能用的接口；没写在这里的默认只有管理员能用
 export const ADMIN_ROUTE_ROLES = {
+  'GET /admin/goods/config': STAFF,
+  'GET /admin/goods/list': STAFF,
+  'GET /admin/goods/detail': STAFF,
+  'POST /admin/goods/save': STAFF,
+  'POST /admin/goods/sort': STAFF,
+  'POST /admin/goods/status': STAFF,
   'GET /admin/orders/list': STAFF,
   'GET /admin/orders/counts': STAFF,
   'GET /admin/orders/detail': STAFF,
@@ -25,6 +33,7 @@ export const ADMIN_ROUTE_ROLES = {
   'POST /admin/orders/review': STAFF,
   'POST /admin/orders/remark': STAFF,
   'GET /admin/users/detail': STAFF,
+  'GET /admin/families': STAFF,
   'POST /admin/users/remark': STAFF,
 }
 
@@ -41,7 +50,7 @@ function readImage(img, what) {
   if (!img || typeof img !== 'object') fail(ERR.BAD_REQUEST, `请上传${what}`)
   const w = toInt(img.w)
   const h = toInt(img.h)
-  if (!inRange(w, 1, 10000) || !inRange(h, 1, 10000)) fail(ERR.BAD_REQUEST, `${what}缺少宽高`)
+  if (!inRange(w, 1, 16384) || !inRange(h, 1, 16384)) fail(ERR.BAD_REQUEST, `${what}缺少宽高`)
   if (img.ph && typeof img.ph === 'object') {
     const hue = toInt(img.ph.hue)
     if (!inRange(hue, 0, 359)) fail(ERR.BAD_REQUEST, '占位图颜色不对')
@@ -51,7 +60,8 @@ function readImage(img, what) {
     return { ph, w, h }
   }
   const url = String(img.url || '')
-  if (!/^(data:image\/|https?:\/\/|\/)/.test(url)) fail(ERR.BAD_REQUEST, `${what}地址不对`)
+  const bundled = /^\.\/products\/df-(secret|top|peak|blast|trio)\/\d{2}(-thumb)?\.(webp|png)$/.test(url)
+  if (!bundled && !/^(data:image\/|https?:\/\/|\/)/.test(url)) fail(ERR.BAD_REQUEST, `${what}地址不对`)
   if (url.length > MAX_DATA_URL) fail(ERR.BAD_REQUEST, `${what}太大了，请换一张小一点的图`)
   return { url, w, h }
 }
@@ -116,7 +126,51 @@ function readDeliver(dv, settings) {
   return form.length ? { mode, fields, content: [], tip, form } : { mode, fields, content: [], tip }
 }
 
-function readGoodsInput(d, categories, settings) {
+function checkInteger(value, max, what) {
+  if (!inRange(value, 0, max)) fail(ERR.BAD_REQUEST, max === Number.MAX_SAFE_INTEGER ? `${what}需为非负整数` : `${what}需为 0 到 ${max} 之间的整数`)
+  return value
+}
+
+function readVipType(type, allowInherit = false) {
+  if (allowInherit && type === '') return ''
+  if (!['fun', 'standard', 'other'].includes(type)) fail(ERR.BAD_REQUEST, '请选择有效的会员优惠类型')
+  return type
+}
+
+function readOptions(options) {
+  if (!Array.isArray(options) || options.length > 100) fail(ERR.BAD_REQUEST, '请提交价位列表，最多 100 档')
+  const optionIds = new Set()
+  const names = new Set()
+  return Array.from(options, (o, i) => {
+    const prefix = `第 ${i + 1} 档`
+    if (typeof o?.id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(o.id) || optionIds.has(o.id)) {
+      fail(ERR.BAD_REQUEST, `${prefix}编号无效或重复`)
+    }
+    optionIds.add(o.id)
+    const { id, group = '', label, price, limit = 0, dailyLimit = 0, weeklyLimit = 0, minVip = 0, vipType = '' } = o
+    if (typeof group !== 'string' || textLen(group.trim()) > 30) fail(ERR.BAD_REQUEST, `${prefix}分组最多 30 个字`)
+    if (typeof label !== 'string' || !label.trim() || textLen(label.trim()) > 60) fail(ERR.BAD_REQUEST, `${prefix}名称需填写 1 到 60 个字`)
+    const key = JSON.stringify([group.trim(), label.trim()])
+    if (names.has(key)) fail(ERR.BAD_REQUEST, `${prefix}名称与同组其他价位重复`)
+    names.add(key)
+    if (!inRange(price, 1, 9999999)) fail(ERR.BAD_REQUEST, `${prefix}售价需在 0.01 到 99999.99 元之间，最多两位小数`)
+    return {
+      id, group: group.trim(), label: label.trim(), price,
+      limit: checkInteger(limit, Number.MAX_SAFE_INTEGER, `${prefix}每人限购`),
+      dailyLimit: checkInteger(dailyLimit, Number.MAX_SAFE_INTEGER, `${prefix}每日限购`),
+      weeklyLimit: checkInteger(weeklyLimit, Number.MAX_SAFE_INTEGER, `${prefix}每周限购`),
+      minVip: checkInteger(minVip, VIP_NAMES.length - 1, `${prefix}会员等级`),
+      vipType: readVipType(vipType, true),
+    }
+  })
+}
+
+function readSort(sort) {
+  if (!inRange(sort, -99999, 99999)) fail(ERR.BAD_REQUEST, '排序值需为 -99999 到 99999 之间的整数')
+  return sort
+}
+
+function readGoodsInput(d, categories, settings, existing) {
   const title = trimStr(d.title)
   if (!title) fail(ERR.BAD_REQUEST, '请填写商品标题')
   if (textLen(title) > 30) fail(ERR.BAD_REQUEST, '标题最多 30 个字')
@@ -126,17 +180,26 @@ function readGoodsInput(d, categories, settings) {
   const tags = (Array.isArray(d.tags) ? d.tags : []).map(trimStr).filter(Boolean)
   if (tags.length > 3) fail(ERR.BAD_REQUEST, '标签最多 3 个')
   if (tags.some((s) => textLen(s) > 10)) fail(ERR.BAD_REQUEST, '每个标签最多 10 个字')
-  const price = toInt(d.price)
-  if (!inRange(price, 1, 9999999)) fail(ERR.BAD_REQUEST, '售价需在 0.01 ~ 99999.99 元之间')
-  const originPrice = d.originPrice ? toInt(d.originPrice) : 0
+  const {
+    poster = existing?.poster ?? false,
+    minVip = existing?.minVip ?? 0,
+    userLimit = existing?.userLimit ?? 0,
+    vipDiscount = existing?.vipDiscount ?? true,
+    vipType = existing?.vipType ?? 'other',
+  } = d
+  if (typeof poster !== 'boolean' || typeof vipDiscount !== 'boolean') fail(ERR.BAD_REQUEST, '海报或会员折扣开关不正确')
+  const options = readOptions(d.options === undefined ? existing?.options ?? [] : d.options)
+  const price = options.length ? null : d.price
+  if (!options.length && !(poster && price === null) && !inRange(price, 1, 9999999)) fail(ERR.BAD_REQUEST, '售价需在 0.01 ~ 99999.99 元之间')
+  const originPrice = options.length ? 0 : d.originPrice ?? 0
   if (!inRange(originPrice, 0, 9999999)) fail(ERR.BAD_REQUEST, '划线价不对')
-  if (originPrice && originPrice <= price) fail(ERR.BAD_REQUEST, '划线价要高于售价；不需要可以留空')
-  const limit = toInt(d.limit)
+  if (originPrice && (!price || originPrice <= price)) fail(ERR.BAD_REQUEST, '划线价要高于售价；不需要可以留空')
+  const limit = d.limit
   if (!inRange(limit, 1, 99)) fail(ERR.BAD_REQUEST, '每单限购需在 1 ~ 99 之间')
   const deliver = readDeliver(d.deliver, settings)
+  if (deliver.mode !== 'service' && (poster || options.length)) fail(ERR.BAD_REQUEST, '只有真人服务支持海报或多价位')
   if (deliver.mode === 'service' && deliver.min > limit) fail(ERR.BAD_REQUEST, '最少购买数量不能超过每单限购')
-  const sort = d.sort === undefined || d.sort === '' ? 0 : toInt(d.sort)
-  if (!inRange(sort, -99999, 99999)) fail(ERR.BAD_REQUEST, '排序值需在 -99999 ~ 99999 之间')
+  const sort = readSort(d.sort === undefined ? 0 : d.sort)
   const images = Array.isArray(d.images) ? d.images : []
   if (images.length > 6) fail(ERR.BAD_REQUEST, '详情图最多 6 张')
   return {
@@ -144,8 +207,14 @@ function readGoodsInput(d, categories, settings) {
     subtitle,
     categoryId: d.categoryId,
     tags,
+    poster,
     price,
     originPrice,
+    options,
+    minVip: checkInteger(minVip, VIP_NAMES.length - 1, '商品会员等级'),
+    userLimit: checkInteger(userLimit, Number.MAX_SAFE_INTEGER, '商品每人限购'),
+    vipDiscount,
+    vipType: readVipType(vipType),
     limit,
     sort,
     status: d.status === 'off' ? 'off' : 'on',
@@ -207,9 +276,9 @@ function readSettings(patch, current) {
   }
   if ('orderTypes' in patch) s.orderTypes = readOrderTypes(patch.orderTypes)
   if ('vipThresholds' in patch) {
-    const v = Array.isArray(patch.vipThresholds) ? patch.vipThresholds.map(toInt) : []
-    if (v.length !== 3 || !v.every((n) => inRange(n, 1, 99999999))) fail(ERR.BAD_REQUEST, '请填写三档 VIP 门槛（0.01 ~ 999999.99 元）')
-    if (!(v[0] < v[1] && v[1] < v[2])) fail(ERR.BAD_REQUEST, 'VIP 门槛要一档比一档高')
+    const v = Array.isArray(patch.vipThresholds) ? [...patch.vipThresholds] : []
+    if (v.length !== VIP_NAMES.length - 1 || !v.every((n) => inRange(n, 1, 99999999))) fail(ERR.BAD_REQUEST, `请填写 ${VIP_NAMES.length - 1} 档 VIP 门槛（0.01 ~ 999999.99 元）`)
+    if (v.some((n, i) => i && n <= v[i - 1])) fail(ERR.BAD_REQUEST, 'VIP 门槛要一档比一档高')
     s.vipThresholds = v
   }
   return s
@@ -292,6 +361,7 @@ export function adminRoutes(ctx, svc) {
 
   function goodsRow(g, stats, catNames) {
     const s = stats.get(g.id) || EMPTY_STATS
+    const options = g.options || []
     return {
       id: g.id,
       title: g.title,
@@ -299,6 +369,9 @@ export function adminRoutes(ctx, svc) {
       categoryId: g.categoryId,
       categoryName: catNames.get(g.categoryId) || '已删除的分类',
       price: g.price,
+      optionCount: options.length,
+      minPrice: options.length ? Math.min(...options.map((o) => o.price)) : g.price,
+      poster: !!g.poster,
       originPrice: g.originPrice,
       sales: g.sales,
       sort: g.sort,
@@ -314,7 +387,10 @@ export function adminRoutes(ctx, svc) {
 
   function goodsDetail(g) {
     const stats = cardStatsByGoods(ctx.load('cards').filter((c) => c.goodsId === g.id)).get(g.id) || EMPTY_STATS
-    return { ...g, image: resolveImage(g.image), images: g.images.map(resolveImage), cardStats: { ...stats } }
+    return {
+      options: [], minVip: 0, userLimit: 0, vipDiscount: true, vipType: 'other', poster: false, ...g,
+      image: resolveImage(g.image), images: g.images.map(resolveImage), cardStats: { ...stats },
+    }
   }
 
   function orderDetail(id, me) {
@@ -334,7 +410,7 @@ export function adminRoutes(ctx, svc) {
           (!d.status || d.status === 'all' || o.status === d.status) &&
           (!d.userId || o.userId === d.userId) &&
           (!d.csId || o.csId === d.csId) &&
-          (!d.boosterId || o.boosterId === d.boosterId) &&
+          (!d.boosterId || assignedBoosterIds(o).includes(d.boosterId)) &&
           (!kw || o.id.includes(kw) || o.goods.title.toLowerCase().includes(kw)) &&
           (!buyer || o.userId.includes(buyer) || (nick.get(o.userId) || '').includes(buyer)) &&
           o.createdAt >= from &&
@@ -401,7 +477,13 @@ export function adminRoutes(ctx, svc) {
       }),
 
     // ===== 商品 =====
-    // status：on | off | soldout（卡密卖完）；mode：card | fixed | manual
+    // 商品编辑只需要分类和订单类型，客服没有管理全局设置和分成的权限。
+    'GET /admin/goods/config': (_d, { me }) => ({
+      categories: ctx.load('categories').map(({ id, name, visible }) => ({ id, name, visible })),
+      orderTypes: ctx.settings().orderTypes.map(({ id, name, ratio }) => me.role === 'admin' ? { id, name, ratio } : { id, name }),
+    }),
+
+    // status：on | off | soldout（卡密卖完）；mode：service | card | fixed | manual
     // orderBy：sort | price | sales | stock | updatedAt；order：asc | desc
     'GET /admin/goods/list': (d) => {
       const stats = cardStatsByGoods(ctx.load('cards'))
@@ -418,17 +500,22 @@ export function adminRoutes(ctx, svc) {
       if (d.status === 'on' || d.status === 'off') rows = rows.filter((r) => r.status === d.status)
       if (d.status === 'soldout') rows = rows.filter((r) => r.stock === 0)
       const dir = d.order === 'asc' ? 1 : -1
-      const key = { price: 'price', sales: 'sales', stock: 'stock', updatedAt: 'updatedAt' }[d.orderBy]
+      const key = { price: 'minPrice', sales: 'sales', stock: 'stock', updatedAt: 'updatedAt', sort: 'sort' }[d.orderBy]
       rows.sort(key ? (a, b) => ((a[key] ?? Infinity) - (b[key] ?? Infinity)) * dir || a.id.localeCompare(b.id) : bySort)
       return paginate(rows, d.page, d.size, 100)
     },
 
     'GET /admin/goods/detail': ({ id }) => goodsDetail(findGoods(ctx.load('goods'), id)),
 
-    'POST /admin/goods/save': (d) => {
+    'POST /admin/goods/save': (d, { me }) => {
       const goods = ctx.load('goods')
       const existing = d.id ? findGoods(goods, d.id) : null
-      const input = readGoodsInput(d, ctx.load('categories'), ctx.settings())
+      const settings = ctx.settings()
+      const input = readGoodsInput(d, ctx.load('categories'), settings, existing)
+      input.offlineService = input.deliver.mode === 'service'
+      if (me.role === 'cs' && input.deliver.mode === 'service' && input.deliver.orderType !== (existing?.deliver.orderType || settings.orderTypes[0].id)) {
+        fail(ERR.FORBIDDEN, '仅管理员可更改订单类型')
+      }
       // 还有可售 / 锁定的卡密时，不能改卡密字段的个数（旧卡密的格式就对不上了）
       if (existing?.deliver.mode === 'card' && input.deliver.mode === 'card' && existing.deliver.fields.length !== input.deliver.fields.length) {
         const busy = ctx.load('cards').some((c) => c.goodsId === existing.id && (c.status === 'unused' || c.status === 'locked'))
@@ -443,6 +530,15 @@ export function adminRoutes(ctx, svc) {
       }
       ctx.save('goods', goods)
       return goodsDetail(g)
+    },
+
+    'POST /admin/goods/sort': ({ id, sort }) => {
+      const goods = ctx.load('goods')
+      const g = findGoods(goods, id)
+      g.sort = readSort(sort)
+      g.updatedAt = now()
+      ctx.save('goods', goods)
+      return { id, sort: g.sort }
     },
 
     'POST /admin/goods/status': ({ ids: list, status }) => {
@@ -578,6 +674,14 @@ export function adminRoutes(ctx, svc) {
 
     'POST /admin/categories/save': ({ id, name, visible = true }) => {
       const cats = ctx.load('categories')
+      // 固定玩法只支持切换可见性，历史的自由分类目录仍按原规则处理。
+      if (cats.some((c) => c.sectionId)) {
+        const category = cats.find((c) => c.id === id)
+        if (!category || (name !== undefined && name !== category.name)) fail(ERR.BAD_REQUEST, '三角洲玩法固定，只能调整显示状态')
+        category.visible = !!visible
+        ctx.save('categories', cats)
+        return category
+      }
       const n = trimStr(name)
       if (!n) fail(ERR.BAD_REQUEST, '请填写分类名称')
       if (textLen(n) > 8) fail(ERR.BAD_REQUEST, '分类名称最多 8 个字')
@@ -595,6 +699,7 @@ export function adminRoutes(ctx, svc) {
 
     'POST /admin/categories/move': ({ id, dir }) => {
       const cats = ctx.load('categories')
+      if (cats.some((c) => c.sectionId)) fail(ERR.STATE, '玩法顺序固定')
       const i = cats.findIndex((c) => c.id === id)
       if (i < 0) fail(ERR.NOT_FOUND, '分类不存在')
       const j = i + (toInt(dir) < 0 ? -1 : 1)
@@ -605,6 +710,7 @@ export function adminRoutes(ctx, svc) {
 
     'POST /admin/categories/delete': ({ id }) => {
       const cats = ctx.load('categories')
+      if (cats.some((c) => c.sectionId)) fail(ERR.STATE, '固定玩法只能隐藏')
       if (!cats.some((c) => c.id === id)) fail(ERR.NOT_FOUND, '分类不存在')
       const n = liveGoods().filter((g) => g.categoryId === id).length
       if (n) fail(ERR.STATE, `分类下还有 ${n} 件商品，请先移到别的分类或删除`)
@@ -624,6 +730,7 @@ export function adminRoutes(ctx, svc) {
           linkText = g ? `商品：${g.title}` : `商品 ${b.link.id}`
           if (!g || g.deleted) linkWarn = '商品已删除'
           else if (g.status !== 'on') linkWarn = '商品已下架'
+          else if (!cats.some((c) => c.id === g.categoryId && c.visible)) linkWarn = '商品所属玩法已隐藏'
         } else if (b.link?.type === 'category') {
           const c = cats.find((x) => x.id === b.link.id)
           linkText = c ? `分类：${c.name}` : `分类 ${b.link.id}`
@@ -696,7 +803,7 @@ export function adminRoutes(ctx, svc) {
 
     'GET /admin/orders/detail': ({ id }, meta) => orderDetail(id, meta.me),
 
-    // 账号密码（接单后可见的字段）不导出
+    // 账号密码（仅服务中可见的字段）不导出
     'GET /admin/orders/export': (d) => {
       const users = ctx.load('users')
       const nick = new Map(users.map((u) => [u.id, u.nickname]))
@@ -722,7 +829,7 @@ export function adminRoutes(ctx, svc) {
         o.adminRemark,
         formText(o),
         staffName.get(o.csId) || '',
-        staffName.get(o.boosterId) || '',
+        assignedBoosterIds(o).map((id) => staffName.get(id)).filter(Boolean).join('、'),
         o.orderTypeName,
         o.goods.deliverMode === 'service' ? `${o.ratio}%` : '',
         o.goods.deliverMode === 'service' ? yuan(Math.round((o.amount * o.ratio) / 100)) : '',
@@ -743,9 +850,11 @@ export function adminRoutes(ctx, svc) {
     'POST /admin/orders/remark': ({ orderId, remark }, meta) => orderDetail(svc.adminRemark(orderId, remark).id, meta.me),
 
     // ===== 用户 =====
+    'GET /admin/families': (d) => familyList(ctx, d),
+
     'GET /admin/users/overview': () => usersOverview(ctx.load('users'), ctx.load('orders'), ctx.settings().vipThresholds, now()),
 
-    // 筛选：keyword（昵称 / ID / 手机）、vip（0~3）、active（active30 | silent30 | never）、status、joinedFrom / joinedTo
+    // 筛选：keyword（昵称 / ID / 手机）、vip（0~6）、active（active30 | silent30 | never）、status、joinedFrom / joinedTo
     // 排序：orderBy = spent | orders | lastAt | joinedAt，order = asc | desc
     'GET /admin/users/list': (d) => {
       const res = paginate(userRows(d), d.page, d.size, 100)
@@ -776,7 +885,17 @@ export function adminRoutes(ctx, svc) {
       const s = summarizeByUser(mine).get(u.id) || EMPTY_SUMMARY
       const t = now()
       return {
-        ...u,
+        // 客服只接收用户已确认的成员，生日和完整小窝名单仍限管理员。
+        ...(u.familyLockedAt != null && { vipFamily: lockedFamily(u, viewContext(ctx).staffById, true) }),
+        id: u.id,
+        nickname: u.nickname,
+        avatarColor: u.avatarColor,
+        phone: u.phone,
+        email: u.email,
+        bio: u.bio,
+        status: u.status,
+        joinedAt: u.joinedAt,
+        adminRemark: u.adminRemark,
         isMe: u.id === CURRENT_USER_ID,
         vip: vipProgress(s.spent, ctx.settings().vipThresholds),
         summary: { ...s, avg: s.spendCount ? Math.round(s.spent / s.spendCount) : 0, orderCount: mine.length },

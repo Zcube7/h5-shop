@@ -2,8 +2,9 @@
 import { expect } from 'vitest'
 import { demoAccount } from '../src/constants/staff.js'
 import { createMemoryStorage, PREFIX } from '../src/mock/db.js'
+import { buildDemoData } from '../src/mock/demo.js'
 import { createMockServer } from '../src/mock/server.js'
-import { mulberry32 } from '../src/mock/seed.js'
+import { buildDemoServices, mulberry32 } from '../src/mock/seed.js'
 import { buildLegacyData } from './fixtures/legacy.js'
 
 export const START = Date.UTC(2026, 10, 20, 2, 0, 0)
@@ -14,8 +15,8 @@ export const START = Date.UTC(2026, 10, 20, 2, 0, 0)
  */
 export function setup({ catalog = 'legacy' } = {}) {
   const env = { storage: createMemoryStorage(), clock: START }
-  const extra = catalog === 'legacy' ? { buildData: buildLegacyData } : {}
-  env.make = () => createMockServer({ storage: env.storage, now: () => env.clock, random: mulberry32(7), ...extra })
+  const buildData = catalog === 'legacy' ? buildLegacyData : buildDemoData
+  env.make = () => createMockServer({ storage: env.storage, now: () => env.clock, random: mulberry32(7), buildData })
   env.api = env.make()
   /** 商城接口（当前用户 10001） */
   env.shop = (method, path, data) => env.api.handle(method, path, data)
@@ -39,6 +40,20 @@ export function setup({ catalog = 'legacy' } = {}) {
   env.read = (name) => JSON.parse(env.storage.getItem(PREFIX + name))
   env.write = (name, value) => env.storage.setItem(PREFIX + name, JSON.stringify(value))
   return env
+}
+
+/** 恢复演示历史中的计价服务，用于测试按局代练、选填段位等下单规则。 */
+export function setupDemoServices() {
+  const env = setup({ catalog: 'new' })
+  env.shop('GET', '/shop/info')
+  env.write('goods', buildDemoServices(env.clock))
+  return env
+}
+
+/** 先核对当前派单组合，再由客服明确开始服务。 */
+export function startService(cs, orderId) {
+  const { status, stateAt, boosterIds: ids } = cs('GET', '/admin/orders/detail', { id: orderId })
+  return cs('POST', '/admin/orders/start', { orderId, expectedAssignment: { status, stateAt, ids } })
 }
 
 export function expectErr(fn, code) {

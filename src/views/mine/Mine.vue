@@ -7,7 +7,6 @@ import { getOrderCounts } from '@/api/order'
 import { resetMockData } from '@/api/user'
 import { useContact } from '@/composables/useContact'
 import { USE_MOCK } from '@/config'
-import { VIP_COLORS } from '@/constants/vip'
 import { useShopStore } from '@/stores/shop'
 import { useUserStore } from '@/stores/user'
 import { formatPrice, maskPhone } from '@/utils/format'
@@ -18,7 +17,7 @@ const shop = useShopStore()
 const { showContact } = useContact()
 const profile = computed(() => user.profile)
 const vip = computed(() => profile.value?.vip)
-const counts = ref({ all: 0, pending: 0, delivering: 0, completed: 0, refunding: 0, aftersale: 0 })
+const counts = ref({ pending: 0, ongoing: 0, refunding: 0 })
 
 async function refresh() {
   const [, c] = await Promise.all([user.fetch().catch(() => null), getOrderCounts().catch(() => null)])
@@ -65,26 +64,35 @@ const openAdmin = () => window.open('./admin.html', '_blank')
           ID {{ profile?.id }} · {{ profile?.phone ? maskPhone(profile.phone) : '未绑定手机' }}
         </div>
         <div v-if="profile?.bio" class="bio">{{ profile.bio }}</div>
-        <div v-if="vip" class="vip">
-          <span class="vip-chip" :style="{ color: VIP_COLORS[vip.level] }">{{ vip.name }}</span>
-          <span v-if="vip.nextLevel">再消费 ¥{{ formatPrice(vip.need) }} 升 {{ vip.nextName }}</span>
-          <span v-else>已是最高等级</span>
-        </div>
-        <div v-if="vipRatio !== null" class="vip-bar"><i :style="{ width: `${vipRatio * 100}%` }" /></div>
       </div>
       <van-icon name="arrow" class="arrow" />
     </div>
+
+    <router-link to="/mine/vip" class="card vip">
+      <div class="vip-head">
+        <van-icon name="gem-o" size="20" />
+        <strong>VIP 权益</strong>
+        <span v-if="vip" class="vip-chip">{{ vip.name }}</span>
+        <span class="vip-link">查看权益 <van-icon name="arrow" /></span>
+      </div>
+      <template v-if="vip">
+        <div v-if="vip.level && vip.perk" class="perk">{{ vip.perk }}</div>
+        <div v-if="vipRatio !== null" class="vip-bar"><i :style="{ width: `${vipRatio * 100}%` }" /></div>
+        <span v-if="vip.nextLevel">再消费 ¥{{ formatPrice(vip.need) }} 升至 {{ vip.nextName }}</span>
+        <span v-else>已是最高等级</span>
+      </template>
+    </router-link>
 
     <div class="card orders">
       <div class="orders-head">
         <span class="card-title">我的订单</span>
         <span class="all" @click="router.push('/orders')">全部订单 <van-icon name="arrow" /></span>
       </div>
-      <van-grid :border="false" :column-num="4">
-        <van-grid-item icon="pending-payment" text="待付款" :badge="badge(counts.pending)" to="/orders?status=pending" />
-        <van-grid-item icon="logistics" text="待发货" :badge="badge(counts.delivering)" to="/orders?status=delivering" />
+      <van-grid :border="false" :column-num="counts.pending ? 4 : 3">
+        <van-grid-item v-if="counts.pending" icon="pending-payment" text="待付款" :badge="badge(counts.pending)" to="/orders?status=pending" />
+        <van-grid-item icon="clock-o" text="进行中" :badge="badge(counts.ongoing)" to="/orders?status=ongoing" />
         <van-grid-item icon="passed" text="已完成" to="/orders?status=completed" />
-        <van-grid-item icon="after-sale" text="退款售后" :badge="badge(counts.refunding)" to="/orders?status=aftersale" />
+        <van-grid-item icon="after-sale" text="售后" :badge="badge(counts.refunding)" to="/orders?status=aftersale" />
       </van-grid>
     </div>
 
@@ -133,24 +141,44 @@ const openAdmin = () => window.open('./admin.html', '_blank')
   opacity: 0.88;
 }
 .vip {
+  display: block;
+  position: relative;
+  margin-top: -24px;
+  padding: 14px 16px;
+  background: linear-gradient(112deg, #292746, #53499a);
+  color: #e4e1ff;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.vip-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 6px;
-  font-size: 12px;
+  color: #fff;
+}
+.vip-head strong {
+  font-size: 16px;
 }
 .vip-chip {
-  padding: 0 6px;
+  padding: 0 8px;
   font-weight: 700;
-  line-height: 18px;
-  background: #fff;
-  border-radius: 9px;
+  line-height: 20px;
+  color: #353257;
+  background: #dfdaff;
+  border-radius: 5px;
+}
+.vip-link {
+  margin-left: auto;
+}
+.perk {
+  margin: 8px 0 4px;
+  font-size: 13px;
+  color: #fff;
 }
 .vip-bar {
-  width: 180px;
-  max-width: 100%;
   height: 4px;
-  margin-top: 6px;
+  margin: 12px 0 6px;
   overflow: hidden;
   background: rgba(255, 255, 255, 0.3);
   border-radius: 2px;
@@ -165,8 +193,6 @@ const openAdmin = () => window.open('./admin.html', '_blank')
   opacity: 0.8;
 }
 .orders {
-  position: relative;
-  margin-top: -24px;
   padding: 12px 4px 4px;
 }
 .orders-head {

@@ -1,7 +1,8 @@
 <script setup>
 // 双列瀑布流 + 滚到底自动加载下一页。首页、分类页共用。
 // van-list 会自动找最近的可滚动父元素来判断「是否到底」。
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
+import { USE_MOCK } from '@/config'
 import { appendToColumns, createColumns, estimateCardHeight } from '@/utils/waterfall'
 import GoodsCard from './GoodsCard.vue'
 
@@ -36,6 +37,10 @@ async function onLoad() {
   try {
     const res = await props.fetcher(page)
     if (my !== seq) return
+    // 只有一张海报时用整行预览，避免空着右栏。切换分类时 reset 会恢复双列。
+    if (page === 1 && !res.hasMore && res.list.length === 1 && res.list[0].poster) {
+      columns.value = createColumns(1)
+    }
     const w = colWidth()
     columns.value = appendToColumns(columns.value, res.list, (it) => estimateCardHeight(it, w, CARD_INFO_H))
     empty.value = page === 1 && res.list.length === 0
@@ -60,6 +65,22 @@ function reset() {
 }
 
 watch(() => props.resetKey, reset)
+// 商品改价、重排或上下架时，即使分类 ID 没变也要刷新。普通详情返回保持滚动位置。
+let active = true
+let dirty = false
+function onStorage(event) {
+  if (event.key !== 'h5shop:goods') return
+  if (active) reset()
+  else dirty = true
+}
+onMounted(() => { if (USE_MOCK) window.addEventListener('storage', onStorage) })
+onUnmounted(() => window.removeEventListener('storage', onStorage))
+onDeactivated(() => { active = false })
+onActivated(() => {
+  active = true
+  if (dirty) reset()
+  dirty = false
+})
 defineExpose({ reset })
 </script>
 
@@ -70,13 +91,13 @@ defineExpose({ reset })
       v-model:loading="loading"
       v-model:error="error"
       :finished="finished"
-      :finished-text="empty ? '' : '没有更多了'"
+      :finished-text="empty || columns.length === 1 ? '' : '没有更多了'"
       error-text="加载失败，点击重试"
       @load="onLoad"
     >
       <div class="cols">
         <div v-for="(col, i) in columns" :key="i" class="col">
-          <GoodsCard v-for="g in col.items" :key="g.id" :goods="g" />
+          <GoodsCard v-for="g in col.items" :key="g.id" :goods="g" :class="{ 'single-poster': columns.length === 1 }" />
         </div>
       </div>
       <van-empty v-if="empty" image="search" description="这里还没有商品" />

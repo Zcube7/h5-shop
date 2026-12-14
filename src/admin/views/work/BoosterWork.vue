@@ -1,9 +1,14 @@
 <script setup>
-// 打手工作台（电脑版）：接单状态、本月收入；待接单 / 进行中 / 待确认 / 已完成 / 收入明细
+// 打手接齐后等待客服开始服务，开始后才可查看服务资料和报单。
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CopyDocument, Refresh } from '@element-plus/icons-vue'
+import { CopyDocument, Edit, Refresh } from '@element-plus/icons-vue'
+import BoosterAvatar from '@/components/BoosterAvatar.vue'
+import PartnerPanel from './PartnerPanel.vue'
+import { formatOrderOption } from '@/utils/format'
+import BoosterEditor from '../staff/BoosterEditor.vue'
 import { authApi, boosterApi } from '../../api'
+import { useAuthStore } from '../../stores/auth'
 import { copy } from '../../utils/clipboard'
 import { demoScreenshot, duration, waitLevel } from '../../utils/demo'
 import { dateTime, yuan } from '../../utils/fmt'
@@ -11,43 +16,89 @@ import { compressImage } from '../../utils/file'
 
 const TABS = [
   { key: 'assigned', title: '待接单', wait: '派单后已等' },
+  { key: 'awaitingStart', title: '待开始', wait: '接单后已等' },
   { key: 'serving', title: '进行中', wait: '已服务' },
   { key: 'confirming', title: '待确认', wait: '报单后已等' },
   { key: 'completed', title: '近 30 天完成' },
 ]
 
+const auth = useAuthStore()
 const data = ref(null)
+const editing = ref(null)
 const loading = ref(false)
 const tab = ref('assigned')
 const offset = ref(0)
 const tick = ref(Date.now())
 const now = computed(() => tick.value + offset.value)
 
+let revision = 0
 async function load() {
+  const request = ++revision
   loading.value = true
   try {
     const d = await boosterApi.workbench()
+    if (request !== revision) return
     offset.value = d.serverNow - Date.now()
     tick.value = Date.now()
     data.value = d
+    auth.name = d.me.name
+    if (tab.value === 'income') loadIncome()
+    if (rep.open && !rep.busy && !d.tabs.serving.some((o) => o.id === rep.order.id && o.actions.includes('report'))) {
+      rep.open = false
+      ElMessage.info('订单状态已变，当前无需报单')
+    }
   } catch {
     /* 静默 */
   } finally {
-    loading.value = false
+    if (request === revision) loading.value = false
   }
+}
+
+function profileSaved(profile) {
+  Object.assign(data.value.me, profile)
+  auth.name = profile.name
+  load()
+}
+
+function refreshOrders() {
+  load()
+  if (det.open && det.order) openDetail(det.order)
+}
+
+function onStorage(event) {
+  if (['h5shop:staff', 'h5shop:partners', 'h5shop:orders'].includes(event.key)) refreshOrders()
 }
 
 let timer = 0
 onMounted(() => {
   load()
+  window.addEventListener('storage', onStorage)
   timer = window.setInterval(() => {
     tick.value = Date.now()
-    if (!document.hidden) load()
+    if (!document.hidden) refreshOrders()
   }, 15_000)
 })
-onBeforeUnmount(() => window.clearInterval(timer))
+onBeforeUnmount(() => {
+  window.clearInterval(timer)
+  window.removeEventListener('storage', onStorage)
+})
 
-const waitOf = (o) => now.value - ((o.stage === 'serving' && o.acceptedAt) || o.stateAt || o.dispatchedAt || 0)
+function waitOf(o) {
+  const since = o.stage === 'serving' ? o.startedAt : o.stage === 'awaitingStart' ? o.acceptedAt : null
+  return now.value - (since ?? o.stateAt ?? o.dispatchedAt ?? now.value)
+}
+const waitingForPartner = (o) => o.teamSize === 2 && o.status === 'assigned' && o.acceptedByMe
+const visibleFields = (o) => o.form.filter((f) => f.visible === 'booster' || (f.visible === 'serving' && o.status === 'serving'))
+const teamHint = (o) => {
+  if (o.paused) return ''
+  if (waitingForPartner(o)) return '你已接单，等待队友接单'
+  if (o.actions.includes('accept')) return o.acceptedCount ? '队友已接单，等你接单' : '两人都接单后，等待客服开始服务'
+  if (o.actions.includes('report')) return '任意一人可代表两人报单'
+  return ''
+}
+const incomeLabel = (o) => o.status === 'refunded' ? '售后完成，不计收入' : o.incomeCounted ? '本人收入' : '本人预计收入'
+const incomeAmount = (o) => o.status === 'refunded' ? '—' : yuan(o.split)
+const shareText = (o) => o.teamSize === 2 ? `全组分成 ${o.ratio}%` : `${o.ratio}%`
 
 // ---------- 接单状态 ----------
 const switching = ref(false)
@@ -69,13 +120,13 @@ const busyId = ref('')
 async function run(o, fn, okText) {
   busyId.value = o.id
   try {
-    await fn()
-    ElMessage.success(okText)
+    const updated = await fn()
+    ElMessage.success(typeof okText === 'function' ? okText(updated) : okText)
   } catch {
     /* 已提示 */
   } finally {
+    await load()
     busyId.value = ''
-    load()
   }
 }
 
@@ -93,15 +144,18 @@ async function reasonOf(title, message, placeholder) {
   }
 }
 
-const accept = (o) => run(o, () => boosterApi.accept(o.id), '已接单，可以开始服务了')
+const accept = (o) => run(o, () => boosterApi.accept(o.id), (updated) =>
+  waitingForPartner(updated) ? '已接单，等待队友接单' : '已接单，请等待客服开始服务')
 
 async function decline(o) {
-  const r = await reasonOf('拒单', '拒单后这单回到客服那里重新派。原因（客服能看到）：', '比如：这个时间段有别的单了')
+  const message = o.teamSize === 2 ? '拒单后你和队友一起退出，整单退回客服重新派单。' : '拒单后订单退回客服重新派单。'
+  const r = await reasonOf('拒单', message + '请填写原因，客服可见。', '比如：这个时间段有别的单了')
   if (r !== null) run(o, () => boosterApi.decline(o.id, r), '已拒单')
 }
 
 async function giveUp(o) {
-  const r = await reasonOf('退单', '退单后这单回到客服那里重新派，这单不算你的收入。原因（客服能看到）：', '比如：段位太高打不动')
+  const message = o.teamSize === 2 ? '退单后整单退回客服，你和队友都不计收入。' : '退单后订单退回客服，这单不计收入。'
+  const r = await reasonOf('退单', message + '请填写原因，客服可见。', '比如：临时有事无法继续')
   if (r !== null) run(o, () => boosterApi.giveUp(o.id, r), '已退单')
 }
 
@@ -128,7 +182,7 @@ async function onFiles(e) {
 
 function addDemoShot() {
   if (rep.images.length >= 6) return ElMessage.warning('截图最多 6 张')
-  rep.images.push(demoScreenshot(['结算截图', '战绩截图', '段位截图'][rep.images.length % 3]))
+  rep.images.push(demoScreenshot(['结算截图', '战绩截图', '任务截图'][rep.images.length % 3]))
 }
 
 async function submitReport() {
@@ -137,7 +191,7 @@ async function submitReport() {
   rep.busy = true
   try {
     await boosterApi.report(rep.order.id, text, rep.images)
-    ElMessage.success('已报单，等客服确认')
+    ElMessage.success('已报单，等待管理员审核')
     rep.open = false
     load()
   } catch {
@@ -149,36 +203,44 @@ async function submitReport() {
 
 // ---------- 详情（报单记录） ----------
 const det = reactive({ open: false, loading: false, order: null })
+let detailRevision = 0
 async function openDetail(o) {
+  const request = ++detailRevision
   Object.assign(det, { open: true, loading: true, order: o })
   try {
-    det.order = await boosterApi.detail(o.id)
+    const detail = await boosterApi.detail(o.id)
+    if (request === detailRevision) det.order = detail
   } catch {
-    det.open = false
+    if (request === detailRevision) det.open = false
   } finally {
-    det.loading = false
+    if (request === detailRevision) det.loading = false
   }
 }
 
 // ---------- 收入明细 ----------
 const inc = reactive({ month: '', data: null, loading: false })
+let incomeRequest = 0
 async function loadIncome(month = inc.month) {
+  const request = ++incomeRequest
   inc.loading = true
   try {
-    inc.data = await boosterApi.orders(month)
-    inc.month = inc.data.month
+    const result = await boosterApi.orders(month)
+    if (request !== incomeRequest) return
+    inc.data = result
+    inc.month = result.month
   } catch {
     /* 已提示 */
   } finally {
-    inc.loading = false
+    if (request === incomeRequest) inc.loading = false
   }
 }
 function onTab(name) {
-  if (name === 'income' && !inc.data) loadIncome()
+  if (name === 'income') loadIncome()
 }
 
 const list = computed(() => data.value?.tabs[tab.value] || [])
-const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '待确认', completed: '已完成', refunded: '已退款', refunding: '退款审核中', dispatching: '已退回' }
+const STAGE_TEXT = { assigned: '待接单', awaitingStart: '待客服开始', serving: '进行中', confirming: '待管理员审核', completed: '已完成', refunded: '售后已处理', refunding: '售后审核中', dispatching: '已退回' }
+const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEXT[o.status] || o.status
 </script>
 
 <template>
@@ -186,7 +248,16 @@ const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '�
     <template v-if="data">
       <div class="panel me">
         <div class="me-name">
-          <b>{{ data.me.name }}</b>
+          <div class="portrait">
+            <BoosterAvatar :id="data.me.id" :name="data.me.name" :avatar="data.me.avatar" />
+          </div>
+          <div class="identity">
+            <div class="me-title">
+              <b class="ellipsis" :title="data.me.name">{{ data.me.name }}</b>
+              <el-tag v-if="data.me.rank" type="warning" size="small">{{ data.me.rank }}</el-tag>
+            </div>
+            <el-button link type="primary" :icon="Edit" :disabled="switching" @click="editing = data.me">编辑个人资料</el-button>
+          </div>
           <el-switch
             :model-value="data.me.online"
             :loading="switching"
@@ -202,7 +273,7 @@ const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '�
           <b>{{ data.month.done }} 单</b>
         </div>
         <div class="me-stat">
-          <span class="muted">本月收入</span>
+          <span class="muted">本月个人收入</span>
           <b class="money price">{{ yuan(data.month.income) }}</b>
         </div>
         <div class="me-stat">
@@ -210,15 +281,17 @@ const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '�
           <b>{{ data.me.active }} / {{ data.me.maxActive }}</b>
         </div>
         <span class="spacer" />
+        <el-button type="primary" @click="$router.push('/b/hall')">抢单大厅</el-button>
         <el-button :icon="Refresh" :loading="loading" circle title="刷新" @click="load" />
       </div>
 
+      <PartnerPanel class="partners" @changed="refreshOrders" />
       <div class="panel">
         <el-tabs v-model="tab" @tab-change="onTab">
           <el-tab-pane v-for="t in TABS" :key="t.key" :name="t.key">
             <template #label>
               {{ t.title }}
-              <el-badge v-if="t.key !== 'completed' && data.tabs[t.key].length" :value="data.tabs[t.key].length" :type="t.key === 'assigned' ? 'danger' : 'info'" class="tab-badge" />
+              <el-badge v-if="t.key !== 'completed' && data.tabs[t.key]?.length" :value="data.tabs[t.key].length" :type="t.key === 'assigned' ? 'danger' : 'info'" class="tab-badge" />
             </template>
           </el-tab-pane>
           <el-tab-pane label="收入明细" name="income" />
@@ -233,45 +306,51 @@ const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '�
                 <img :src="o.goods.image.url" alt="" />
                 <div class="c-title">
                   <div class="ellipsis" :title="o.goods.title">{{ o.goods.title }}</div>
+                  <div v-if="o.goods.optionLabel" class="muted small">{{ formatOrderOption(o.goods) }}</div>
                   <div class="muted small">× {{ o.quantity }} {{ o.goods.unit }} · 订单 {{ o.id }}</div>
                 </div>
                 <div class="c-split">
-                  <div class="money price">{{ yuan(o.split) }}</div>
-                  <div class="muted small">{{ o.orderTypeName }} · {{ o.ratio }}%</div>
+                  <div class="muted small">{{ incomeLabel(o) }}</div>
+                  <div class="money price">{{ incomeAmount(o) }}</div>
+                  <div class="muted small">{{ o.orderTypeName }} · {{ shareText(o) }}</div>
                 </div>
               </div>
 
-              <el-alert v-if="o.paused" type="warning" :closable="false" show-icon title="买家申请退款，暂停服务，等客服处理" class="c-alert" />
+              <div v-if="o.teamSize === 2" class="team">
+                <div class="team-head">
+                  <span>{{ o.teammate ? '固排 · ' + o.teammate : '双人订单' }}</span>
+                  <span class="nowrap">已接单 {{ o.acceptedCount }}/2</span>
+                </div>
+                <div v-if="teamHint(o)" class="small">{{ teamHint(o) }}</div>
+              </div>
+              <el-alert v-if="o.paused" type="warning" :closable="false" show-icon title="买家已申请售后，请等待客服处理" class="c-alert" />
+              <el-alert v-else-if="o.status === 'awaitingStart'" type="info" :closable="false" show-icon title="请等待客服开始服务，订单转为「进行中」后再开工。" class="c-alert" />
               <el-alert v-if="o.lastReject" type="error" :closable="false" show-icon :title="`报单被驳回：${o.lastReject.reason}`" class="c-alert" />
 
               <div class="c-form">
-                <div v-for="f in o.form" :key="f.label" class="kv">
+                <div v-for="f in visibleFields(o)" :key="f.label" class="kv">
                   <span class="k">{{ f.label }}</span>
                   <span class="v" :class="{ secret: f.visible === 'serving' }">{{ f.value || '—' }}</span>
                   <el-button v-if="f.visible === 'serving' && f.value" link :icon="CopyDocument" title="复制" @click="copy(f.value)" />
                 </div>
-                <div v-if="o.hasSecret && o.status === 'assigned'" class="kv muted small">接单后能看到游戏账号和密码</div>
+                <div v-if="o.hasSecret && ['assigned', 'awaitingStart'].includes(o.status)" class="kv muted small">客服开始服务后，可查看游戏账号和密码</div>
                 <div v-if="o.dispatchNote" class="kv"><span class="k">派单备注</span><span class="v note">{{ o.dispatchNote }}</span></div>
                 <div v-if="o.cs" class="kv"><span class="k">负责客服</span><span class="v">{{ o.cs.name }} <span class="muted">{{ o.cs.contact }}</span></span></div>
               </div>
 
               <div class="c-foot">
                 <span v-if="tab === 'completed'" class="muted small">
-                  {{ o.status === 'refunded' ? `已退款 ${dateTime(o.refundedAt)}，不计收入` : `完成于 ${dateTime(o.completedAt)}` }}
-                  <el-tag v-if="o.status === 'refunding'" size="small" type="warning">退款审核中</el-tag>
+                  {{ o.status === 'refunded' ? `售后已处理 ${dateTime(o.refundedAt)}，不计收入` : `完成于 ${dateTime(o.completedAt)}` }}
+                  <el-tag v-if="o.status === 'refunding'" size="small" type="warning">售后审核中</el-tag>
                 </span>
                 <span v-else class="wait" :class="waitLevel(o.stage, waitOf(o))">{{ TABS.find((t) => t.key === tab)?.wait }} {{ duration(waitOf(o)) }}</span>
                 <span class="spacer" />
                 <el-button size="small" link @click="openDetail(o)">详情</el-button>
-                <template v-if="o.actions.includes('accept')">
-                  <el-button size="small" :disabled="busyId === o.id" @click="decline(o)">拒单</el-button>
-                  <el-button size="small" type="primary" :loading="busyId === o.id" @click="accept(o)">接单</el-button>
-                </template>
-                <template v-if="o.actions.includes('report')">
-                  <el-button size="small" link type="danger" :disabled="busyId === o.id" @click="giveUp(o)">退单</el-button>
-                  <el-button size="small" type="primary" @click="openReport(o)">报单</el-button>
-                </template>
-                <span v-if="o.stage === 'confirming' && !o.paused" class="muted small">等客服确认</span>
+                <el-button v-if="o.actions.includes('decline')" size="small" :disabled="busyId === o.id" @click="decline(o)">拒单</el-button>
+                <el-button v-if="o.actions.includes('accept')" size="small" type="primary" :loading="busyId === o.id" @click="accept(o)">接单</el-button>
+                <el-button v-if="o.actions.includes('giveUp')" size="small" link type="danger" :disabled="busyId === o.id" @click="giveUp(o)">退单</el-button>
+                <el-button v-if="o.status === 'serving' && o.actions.includes('report')" size="small" type="primary" :disabled="busyId === o.id" @click="openReport(o)">报单</el-button>
+                <span v-if="o.stage === 'confirming' && !o.paused" class="muted small">等待管理员审核</span>
               </div>
             </div>
           </div>
@@ -285,23 +364,27 @@ const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '�
                 <el-option v-for="m in inc.data.months" :key="m" :label="m" :value="m" />
               </el-select>
               <span>完成 <b>{{ inc.data.done }}</b> 单</span>
-              <span>收入 <b class="money price">{{ yuan(inc.data.income) }}</b></span>
-              <span class="muted small">按客服确认完成的时间算月份；完成后退款的不计</span>
+              <span>本人收入 <b class="money price">{{ yuan(inc.data.income) }}</b></span>
+              <span class="muted small">按管理员确认完成的月份统计。双人单只计本人分成，售后通过的订单不计。</span>
             </div>
             <el-table v-if="inc.data" :data="inc.data.list" size="small" empty-text="这个月没有订单">
               <el-table-column label="时间" width="150">
                 <template #default="{ row }">{{ dateTime(row.completedAt || row.dispatchedAt) }}</template>
               </el-table-column>
               <el-table-column label="服务" min-width="220">
-                <template #default="{ row }">{{ row.goods.title }} × {{ row.quantity }} {{ row.goods.unit }}</template>
+                <template #default="{ row }">
+                  {{ row.goods.title }} × {{ row.quantity }} {{ row.goods.unit }}
+                  <div v-if="row.goods.optionLabel" class="muted small">{{ formatOrderOption(row.goods) }}</div>
+                  <div v-if="row.teamSize === 2" class="muted">双人单{{ row.teammate ? ' · 固排 ' + row.teammate : '' }}</div>
+                </template>
               </el-table-column>
-              <el-table-column label="类型 · 比例" width="120">
+              <el-table-column label="类型 · 全单分成比例" width="155">
                 <template #default="{ row }">{{ row.orderTypeName }} · {{ row.ratio }}%</template>
               </el-table-column>
               <el-table-column label="状态" width="110">
-                <template #default="{ row }">{{ row.paused ? '退款审核中' : STAGE_TEXT[row.status] || row.status }}</template>
+                <template #default="{ row }">{{ stageText(row) }}</template>
               </el-table-column>
-              <el-table-column label="收入" width="110" align="right">
+              <el-table-column label="本人收入" width="110" align="right">
                 <template #default="{ row }">
                   <span v-if="row.incomeCounted" class="money">{{ yuan(row.split) }}</span>
                   <span v-else class="muted">—</span>
@@ -313,11 +396,18 @@ const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '�
       </div>
     </template>
 
+    <BoosterEditor v-if="editing" self-edit :record="editing" @close="editing = null" @saved="profileSaved" />
+
     <!-- 报单 -->
-    <el-dialog v-model="rep.open" title="报单" width="620px" append-to-body :close-on-click-modal="false">
+    <el-dialog v-model="rep.open" title="报单" width="min(620px, 96vw)" append-to-body :close-on-click-modal="false">
       <template v-if="rep.order">
-        <p class="muted rep-tip">{{ rep.order.goods.title }} × {{ rep.order.quantity }} {{ rep.order.goods.unit }}。写清楚完成情况，附上结算截图，客服核对后订单完成。</p>
-        <el-input v-model="rep.text" type="textarea" :rows="4" maxlength="300" show-word-limit placeholder="比如：双排 4 局赢 3 局，段位从钻石 2 打到钻石 1，结算截图已传" />
+        <div class="rep-tip">
+          <b>{{ rep.order.goods.title }} × {{ rep.order.quantity }} {{ rep.order.goods.unit }}</b>
+          <div v-if="rep.order.goods.optionLabel">{{ formatOrderOption(rep.order.goods) }}</div>
+          <div class="muted">请写清楚完成情况并附上结算截图。管理员审核通过后，订单完成。</div>
+        </div>
+        <p v-if="rep.order.teamSize === 2" class="team">本次代表两人报单，队友无需重复提交。</p>
+        <el-input v-model="rep.text" type="textarea" :rows="4" maxlength="300" show-word-limit placeholder="请填写实际完成的任务、局数或时长。套餐有保底要求时，请注明达成情况。" />
         <div class="shots">
           <div v-for="(u, i) in rep.images" :key="i" class="shot">
             <el-image :src="u" fit="cover" :preview-src-list="rep.images" :initial-index="i" preview-teleported />
@@ -338,14 +428,24 @@ const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '�
     </el-dialog>
 
     <!-- 详情 -->
-    <el-dialog v-model="det.open" title="订单详情" width="620px" append-to-body>
+    <el-dialog v-model="det.open" title="订单详情" width="min(620px, 96vw)" append-to-body>
       <div v-loading="det.loading">
         <template v-if="det.order">
           <div class="kv"><span class="k">服务</span><span class="v">{{ det.order.goods.title }} × {{ det.order.quantity }} {{ det.order.goods.unit }}</span></div>
-          <div class="kv"><span class="k">状态</span><span class="v">{{ det.order.paused ? '退款审核中（暂停服务）' : STAGE_TEXT[det.order.status] || det.order.status }}</span></div>
-          <div class="kv"><span class="k">预计收入</span><span class="v">{{ yuan(det.order.split) }}（{{ det.order.orderTypeName }} · {{ det.order.ratio }}%）</span></div>
+          <div v-if="det.order.goods.optionLabel" class="kv"><span class="k">价位</span><span class="v">{{ formatOrderOption(det.order.goods) }}</span></div>
+          <div class="kv"><span class="k">状态</span><span class="v">{{ stageText(det.order) }}{{ det.order.paused && !det.order.completedAt ? '（暂停服务）' : '' }}</span></div>
+          <template v-if="det.order.teamSize === 2">
+            <div v-if="det.order.teammate" class="kv"><span class="k">固排</span><span class="v">{{ det.order.teammate }}</span></div>
+            <div class="kv"><span class="k">接单进度</span><span class="v">{{ det.order.acceptedCount }}/2 人已接单 · {{ det.order.acceptedByMe ? '我已接单' : '我未接单' }}</span></div>
+          </template>
+          <div class="kv">
+            <span class="k">{{ incomeLabel(det.order) }}</span>
+            <span class="v">{{ incomeAmount(det.order) }}（{{ det.order.orderTypeName }} · {{ shareText(det.order) }}）</span>
+          </div>
+          <div v-if="det.order.teamSize === 2" class="kv muted small">两人均分全单打手分成，无法平分时首位打手多得 1 分钱。</div>
           <div class="kv"><span class="k">派单时间</span><span class="v">{{ dateTime(det.order.dispatchedAt) }}</span></div>
-          <div v-if="det.order.acceptedAt" class="kv"><span class="k">接单时间</span><span class="v">{{ dateTime(det.order.acceptedAt) }}</span></div>
+          <div v-if="det.order.acceptedAt" class="kv"><span class="k">{{ det.order.teamSize === 2 ? '全员接单' : '接单时间' }}</span><span class="v">{{ dateTime(det.order.acceptedAt) }}</span></div>
+          <div v-if="det.order.startedAt" class="kv"><span class="k">开始服务</span><span class="v">{{ dateTime(det.order.startedAt) }}</span></div>
           <div v-if="det.order.completedAt" class="kv"><span class="k">完成时间</span><span class="v">{{ dateTime(det.order.completedAt) }}</span></div>
           <h4 class="det-h">报单记录</h4>
           <div v-if="!det.order.reports.length" class="muted small">还没有报单</div>
@@ -368,9 +468,11 @@ const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '�
 </template>
 
 <style scoped>
+.partners { margin-bottom: 12px; }
 .me {
   display: flex;
-  gap: 36px;
+  flex-wrap: wrap;
+  gap: 16px 32px;
   align-items: center;
   margin-bottom: 12px;
 }
@@ -380,6 +482,11 @@ const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '�
   align-items: center;
   font-size: 18px;
 }
+.portrait { width: 52px; height: 52px; border-radius: 12px; overflow: hidden; }
+.identity { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.me-title { display: flex; align-items: center; gap: 8px; }
+.identity b { max-width: 190px; }
+.identity .el-button { padding: 0; }
 .me-stat {
   display: flex;
   flex-direction: column;
@@ -402,7 +509,7 @@ const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '�
 }
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr));
   gap: 12px;
 }
 .card {
@@ -425,11 +532,13 @@ const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '�
   width: 44px;
   height: 44px;
   object-fit: cover;
+  object-position: center top;
   border-radius: 6px;
 }
 .c-title {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: 600;
 }
 .c-title .small {
@@ -437,7 +546,26 @@ const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '�
 }
 .c-split {
   flex: none;
+  max-width: 45%;
+  overflow-wrap: anywhere;
   text-align: right;
+}
+.team {
+  padding: 8px 10px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: #355797;
+  overflow-wrap: anywhere;
+  background: #f0f5ff;
+  border-radius: 6px;
+}
+.team-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.team .small {
+  margin-top: 4px;
 }
 .c-split .money {
   font-size: 16px;
@@ -462,7 +590,7 @@ const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '�
 }
 .kv .k {
   flex: none;
-  width: 72px;
+  width: 82px;
   color: var(--text-3);
 }
 .kv .v {
@@ -503,12 +631,15 @@ const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '�
 }
 .inc-head {
   display: flex;
+  flex-wrap: wrap;
   gap: 20px;
   align-items: center;
   margin-bottom: 12px;
 }
 .rep-tip {
-  margin-top: 0;
+  margin-bottom: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 .shots {
   display: flex;
@@ -571,5 +702,16 @@ const STAGE_TEXT = { assigned: '待接单', serving: '进行中', confirming: '�
   margin-top: 6px;
   font-size: 12px;
   color: #b35900;
+}
+@media (max-width: 600px) {
+  .panel { padding: 12px; }
+  .me { gap: 12px 16px; }
+  .me-name { width: 100%; flex-wrap: wrap; }
+  .me-stat { font-size: 12px; }
+  .me-stat b { font-size: 16px; }
+  .card { padding: 10px; }
+  .c-head { align-items: flex-start; }
+  .c-title .ellipsis { white-space: normal; }
+  .c-split { max-width: 36%; }
 }
 </style>

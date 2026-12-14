@@ -7,7 +7,7 @@ export const useAdminStore = defineStore('admin', {
   state: () => ({
     shopName: '',
     lowStock: 5, // 库存告急阈值（设置里改）
-    todo: { dispatching: 0, confirming: 0, delivering: 0, refunding: 0 },
+    todo: { dispatching: 0, awaitingStart: 0, confirming: 0, delivering: 0, refunding: 0 },
     // 抽屉挂在布局里只放一份，任何页面都能打开；两个可以叠着开（用户详情里点订单）
     orderId: '',
     userId: '',
@@ -15,8 +15,11 @@ export const useAdminStore = defineStore('admin', {
     version: 0,
   }),
   getters: {
-    /** 派单台的红点：待派单 + 待确认；订单的红点：待发货 + 退款申请 */
-    workCount: (s) => s.todo.dispatching + s.todo.confirming,
+    canReviewReports: () => useAuthStore().role === 'admin',
+    // 所有人都能跟进报单进度，只有管理员的待办计入报单审核。
+    workCount() {
+      return this.todo.dispatching + this.todo.awaitingStart + (this.canReviewReports ? this.todo.confirming : 0)
+    },
     ordersCount: (s) => s.todo.delivering + s.todo.refunding,
   },
   actions: {
@@ -33,7 +36,7 @@ export const useAdminStore = defineStore('admin', {
     async refreshTodo() {
       if (useAuthStore().role === 'booster') return // 打手看不到全店订单
       const c = await ordersApi.counts().catch(() => null)
-      if (c) this.todo = { dispatching: c.dispatching, confirming: c.confirming, delivering: c.delivering, refunding: c.refunding }
+      if (c) this.todo = { dispatching: c.dispatching, awaitingStart: c.awaitingStart ?? 0, confirming: c.confirming, delivering: c.delivering, refunding: c.refunding }
     },
     openOrder(id) {
       this.orderId = id

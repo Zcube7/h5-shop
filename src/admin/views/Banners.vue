@@ -167,7 +167,7 @@ async function submit() {
           </el-select>
         </el-form-item>
         <el-form-item v-if="dlg.type === 'category'" label="分类">
-          <el-select v-model="dlg.linkId" placeholder="选择分类" style="width: 220px">
+          <el-select v-model="dlg.linkId" placeholder="选择玩法分类" style="width: 270px">
             <el-option v-for="c in categories" :key="c.id" :label="c.visible ? c.name : `${c.name}（已隐藏）`" :value="c.id" />
           </el-select>
         </el-form-item>

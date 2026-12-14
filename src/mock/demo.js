@@ -1,12 +1,11 @@
-// 演示用户、员工和订单：让后台概览、用户页、派单台、打手工作台一打开就有数可看。
-// 固定种子生成，时间以「第一次打开的那一刻」为准往前排。
-// 历史订单大多属于其他演示用户；商城当前用户 10001 只有两笔（一笔服务中的代练、一笔已完成的陪玩），方便看买家视角。
+// 店铺初始化保留商品、员工和当前顾客。旧版示例买家和订单仅用于迁移识别及测试。
 import { ORDER_STATUS as S } from '../constants/order.js'
 import { DEMO_ACCOUNTS } from '../constants/staff.js'
 import { AVATAR_COLORS } from '../constants/user.js'
 import { addEvent, blankOrder, clearSecrets, goodsSnapshot, pickOrderType } from './orders.js'
-import { buildCards, buildCatalog, DEFAULT_SETTINGS, fakeCardValues, GAME_DEFS, mulberry32, SEED, SERVICE_KINDS } from './seed.js'
+import { buildCards, buildCatalog, buildDemoServices, DEFAULT_SETTINGS, mulberry32, SEED, SERVICE_KINDS, SERVICES } from './seed.js'
 import { makeStaff } from './staff.js'
+import { populateDemoOrders, seedDemoFamilies } from './demoCatalog.js'
 import { ALNUM, DAY, DIGITS, HOUR, LOWER, makeRandStr, MINUTE, orderStamp } from './util.js'
 
 export const CURRENT_USER_ID = '10001' // 商城里唯一的真实用户（还没做买家登录）
@@ -28,56 +27,35 @@ const DEMO_USER_COUNT = 80
 const NICK_PRE = ['小', '阿', '老', '大', '', '', '']
 const NICK_MID = ['鹿', '星', '橙', '木', '风', '禾', '柚', '杰', '琪', '舟', '鱼', '桃', '岚', '森', '乐', '安', '晴', '可', '洛', '白', '糖', '米', '豆', '熊']
 const NICK_SUF = ['', '', '', '同学', '酱', '仔', '不吃香菜', '在摸鱼', '爱学习', '今天早睡', '2026', 'Coco', 'momo', '_Lee', '的小号']
-const BIOS = ['王者荣耀老玩家', '学生党，周末开黑', '上班族，只在晚上玩', '三角洲跑刀仔', '原神深渊苦手', '只想安静地上分']
+const BIOS = ['烽火地带常驻', '学生党，周末开黑', '上班族，只在晚上玩', '三角洲跑刀仔', '喜欢全面战场', '找队友一起开黑']
 const REFUND_REASONS = ['等太久了，不想要了', '服务不满意', '买错了 / 不想要了', '临时有事，玩不了了']
 const DECLINE_REASONS = ['这个时间段有别的单了', '这个段位我打不了，换个大神吧', '临时有事，抱歉']
-const REJECT_REASONS = ['截图看不到战绩，请补一张结算截图', '星数和下单的对不上，请核对后再报']
+const REJECT_REASONS = ['截图看不到战绩，请补一张结算截图', '服务记录不完整，请核对后再报']
 
-// 下单信息的演示值
-const SERVERS = {
-  c11: ['微信区', 'QQ 区'],
-  c12: ['微信区', 'QQ 区'],
-  c13: ['艾欧尼亚', '黑色玫瑰', '祖安', '诺克萨斯'],
-  c14: ['天空岛', '世界树'],
-  c15: ['PC 国服', '手游 微信区', '手游 QQ 区'],
-  c16: ['国服'],
-  c17: ['微信区', 'QQ 区'],
-  c18: ['国服'],
-}
-const RANKS = {
-  c11: ['钻石', '星耀', '王者 8 星', '王者 25 星'],
-  c12: ['铂金', '钻石', '皇冠', '王牌'],
-  c13: ['黄金', '铂金', '翡翠', '钻石'],
-  c15: ['铂金', '钻石', '黑鹰', '巅峰'],
-  c16: ['白银', '黄金', '宗师', '无尘'],
-  c17: ['黄金', '铂金', '钻石', '大师'],
-  c18: ['黄金', '铂金', '钻石', '超凡'],
-}
-const WANTS = ['对线细节', '团战站位', '意识和运营', '']
+const SERVERS = ['PC 国服', '手游 微信区', '手游 QQ 区']
+const RANKS = ['铂金', '钻石', '黑鹰', '巅峰']
+const WANTS = ['熟悉模式规则', '小队沟通与配合', '复盘最近的对局', '']
 
-// 打手报单的说明（按服务种类）
+// 通过稳定编号找到服务种类，商品改名不影响演示订单。
+const KIND_BY_ID = new Map(Object.values(SERVICES).flat().map(([id, kind]) => [id, kind]))
 const REPORT_TEXT = {
-  fun: (q) => `陪玩 ${q} 小时，全程语音开黑，老板玩得很开心`,
-  carry: (q) => `技术陪玩 ${q} 小时，${q + 2} 胜 ${Math.max(1, q - 1)} 负，段位往上走了`,
-  match: (q) => `双排 ${q} 局，赢了 ${Math.ceil(q * 0.6)} 局，结算截图已传`,
-  teach: (q) => `教学 ${q} 小时，讲了对线和团战站位，复盘笔记已经发给老板`,
-  boost: (q) => `已代练 ${q} 星，账号已退出登录，请老板改一下密码`,
-  job: () => '代打完成，奖励已领取，结算截图已传',
+  fun: (q) => `已完成 ${q} 小时陪玩，全程语音组队。`,
+  team: (q) => `已完成 ${q} 小时组队陪玩，结束时间已和买家核对。`,
+  match: (q) => `已完成 ${q} 局组队服务，局数已核对。`,
+  teach: (q) => `已完成 ${q} 小时一对一教学，复盘笔记已发给买家。`,
+  boost: (q) => `已完成 ${q} 局代练，已退出游戏账号。`,
 }
 
-// 商品标题 → 服务种类
-const KIND_BY_TITLE = new Map(GAME_DEFS.flatMap((g) => g.services.map(([kind, name]) => [`${g.name} · ${name}`, kind])))
-
-// 员工的演示资料：客服的联系方式（买家看得到）、打手擅长的游戏和接单状态
+// 客服的联系方式、打手擅长的玩法和接单状态。
 const STAFF_EXTRA = {
   kefu1: { contact: '微信 xd-xiaomei' },
   kefu2: { contact: '微信 xd-ajie' },
-  dashou1: { games: ['c11', 'c13', 'c18'], maxActive: 6, online: true },
-  dashou2: { games: ['c12', 'c15'], maxActive: 3, online: true },
-  dashou3: { games: ['c14', 'c16', 'c13'], maxActive: 3, online: false },
-  dashou4: { games: ['c11', 'c17', 'c12'], maxActive: 3, online: true },
-  dashou5: { games: ['c13', 'c18', 'c15'], maxActive: 3, online: true },
-  dashou6: { games: ['c14', 'c16', 'c11'], maxActive: 2, online: false },
+  dashou1: { games: ['df-secret', 'df-top', 'df-peak', 'df-blast'], maxActive: 6, online: true },
+  dashou2: { games: ['df-secret', 'df-blast', 'df-war'], maxActive: 3, online: true },
+  dashou3: { games: ['df-top', 'df-peak', 'df-blast'], maxActive: 3, online: false },
+  dashou4: { games: ['df-secret', 'df-trio', 'df-war'], maxActive: 3, online: true },
+  dashou5: { games: ['df-top', 'df-peak', 'df-war'], maxActive: 3, online: true },
+  dashou6: { games: ['df-secret', 'df-top', 'df-trio'], maxActive: 2, online: false },
 }
 
 /** 演示员工：管理员、两个客服、六个打手（账号密码见 constants/staff.js） */
@@ -118,7 +96,9 @@ function buildUsers(rng, randStr, t) {
 
 const brief = (text) => (Array.from(text).length > 20 ? `${Array.from(text).slice(0, 20).join('')}…` : text)
 
-function buildOrders(users, goods, staff, rng, randStr, t) {
+// 保持原有时间线的随机调用顺序，供升级时精确复现 v9 订单，避免覆盖任何已操作过的记录。
+// 实际展示的商品、档位、价格和报单内容由 populateDemoOrders 按当前在售目录填入。
+function buildTimeline(users, goods, staff, rng, randStr, t) {
   const pick = (arr) => arr[Math.floor(rng() * arr.length)]
   const between = (a, b) => a + Math.round(rng() * (b - a))
   const byName = (username) => staff.find((s) => s.username === username)
@@ -128,8 +108,8 @@ function buildOrders(users, goods, staff, rng, randStr, t) {
     const fit = boosters.filter((b) => b.games.includes(catId) && b.id !== not)
     return pick(fit.length ? fit : boosters.filter((b) => b.id !== not))
   }
-  const byTitle = (title) => goods.find((g) => g.title === title)
-  const pricey = goods.slice().sort((a, b) => b.price - a.price).slice(0, 12)
+  const goodsById = new Map(goods.map((g) => [g.id, g]))
+  const pricey = goods.slice().sort((a, b) => b.price - a.price).slice(0, 4)
   const types = DEFAULT_SETTINGS.orderTypes
   const orders = []
   const images = []
@@ -144,12 +124,12 @@ function buildOrders(users, goods, staff, rng, randStr, t) {
     return id
   }
 
-  function fakeValue(label, catId, user) {
-    if (label === '游戏区服') return pick(SERVERS[catId] || ['国服'])
+  function fakeValue(label, user) {
+    if (label === '游戏区服') return pick(SERVERS)
     if (label === '游戏昵称') return `${Array.from(user.nickname).slice(0, 5).join('')}${randStr(2, DIGITS)}`
-    if (label === '当前段位') return pick(RANKS[catId] || ['黄金', '铂金', '钻石'])
+    if (label === '当前段位') return pick(RANKS)
     if (label === '想学的内容') return pick(WANTS)
-    if (label === '游戏账号' || label === '游戏 UID') return randStr(9, DIGITS)
+    if (label === '游戏账号') return randStr(9, DIGITS)
     if (label === '游戏密码') return randStr(10, ALNUM)
     if (label === 'QQ / 微信') return rng() < 0.5 ? `QQ ${randStr(9, DIGITS)}` : `微信 wx_${randStr(6, LOWER)}`
     return ''
@@ -162,14 +142,12 @@ function buildOrders(users, goods, staff, rng, randStr, t) {
       goods: goodsSnapshot(g),
       quantity: qty,
       amount: g.price * qty,
-      form: (g.deliver.form || []).map((f) => ({ label: f.label, value: fakeValue(f.label, g.categoryId, user), visible: f.visible })),
+      form: g.deliver.form.map((f) => ({ label: f.label, value: fakeValue(f.label, user), visible: f.visible })),
       createdAt: created,
-      expireAt: created + 15 * MINUTE,
+      expireAt: created + DEFAULT_SETTINGS.payTimeoutMin * MINUTE,
     })
-    if (g.deliver.mode === 'service') {
-      const type = pickOrderType(types, g.deliver.orderType)
-      Object.assign(o, { orderType: type.id, orderTypeName: type.name, ratio: type.ratio })
-    }
+    const type = pickOrderType(types, g.deliver.orderType)
+    Object.assign(o, { orderType: type.id, orderTypeName: type.name, ratio: type.ratio })
     addEvent(o, created, '提交订单')
     return o
   }
@@ -229,21 +207,15 @@ function buildOrders(users, goods, staff, rng, randStr, t) {
     },
   }
 
-  const kindOf = (g) => KIND_BY_TITLE.get(g.title) || 'fun'
-
   function qtyFor(g) {
-    if (g.deliver.mode === 'fixed') return 1
-    if (g.deliver.mode !== 'service') return rng() < 0.85 ? 1 : 2
-    const unit = g.deliver.unit
-    if (unit === '小时') return 1 + Math.floor(rng() * 3)
-    if (unit === '局') return 2 + Math.floor(rng() * 5)
-    if (unit === '星') return Math.max(g.deliver.min || 1, 3 + Math.floor(rng() * 10))
-    return 1
+    const { min, unit } = g.deliver
+    const extra = Math.floor(rng() * (unit === '小时' ? 3 : 5))
+    return Math.min(g.limit, min + extra)
   }
 
-  /** 走完全程的服务单：派单（偶尔被拒一次换人）→ 接单 → 报单（偶尔被驳回一次）→ 确认；来不及在「现在」之前做完的不要 */
+  /** 服务单依次派单、接单、报单、确认，偶尔会遇到拒单或驳回。 */
   function doneService(user, g, created, qty) {
-    const kind = kindOf(g)
+    const kind = KIND_BY_ID.get(g.id)
     const o = newOrder(user, g, created, qty)
     let at = created + between(30_000, 240_000)
     pay(o, at)
@@ -297,38 +269,6 @@ function buildOrders(users, goods, staff, rng, randStr, t) {
     return at < end ? o : null
   }
 
-  function deliverables(g, qty) {
-    if (g.deliver.mode === 'fixed') return [{ title: '', fields: g.deliver.content.map((f) => ({ ...f })) }]
-    return Array.from({ length: qty }, (_, i) => {
-      const values = fakeCardValues(g.deliver.fields, randStr)
-      return { title: qty > 1 ? `第 ${i + 1} 份` : '', fields: g.deliver.fields.map((label, j) => ({ label, value: values[j] })) }
-    })
-  }
-
-  /** 卡密 / 固定内容 / 人工发货的已付款订单；status 决定走到哪一步 */
-  function goodsOrder(user, g, created, qty, status) {
-    const o = newOrder(user, g, created, qty)
-    pay(o, Math.min(end, created + between(30_000, 240_000)))
-    if (status === S.DELIVERING) {
-      o.status = S.DELIVERING
-      addEvent(o, o.paidAt, '等待商家发货')
-      return o
-    }
-    const manual = g.deliver.mode === 'manual'
-    o.deliveredAt = manual ? Math.min(end, o.paidAt + between(20, 90) * MINUTE) : o.paidAt
-    o.deliverables = deliverables(g, qty)
-    o.status = S.COMPLETED
-    clearSecrets(o)
-    addEvent(o, o.deliveredAt, manual ? '商家已发货' : '已自动发货', manual ? { by: pick(csList) } : {})
-    if (status !== S.REFUNDED) return o
-    const requestedAt = Math.min(end, o.deliveredAt + between(1, 30) * HOUR)
-    const doneAt = requestedAt + between(2, 20) * HOUR
-    if (doneAt >= end) return o // 来不及退完的就当没退
-    step.refund(o, requestedAt, pick(REFUND_REASONS))
-    step.refunded(o, doneAt, pick(csList))
-    return o
-  }
-
   function cancelledOrder(user, g, created, qty) {
     const o = newOrder(user, g, created, qty)
     const timeout = rng() < 0.6
@@ -368,8 +308,7 @@ function buildOrders(users, goods, staff, rng, randStr, t) {
       const roll = rng()
       let o
       if (roll < 0.08) o = cancelledOrder(u, g, created, qty)
-      else if (g.deliver.mode === 'service') o = roll < 0.13 ? refundedService(u, g, created, qty) : doneService(u, g, created, qty)
-      else o = goodsOrder(u, g, created, qty, roll < 0.13 ? S.REFUNDED : S.COMPLETED)
+      else o = roll < 0.13 ? refundedService(u, g, created, qty) : doneService(u, g, created, qty)
       if (o) orders.push(o)
     }
   }
@@ -381,94 +320,124 @@ function buildOrders(users, goods, staff, rng, randStr, t) {
   const [kefu1, kefu2] = [byName('kefu1'), byName('kefu2')]
   const [d1, d2, d3, d4, d5] = ['dashou1', 'dashou2', 'dashou3', 'dashou4', 'dashou5'].map(byName)
   const ago = (min) => t - min * MINUTE
-  const live = (user, title, qty, createdMinAgo) => {
-    const g = byTitle(title)
+  const scenarios = new Map()
+  const live = (user, goodsId, qty, createdMinAgo, productId, optionId, quantity = 1) => {
+    const g = goodsById.get(goodsId)
     const o = newOrder(user, g, ago(createdMinAgo), qty)
     pay(o, o.createdAt + MINUTE)
     step.queue(o, o.paidAt)
     orders.push(o)
+    scenarios.set(o.id, { productId, optionId, quantity })
     return o
   }
 
-  // 待派单：刚付款的、等了快一小时的、被打手拒过一次的（等了两个多小时，标红）
-  live(someone(), '王者荣耀 · 娱乐陪玩', 2, 9)
-  live(someone(), '原神 · 深渊满星代打', 1, 52)
-  const c = live(someone(), '英雄联盟 · 段位代练', 5, 185)
+  // 待派单：刚付款、等待近一小时、曾被拒单且等待超过两小时。
+  live(someone(), 'g1101', 2, 9, 'secret-01', 'p04')
+  const war = live(someone(), 'g1012', 1, 52, 'g1012')
+  scenarios.get(war.id).preferred = [d2.id]
+  const c = live(someone(), 'g1009', 5, 185, 'top-01', 'p04')
+  scenarios.get(c.id).preferred = [d1.id, d5.id]
   step.dispatch(c, ago(175), kefu1, d3)
   step.decline(c, ago(150), d3, DECLINE_REASONS[1])
 
   // 待接单
-  step.dispatch(live(someone(), '王者荣耀 · 技术上分陪玩', 2, 20), ago(12), kefu1, d1, '老板想练打野，带一带节奏')
-  step.dispatch(live(someone(), '无畏契约 · 段位代练', 6, 60), ago(41), kefu2, d5)
-  step.dispatch(live(someone(), '和平精英 · 娱乐陪玩', 1, 30), ago(22), kefu1, d2)
+  step.dispatch(live(someone(), 'g1007', 2, 20, 'peak-01', 'p06', 2), ago(12), kefu1, d1, '买家希望全程语音，进队前先确认时间')
+  step.dispatch(live(someone(), 'g1009', 6, 60, 'top-02', 'p03'), ago(41), kefu2, d5)
+  step.dispatch(live(someone(), 'g1010', 1, 30, 'secret-02', 'p02'), ago(22), kefu1, d2)
 
-  // 进行中：10001 的代练单（dashou1 能看到账号密码）；一单被驳回过；dashou4 一单
-  const g = live(me, '英雄联盟 · 段位代练', 4, 70)
-  step.dispatch(g, ago(60), kefu1, d1, '老板白天上班，晚上 10 点前打完')
+  // 当前顾客的两笔示例金额仍为 60 和 64 元，不占用首单体验名额。
+  const g = live(me, 'g1009', 4, 70, 'blast-01', 'p04')
+  step.dispatch(g, ago(60), kefu1, d1, '完成后请附上对局记录')
   step.accept(g, ago(48), d1)
-  const h = live(someone(), '王者荣耀 · 巅峰赛双排', 4, 200)
+  const h = live(someone(), 'g1102', 4, 200, 'secret-03', 'p03')
   step.dispatch(h, ago(190), kefu2, d1)
   step.accept(h, ago(180), d1)
   step.report(h, ago(45), d1, REPORT_TEXT.match(4))
   step.reject(h, ago(25), kefu2, REJECT_REASONS[0])
-  const i = live(someone(), '金铲铲之战 · 双人陪玩', 3, 90)
+  const i = live(someone(), 'g1011', 3, 90, 'trio-01', 'p01')
   step.dispatch(i, ago(80), kefu2, d4)
   step.accept(i, ago(70), d4)
 
-  // 待确认：dashou1 刚报单（带两张截图）；dashou5 等了快一小时
-  const j = live(someone(), '王者荣耀 · 英雄教学', 1, 120)
+  // 待确认：dashou1 刚报单（带两张截图），dashou5 等了快一小时。
+  const j = live(someone(), 'g1008', 1, 120, 'top-01', 'p05')
   step.dispatch(j, ago(110), kefu1, d1)
   step.accept(j, ago(100), d1)
-  step.report(j, ago(16), d1, REPORT_TEXT.teach(1), [demoImage(j, ago(16), '教学录屏截图', 20), demoImage(j, ago(16), '复盘笔记', 200)])
-  const k = live(someone(), '无畏契约 · 技术陪玩', 2, 200)
+  step.report(j, ago(16), d1, REPORT_TEXT.teach(1), [demoImage(j, ago(16), '教学录屏截图', 157), demoImage(j, ago(16), '复盘笔记', 200)])
+  const k = live(someone(), 'g1007', 2, 200, 'top-03', 'p01')
   step.dispatch(k, ago(190), kefu2, d5)
   step.accept(k, ago(180), d5)
-  step.report(k, ago(52), d5, REPORT_TEXT.carry(2), [demoImage(k, ago(52), '结算截图', 330)])
+  step.report(k, ago(52), d5, REPORT_TEXT.team(2), [demoImage(k, ago(52), '结算截图', 330)])
 
-  // 服务中申请退款：dashou1 那边显示「暂停服务」
-  const l = live(someone(), '无畏契约 · 娱乐陪玩', 2, 150)
+  // 服务中申请退款：dashou1 那边显示「暂停服务」。
+  const l = live(someone(), 'g1101', 2, 150, 'blast-01', 'p07', 2)
   step.dispatch(l, ago(140), kefu2, d1)
   step.accept(l, ago(95), d1)
   step.refund(l, ago(25), REFUND_REASONS[0])
 
-  // 10001 两天前完成的陪玩单：买家能看到完成说明和截图
-  const m = live(me, '王者荣耀 · 娱乐陪玩', 2, 2 * 24 * 60 + 300)
+  // 10001 两天前完成的陪玩单：买家能看到完成说明和截图。
+  const m = live(me, 'g1101', 2, 2 * 24 * 60 + 300, 'g1010', '', 2)
   step.dispatch(m, m.paidAt + 6 * MINUTE, kefu1, d1)
   step.accept(m, m.paidAt + 15 * MINUTE, d1)
   const mReport = m.acceptedAt + 125 * MINUTE
-  step.report(m, mReport, d1, REPORT_TEXT.fun(2), [demoImage(m, mReport, '开黑结算截图', 18)])
+  step.report(m, mReport, d1, REPORT_TEXT.fun(2), [demoImage(m, mReport, '开黑结算截图', 157)])
   step.confirm(m, mReport + 20 * MINUTE, kefu1)
 
-  // 待发货：两笔代充；售后：两笔完成后申请退款的（一笔服务、一笔点卡）
-  const topups = goods.filter((x) => x.deliver.mode === 'manual')
-  for (const [hoursAgo, x] of [[3, topups[0]], [26, topups[1]]]) orders.push(goodsOrder(someone(), x, t - hoursAgo * HOUR, 1, S.DELIVERING))
-  const after = doneService(someone(), byTitle('三角洲行动 · 跑刀陪玩'), t - 30 * HOUR, 2)
+  // 已完成后申请售后，等待客服审核。
+  const after = doneService(someone(), goodsById.get('g1010'), t - 30 * HOUR, 2)
   if (after) {
     step.refund(after, ago(180), '服务不满意')
     orders.push(after)
+    scenarios.set(after.id, { productId: 'g1010', quantity: 2 })
   }
-  const card = goodsOrder(someone(), goods.find((x) => x.deliver.mode === 'card'), t - 7 * HOUR, 1, S.COMPLETED)
-  step.refund(card, ago(300), '兑换码无法使用')
-  orders.push(card)
 
-  return { orders: orders.sort((a, b) => b.createdAt - a.createdAt), images }
+  return { orders: orders.sort((a, b) => b.createdAt - a.createdAt), images, scenarios }
 }
 
-/** 演示用户 + 历史订单 + 报单截图（t = 第一次打开的时间） */
-export function buildDemoHistory(goods, staff, t) {
+export function demoUsers(t) {
   const userRng = mulberry32(SEED + 3)
-  const users = buildUsers(userRng, makeRandStr(userRng), t)
-  const orderRng = mulberry32(SEED + 4)
-  const { orders, images } = buildOrders(users, goods, staff, orderRng, makeRandStr(orderRng), t)
-  return { users, orders, images }
+  return buildUsers(userRng, makeRandStr(userRng), t)
 }
 
-/** 全部初始数据 */
+// 员工或商品的创建时间可能早于目录升级，使用随机种子固定的演示顾客注册时间反推建库时刻。
+export function demoStartTime(users) {
+  const joined = new Map(users.map((u) => [u.id, u.joinedAt]))
+  const counts = new Map()
+  for (const u of demoUsers(0).slice(1)) {
+    const t = joined.get(u.id) - u.joinedAt
+    if (!Number.isSafeInteger(t) || t <= 0) continue
+    counts.set(t, (counts.get(t) || 0) + 1)
+    if (counts.get(t) >= 3) return t
+  }
+  return null
+}
+
+// v9 数据迁移按原始事件逐项比对。当前示例的报单审核人由 populateDemoOrders 设置。
+export function demoTimeline(t) {
+  const users = demoUsers(t)
+  const staff = buildStaff(t)
+  const orderRng = mulberry32(SEED + 4)
+  return { users, ...buildTimeline(users, buildDemoServices(t), staff, orderRng, makeRandStr(orderRng), t) }
+}
+
+/** 只用当前可售服务生成订单快照。传入空目录时也不会退回旧商品。 */
+export function buildDemoHistory(goods, staff, t, settings = DEFAULT_SETTINGS) {
+  const timeline = demoTimeline(t)
+  const data = populateDemoOrders(timeline, goods, staff, settings)
+  seedDemoFamilies(data.users.filter((u) => u.id !== CURRENT_USER_ID), data.orders, staff, settings, t)
+  return data
+}
+
+/** 新店和重置后的店铺都从空订单开始。 */
 export function buildInitialData(t) {
   const { categories, goods, banners } = buildCatalog(t - 200 * DAY)
   const cards = buildCards(goods, t)
   const staff = buildStaff(t)
-  const { users, orders, images } = buildDemoHistory(goods, staff, t)
   const settings = { ...DEFAULT_SETTINGS, orderTypes: DEFAULT_SETTINGS.orderTypes.map((x) => ({ ...x })) }
-  return { settings, categories, goods, banners, cards, users, orders, staff, images }
+  return { settings, categories, goods, banners, cards, users: [{ ...DEFAULT_PROFILE }], orders: [], staff, images: [] }
+}
+
+/** 仅供显式要求旧版完整示例的测试使用。 */
+export function buildDemoData(t) {
+  const data = buildInitialData(t)
+  return { ...data, ...buildDemoHistory(data.goods, data.staff, t, data.settings) }
 }

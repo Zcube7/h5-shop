@@ -1,5 +1,5 @@
 <script setup>
-// 选图：上传（先压缩到 750 宽以内）或生成色块占位图。v-model 是图片对象：
+// 选图：上传压缩图，或生成色块占位图。v-model 是图片对象：
 //   上传的：{ url, w, h }；占位图：{ ph: { hue, title, sub, layout? }, w, h, url（预览用） }
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -18,11 +18,13 @@ const props = defineProps({
   /** 预览框宽度（px），高度按比例 */
   width: { type: Number, default: 120 },
   removable: { type: Boolean, default: false },
+  poster: Boolean,
 })
-const emit = defineEmits(['update:modelValue', 'remove'])
+const emit = defineEmits(['update:modelValue', 'remove', 'uploading'])
 
 const fileRef = ref(null)
 const busy = ref(false)
+const preview = ref(false)
 
 const src = computed(() => {
   const v = props.modelValue
@@ -42,12 +44,14 @@ async function onFile(e) {
   e.target.value = ''
   if (!file) return
   busy.value = true
+  emit('uploading', 1)
   try {
-    emit('update:modelValue', await compressImage(file))
+    emit('update:modelValue', await compressImage(file, { poster: props.poster }))
   } catch (err) {
     ElMessage.error(err.message || '图片处理失败')
   } finally {
     busy.value = false
+    emit('uploading', -1)
   }
 }
 
@@ -66,8 +70,8 @@ function generate() {
 
 <template>
   <div class="picker" :style="{ width: `${width}px` }">
-    <div class="box" :style="boxStyle" v-loading="busy">
-      <img v-if="src" :src="src" alt="" />
+    <div class="box" :class="{ poster }" :style="boxStyle" v-loading="busy">
+      <img v-if="src" :src="src" alt="" :title="poster ? '点击查看完整海报' : undefined" @click="preview = poster" />
       <span v-else class="empty">未选择</span>
     </div>
     <div v-if="compact" class="ops compact">
@@ -82,11 +86,15 @@ function generate() {
       </el-tooltip>
     </div>
     <div v-else class="ops">
-      <el-button size="small" :icon="Upload" @click="fileRef.click()">上传</el-button>
-      <el-button size="small" :icon="MagicStick" @click="generate">占位图</el-button>
-      <el-button v-if="removable" size="small" :icon="Delete" type="danger" link @click="emit('remove')">移除</el-button>
+      <el-button size="small" :disabled="busy" :icon="Upload" @click="fileRef.click()">{{ poster && src ? '替换' : '上传' }}</el-button>
+      <el-button v-if="poster && src" size="small" @click="preview = true">预览</el-button>
+      <el-button v-else size="small" :disabled="busy" :icon="MagicStick" @click="generate">占位图</el-button>
+      <el-button v-if="removable" size="small" :disabled="busy" :icon="Delete" type="danger" link @click="emit('remove')">移除</el-button>
     </div>
     <input ref="fileRef" type="file" accept="image/*" hidden @change="onFile" />
+    <el-dialog v-if="poster" v-model="preview" title="海报预览" width="min(900px, 95vw)" top="4vh" append-to-body destroy-on-close>
+      <div class="full"><img :src="src" :alt="title" /></div>
+    </el-dialog>
   </div>
 </template>
 
@@ -109,6 +117,22 @@ function generate() {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+.box.poster {
+  max-height: 200px;
+}
+.poster img {
+  cursor: zoom-in;
+  object-position: center top;
+}
+.full {
+  max-height: 78vh;
+  overflow-y: auto;
+}
+.full img {
+  display: block;
+  max-width: 100%;
+  margin: auto;
 }
 .empty {
   font-size: 12px;

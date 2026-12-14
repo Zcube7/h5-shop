@@ -2,6 +2,13 @@
 export const ROLE = { ADMIN: 'admin', CS: 'cs', BOOSTER: 'booster' }
 export const ROLE_TEXT = { admin: '管理员', cs: '客服', booster: '打手' }
 
+// 打手服务等级，从高到低。未设置等级的打手排在同组最后。
+export const BOOSTER_RANKS = ['魔王', 'PRO', '顶级', '技术S', '技术A', '娱乐']
+export function boosterRankOrder(rank) {
+  const index = BOOSTER_RANKS.indexOf(rank)
+  return index < 0 ? BOOSTER_RANKS.length : index
+}
+
 /** 各角色登录后的首页（后台路由） */
 export const ROLE_HOME = { admin: '/dashboard', cs: '/work', booster: '/b/work' }
 

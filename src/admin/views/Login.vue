@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Lock, Shop, User } from '@element-plus/icons-vue'
 import { USE_MOCK } from '@/config'
@@ -12,9 +12,11 @@ import { loginAs } from '../utils/demo'
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const redirect = computed(() => typeof route.query.redirect === 'string' && /^\/(?!\/)/.test(route.query.redirect) ? route.query.redirect : '')
+const hallLink = computed(() => redirect.value.startsWith('/b/hall'))
 
 // 假数据模式下预填演示账号
-const form = reactive({ username: USE_MOCK ? 'admin' : '', password: USE_MOCK ? 'admin123' : '' })
+const form = reactive({ username: USE_MOCK && !hallLink.value ? 'admin' : '', password: USE_MOCK && !hallLink.value ? 'admin123' : '' })
 const formRef = ref(null)
 const loading = ref(false)
 const rules = {
@@ -28,8 +30,7 @@ async function submit() {
   try {
     const r = await authApi.login(form.username, form.password)
     auth.set(r)
-    const to = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') ? route.query.redirect : homeOf(r.role)
-    router.replace(to)
+    router.replace(hallLink.value && r.role !== 'booster' ? homeOf(r.role) : redirect.value || homeOf(r.role))
   } catch {
     /* request 已提示 */
   } finally {
@@ -42,7 +43,8 @@ const quick = ref('')
 async function enter(username) {
   quick.value = username
   try {
-    router.replace(await loginAs(username))
+    const home = await loginAs(username)
+    router.replace(hallLink.value && auth.role === 'booster' ? redirect.value : home)
   } catch {
     /* request 已提示 */
   } finally {
@@ -57,8 +59,12 @@ const ROLE_TAG = { admin: 'danger', cs: 'primary', booster: 'success' }
     <div class="box">
       <div class="brand">
         <el-icon :size="26"><Shop /></el-icon>
-        <span>小店管理后台</span>
+        <span>{{ hallLink ? '登录打手账号' : '小店管理后台' }}</span>
       </div>
+      <p v-if="hallLink && auth.token && auth.role !== 'booster'" class="switch-note">
+        当前是{{ ROLE_TEXT[auth.role] }}账号，报名需使用打手账号。
+        <router-link :to="homeOf(auth.role)">返回工作台</router-link>
+      </p>
       <el-form ref="formRef" :model="form" :rules="rules" size="large" @submit.prevent="submit">
         <el-form-item prop="username">
           <el-input v-model="form.username" placeholder="账号" :prefix-icon="User" autocomplete="username" />
@@ -79,7 +85,7 @@ const ROLE_TAG = { admin: 'danger', cs: 'primary', booster: 'success' }
       <div v-if="USE_MOCK" class="demo">
         <div class="demo-title">演示账号，点一下直接进入</div>
         <div class="demo-grid">
-          <button v-for="a in SWITCH_ACCOUNTS" :key="a.username" type="button" class="demo-btn" :disabled="!!quick" @click="enter(a.username)">
+          <button v-for="a in SWITCH_ACCOUNTS.filter((a) => !hallLink || a.role === 'booster')" :key="a.username" type="button" class="demo-btn" :disabled="!!quick" @click="enter(a.username)">
             <el-tag size="small" effect="plain" :type="ROLE_TAG[a.role]">{{ ROLE_TEXT[a.role] }}</el-tag>
             <span class="demo-name">{{ a.name }}</span>
             <span class="demo-user">{{ a.username }}</span>
@@ -100,7 +106,7 @@ const ROLE_TAG = { admin: 'danger', cs: 'primary', booster: 'success' }
   background: linear-gradient(135deg, #fff1eb 0%, #f3f4f6 60%);
 }
 .box {
-  width: 420px;
+  width: min(420px, 100vw);
   padding: 36px 32px 28px;
   background: #fff;
   border-radius: 12px;
@@ -116,6 +122,7 @@ const ROLE_TAG = { admin: 'danger', cs: 'primary', booster: 'success' }
   font-weight: 600;
   color: #ff6034;
 }
+.switch-note { font-size: 14px; line-height: 1.6; color: #536179; margin: 0 0 18px; }
 .btn {
   width: 100%;
 }
@@ -167,5 +174,9 @@ const ROLE_TAG = { admin: 'danger', cs: 'primary', booster: 'success' }
   font-size: 12px;
   line-height: 1.6;
   color: var(--text-3);
+}
+@media (max-width: 450px) {
+  .box { padding: 26px 18px; }
+  .demo-grid { grid-template-columns: 1fr; }
 }
 </style>

@@ -257,18 +257,20 @@ describe('订单', () => {
 })
 
 describe('用户', () => {
-  it('概览：总数、付费率、各 VIP 等级都有人', () => {
+  it('概览：总数、付费率、普通用户和六档 VIP 人数与列表一致', () => {
     const ov = env.admin('GET', '/admin/users/overview')
     expect(ov.totalUsers).toBe(81)
     expect(ov.payingUsers).toBeLessThan(ov.totalUsers)
     expect(ov.payRate).toBeCloseTo(ov.payingUsers / ov.totalUsers)
-    expect(ov.levels).toHaveLength(4)
-    expect(ov.levels.every((l) => l.users > 0)).toBe(true)
+    expect(ov.levels).toHaveLength(7)
+    const users = env.admin('GET', '/admin/users/list', { size: 100 }).list
+    ov.levels.forEach((level, i) => expect(level.users).toBe(users.filter((u) => u.vipLevel === i).length))
     expect(ov.levels.reduce((a, l) => a + l.users, 0)).toBe(81)
     expect(ov.levels.reduce((a, l) => a + l.share, 0)).toBeCloseTo(1)
   })
 
   it('列表：按 VIP / 活跃情况筛选，按累计消费排序；手机号打码', () => {
+    env.admin('POST', '/admin/settings', { vipThresholds: [10000, 50000, 200000, 3000000, 5000000, 8000000] })
     const v3 = env.admin('GET', '/admin/users/list', { vip: 3, size: 100 })
     expect(v3.total).toBeGreaterThan(0)
     expect(v3.list.every((u) => u.vipLevel === 3 && u.spent >= 200000)).toBe(true)
@@ -292,12 +294,24 @@ describe('用户', () => {
     expectErr(() => env.admin('GET', '/admin/users/detail', { id: 'nope' }), 404)
   })
 
+  it('用户详情不返回生日和亲友名单', () => {
+    env.shop('GET', '/shop/info')
+    const users = env.read('users')
+    Object.assign(users[0], { birthday: '01-02', familyIds: ['s1'] })
+    env.write('users', users)
+    for (const call of [env.admin, env.as('kefu1')]) {
+      const item = call('GET', '/admin/users/detail', { id: users[0].id })
+      expect(item).not.toHaveProperty('birthday')
+      expect(item).not.toHaveProperty('familyIds')
+    }
+  })
+
   it('改 VIP 门槛后重新定级', () => {
     const me = () => env.admin('GET', '/admin/users/detail', { id: '10001' }).vip
     const o = env.pay(env.create('g001').id)
-    env.admin('POST', '/admin/settings', { vipThresholds: [1, 2, o.amount] })
-    expect(me().level).toBe(3)
-    env.admin('POST', '/admin/settings', { vipThresholds: [o.amount + 1, o.amount + 2, o.amount + 3] })
+    env.admin('POST', '/admin/settings', { vipThresholds: [1, 2, 3, 4, 5, o.amount] })
+    expect(me().level).toBe(6)
+    env.admin('POST', '/admin/settings', { vipThresholds: Array.from({ length: 6 }, (_, i) => o.amount + i + 1) })
     expect(me()).toMatchObject({ level: 0, need: 1 })
     expectErr(() => env.admin('POST', '/admin/settings', { vipThresholds: [3, 2, 1] }), 400)
     expectErr(() => env.admin('POST', '/admin/settings', { vipThresholds: [1, 2] }), 400)

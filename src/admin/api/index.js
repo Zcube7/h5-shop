@@ -5,16 +5,20 @@ export const authApi = {
   login: (username, password) => post('/login', { username, password }),
   logout: () => post('/logout', {}, { silent: true }),
   me: () => get('/me'),
+  saveProfile: (data) => post('/me/profile', data),
   /** 打手：接单中 / 休息 */
   setStatus: (data) => post('/me/status', data),
 }
 
 // ===== 陪玩服务：派单台、打手工作台、员工 =====
 export const workApi = {
+  release: (orderId, size, expectedAmount) => post('/orders/release', { orderId, size, expectedAmount }),
+  start: (orderId, expectedAssignment) => post('/orders/start', { orderId, expectedAssignment }),
+  setHallSize: (orderId, size) => post('/orders/hall-size', { orderId, size }),
   /** 客服派单台 { counts, columns, boosters }；mine = 只看我负责的 */
   csBoard: (mine) => get('/workbench/cs', { mine }, { silent: true }),
   /** 派单 / 改派 */
-  dispatch: (orderId, boosterId, note) => post('/orders/dispatch', { orderId, boosterId, note }),
+  dispatch: (orderId, boosterIds, note, expectedAssignment) => post('/orders/dispatch', { orderId, boosterIds, note, expectedAssignment }),
   withdraw: (orderId, reason) => post('/orders/withdraw', { orderId, reason }),
   confirm: (orderId) => post('/orders/confirm', { orderId }),
   rejectReport: (orderId, reason) => post('/orders/reject-report', { orderId, reason }),
@@ -22,7 +26,18 @@ export const workApi = {
   split: (orderId, orderType, ratio) => post('/orders/split', { orderId, orderType, ratio }),
 }
 
+export const partnerApi = {
+  get: () => get('/booster/partner', undefined, { silent: true }),
+  invite: (boosterId) => post('/booster/partner/invite', { boosterId }),
+  respond: (boosterId, accept) => post('/booster/partner/respond', { boosterId, accept }),
+  cancel: (boosterId) => post('/booster/partner/cancel', { boosterId }),
+  unbind: (boosterId) => post('/booster/partner/unbind', { boosterId }),
+}
+
 export const boosterApi = {
+  hall: (orderId) => get('/booster/hall', { orderId }, { silent: true }),
+  apply: (orderId, mode, partnerId) => post('/booster/hall/apply', { orderId, mode, partnerId }),
+  withdrawApplication: (orderId) => post('/booster/hall/withdraw', { orderId }),
   workbench: () => get('/booster/workbench', undefined, { silent: true }),
   /** month：'YYYY-MM' */
   orders: (month) => get('/booster/orders', { month }),
@@ -37,6 +52,9 @@ export const boosterApi = {
 export const staffApi = {
   /** 管理员拿到全部员工 + 近 30 天业绩；客服只拿到启用的打手 */
   list: () => get('/staff/list'),
+  games: () => get('/games'),
+  saveBooster: (profile) => post('/staff/booster', profile),
+  setPassword: (id, password) => post('/staff/reset-password', { id, password }),
   setStatus: (id, status) => post('/staff/status', { id, status }),
 }
 
@@ -44,11 +62,13 @@ export const staffApi = {
 export const getDashboard = (days = 7) => get('/dashboard', { days })
 
 export const goodsApi = {
-  /** { keyword, categoryId, status: on|off|soldout, mode: card|fixed|manual, orderBy, order, page, size } */
+  config: () => get('/goods/config'),
+  /** { keyword, categoryId, status: on|off|soldout, mode: service|card|fixed|manual, orderBy, order, page, size } */
   list: (q) => get('/goods/list', q),
   detail: (id, opts) => get('/goods/detail', { id }, opts),
   /** 不带 id = 新增 */
   save: (data) => post('/goods/save', data),
+  setSort: (id, sort) => post('/goods/sort', { id, sort }),
   setStatus: (ids, status) => post('/goods/status', { ids, status }),
   remove: (ids) => post('/goods/delete', { ids }),
 }
@@ -93,11 +113,17 @@ export const ordersApi = {
   remark: (orderId, remark) => post('/orders/remark', { orderId, remark }),
 }
 
+export const familiesApi = {
+  list: ({ keyword, page, size }) => get('/families', { keyword, page, size }),
+}
+
 export const usersApi = {
   overview: () => get('/users/overview'),
   /** { keyword, vip, active, status, joinedFrom, joinedTo, orderBy, order, page, size } */
   list: (q) => get('/users/list', q),
   detail: (id) => get('/users/detail', { id }),
+  perks: (id) => get('/users/perks', { id }),
+  savePerks: ({ id, birthday, familyIds }) => post('/users/perks', { id, birthday, familyIds }),
   export: (q) => get('/users/export', q),
   setStatus: (id, status) => post('/users/status', { id, status }),
   remark: (id, remark) => post('/users/remark', { id, remark }),

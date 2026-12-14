@@ -284,6 +284,7 @@ describe('列表与统计', () => {
       pending: 9,
       dispatching: 0,
       assigned: 0,
+      awaitingStart: 0,
       serving: 0,
       confirming: 0,
       delivering: 0,
@@ -291,7 +292,7 @@ describe('列表与统计', () => {
       refunding: 1,
       refunded: 0,
       cancelled: 1,
-      ongoing: 0, // 待发货 + 服务单的四个状态
+      ongoing: 0, // 待发货 + 服务单的五个状态
       aftersale: 1,
     })
   })
@@ -333,11 +334,11 @@ describe('个人信息', () => {
   })
 
   it('资料里带 VIP 等级，买东西后累计消费跟着涨、退款后扣回', () => {
-    expect(env.shop('GET', '/user/profile').vip).toMatchObject({ level: 0, spent: 0, nextName: 'VIP1', need: 10000 })
+    expect(env.shop('GET', '/user/profile').vip).toMatchObject({ level: 0, spent: 0, nextName: 'VIP1', need: 300000 })
     const o = env.pay(env.create('g001', 2).id)
     const vip = env.shop('GET', '/user/profile').vip
     expect(vip.spent).toBe(o.amount)
-    expect(vip.level).toBe([10000, 50000, 200000].filter((min) => o.amount >= min).length)
+    expect(vip.level).toBe([300000, 500000, 1000000, 2000000, 5000000, 8000000].filter((min) => o.amount >= min).length)
     env.admin('POST', '/admin/orders/refund', { orderId: o.id })
     expect(env.shop('GET', '/user/profile').vip.spent).toBe(0)
   })

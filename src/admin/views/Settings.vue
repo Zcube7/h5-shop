@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { USE_MOCK } from '@/config'
-import { VIP_NAMES } from '@/constants/vip'
+import { DEFAULT_VIP_THRESHOLDS, VIP_NAMES } from '@/constants/vip'
 import { settingsApi } from '../api'
 import MeterBar from '../components/MeterBar.vue'
 import MoneyInput from '../components/MoneyInput.vue'
@@ -30,7 +30,7 @@ const form = reactive({
   refundEnabled: true,
   refundDays: 7,
   lowStock: 5,
-  vipThresholds: [null, null, null],
+  vipThresholds: [...DEFAULT_VIP_THRESHOLDS],
 })
 
 function fill(s) {
@@ -79,7 +79,7 @@ const rules = {
   contact: [maxLen(50, '客服联系方式')],
   notice: [maxLen(100, '首页公告')],
 }
-const vipRules = [0, 1, 2].map(vipRule)
+const vipRules = DEFAULT_VIP_THRESHOLDS.map((_, i) => vipRule(i))
 
 async function save() {
   try {
@@ -144,20 +144,20 @@ async function resetDemo() {
 
       <div class="panel">
         <h3 class="panel-title">交易规则</h3>
-        <el-form-item label="付款时限">
+        <el-form-item label="虚拟商品付款时限">
           <el-input-number v-model="form.payTimeoutMin" :min="5" :max="120" :step="5" step-strictly controls-position="right" />
           <span class="unit">分钟</span>
-          <div class="hint">下单后这么久没付款，订单自动取消，锁定的卡密放回库存。只影响之后的新订单</div>
+          <div class="hint">仅适用于新建的普通虚拟商品订单。超时自动取消并释放卡密。陪玩服务由客服线下收款，不受此限制。</div>
         </el-form-item>
-        <el-form-item label="允许申请退款">
+        <el-form-item label="允许申请售后">
           <el-switch v-model="form.refundEnabled" />
-          <div class="hint">关闭后商城不显示「申请退款」，后台仍可以直接退款</div>
+          <div class="hint">关闭后买家无法提交申请，客服仍可处理售后。陪玩服务如需退费，由客服在平台外办理。</div>
         </el-form-item>
-        <el-form-item label="退款期限">
-          <span class="unit first">付款后</span>
+        <el-form-item label="售后期限">
+          <span class="unit first">完成后</span>
           <el-input-number v-model="form.refundDays" :min="1" :max="90" :disabled="!form.refundEnabled" controls-position="right" />
           <span class="unit">天内可申请</span>
-          <div class="hint">待发货的订单随时可以申请；已完成的订单要在期限内</div>
+          <div class="hint">此期限从订单完成时开始计算。</div>
         </el-form-item>
         <el-form-item label="库存告急阈值">
           <el-input-number v-model="form.lowStock" :min="0" :max="999" controls-position="right" />
@@ -167,8 +167,8 @@ async function resetDemo() {
       </div>
 
       <div class="panel">
-        <h3 class="panel-title">VIP 门槛 <span class="extra muted">按累计消费（实付 − 已退款）自动定级；本期只用于统计和展示，没有折扣等权益</span></h3>
-        <el-form-item v-for="i in [0, 1, 2]" :key="i" :label="`${VIP_NAMES[i + 1]} 累计满`" :prop="`vipThresholds.${i}`" :rules="vipRules[i]">
+        <h3 class="panel-title">VIP 门槛 <span class="extra muted">按累计消费扣除退费后的金额定级。陪玩服务首次开始时计入消费。</span></h3>
+        <el-form-item v-for="(rule, i) in vipRules" :key="i" :label="`${VIP_NAMES[i + 1]} 累计满`" :prop="`vipThresholds.${i}`" :rules="rule">
           <MoneyInput v-model="form.vipThresholds[i]" style="width: 200px" />
         </el-form-item>
         <el-form-item>
@@ -185,7 +185,7 @@ async function resetDemo() {
           <span class="muted">约 {{ wan(storageChars) }} / {{ wan(STORAGE_LIMIT) }} 字符</span>
         </div>
         <MeterBar :ratio="usage" />
-        <div class="hint">假数据模式下，商品图片、订单等都存在这个浏览器里。上传的图片会先压缩到 750 宽以内；快满时可以删掉不用的商品图片，或恢复初始数据。</div>
+        <div class="hint">演示模式下，上传的图片和订单保存在这个浏览器里。海报会按比例压缩至 1200 像素宽以内，普通商品图最多 750 像素宽。</div>
       </div>
       <div class="reset">
         <div>

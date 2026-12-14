@@ -14,12 +14,14 @@ const routes = [
       { path: 'dashboard', name: 'dashboard', component: () => import('../views/Dashboard.vue'), meta: { title: '概览', menu: '/dashboard' } },
       { path: 'work', name: 'work', component: () => import('../views/work/CsBoard.vue'), meta: { title: '派单台', menu: '/work' } },
       { path: 'b/work', name: 'booster-work', component: () => import('../views/work/BoosterWork.vue'), meta: { title: '我的接单', menu: '/b/work' } },
+      { path: 'b/hall/:orderId?', name: 'booster-hall', component: () => import('../views/work/GrabHall.vue'), meta: { title: '抢单大厅', menu: '/b/hall' } },
       { path: 'orders', name: 'orders', component: () => import('../views/orders/OrderList.vue'), meta: { title: '订单', menu: '/orders' } },
-      { path: 'staff', name: 'staff', component: () => import('../views/staff/StaffList.vue'), meta: { title: '员工', menu: '/staff' } },
+      { path: 'staff', name: 'staff', component: () => import('../views/staff/StaffList.vue'), meta: { title: '打手管理', menu: '/staff' } },
+      { path: 'families', name: 'families', component: () => import('../views/users/FamilyList.vue'), meta: { title: 'VIP 小家庭', menu: '/families' } },
       { path: 'goods', name: 'goods', component: () => import('../views/goods/GoodsList.vue'), meta: { title: '商品', menu: '/goods' } },
       { path: 'goods/new', name: 'goods-new', component: () => import('../views/goods/GoodsEdit.vue'), meta: { title: '新增商品', menu: '/goods' } },
       { path: 'goods/:id/edit', name: 'goods-edit', component: () => import('../views/goods/GoodsEdit.vue'), meta: { title: '编辑商品', menu: '/goods' } },
-      { path: 'goods/:id/cards', name: 'goods-cards', component: () => import('../views/goods/GoodsCards.vue'), meta: { title: '卡密库存', menu: '/goods' } },
+      { path: 'goods/:id/cards', name: 'goods-cards', component: () => import('../views/goods/GoodsCards.vue'), meta: { title: '卡密库存', menu: '/goods', adminOnly: true } },
       { path: 'users', name: 'users', component: () => import('../views/users/UserList.vue'), meta: { title: '用户', menu: '/users' } },
       { path: 'categories', name: 'categories', component: () => import('../views/Categories.vue'), meta: { title: '分类', menu: '/categories' } },
       { path: 'banners', name: 'banners', component: () => import('../views/Banners.vue'), meta: { title: 'Banner', menu: '/banners' } },
@@ -39,7 +41,13 @@ const router = createRouter({
 router.beforeEach((to) => {
   const auth = useAuthStore()
   if (!to.meta.public && !auth.token) return { name: 'login', query: to.fullPath !== '/' ? { redirect: to.fullPath } : {} }
-  if (to.name === 'login' && auth.token) return { path: homeOf(auth.role) }
+  // 从播报进入时，不能用当前客服或管理员身份代替打手报名。
+  if (to.name === 'booster-hall' && auth.role !== 'booster') return { name: 'login', query: { redirect: to.fullPath } }
+  if (to.name === 'login' && auth.token) {
+    if (auth.role !== 'booster' && typeof to.query.redirect === 'string' && /^\/b\/hall(?:[/?]|$)/.test(to.query.redirect)) return true
+    return { path: homeOf(auth.role) }
+  }
+  if (to.meta.adminOnly && auth.role !== 'admin') return { path: homeOf(auth.role) }
   if (to.meta.menu && !canVisit(to.meta.menu, auth.role)) return { path: homeOf(auth.role) }
   return true
 })

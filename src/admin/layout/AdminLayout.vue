@@ -19,8 +19,12 @@ const admin = useAdminStore()
 
 const menu = computed(() => menuOf(auth.role))
 const badge = (m) => (m.todo === 'work' ? admin.workCount : m.todo === 'orders' ? admin.ordersCount : 0)
-const badgeTitle = (m) =>
-  m.todo === 'work' ? `待派单 ${admin.todo.dispatching}，待确认 ${admin.todo.confirming}` : `待发货 ${admin.todo.delivering}，退款申请 ${admin.todo.refunding}`
+function badgeTitle(m) {
+  const { dispatching, awaitingStart, confirming, delivering, refunding } = admin.todo
+  if (m.todo !== 'work') return `待发货 ${delivering}，售后申请 ${refunding}`
+  const work = `待派单 ${dispatching}，待开始 ${awaitingStart}`
+  return admin.canReviewReports ? `${work}，待审核报单 ${confirming}` : work
+}
 
 // 待办数：切回这个标签页时、以及每 15 秒刷新一次（别的标签页可能刚派了单、报了单）
 const onFocus = () => admin.refreshTodo()
@@ -62,7 +66,7 @@ async function onCommand(cmd) {
 </script>
 
 <template>
-  <el-container class="layout">
+  <el-container class="layout" :class="{ 'dispatch-layout': route.path === '/work' || auth.role === 'booster' }">
     <el-aside class="aside">
       <div class="brand">
         <el-icon :size="20"><Shop /></el-icon>
@@ -109,7 +113,8 @@ async function onCommand(cmd) {
         </div>
       </el-header>
       <el-main class="main">
-        <router-view />
+        <!-- 新建和编辑共用一个页面，切换商品时不能沿用上一件的价格与图片。 -->
+        <router-view :key="route.meta.menu === '/goods' ? route.path : undefined" />
       </el-main>
     </el-container>
 
@@ -212,5 +217,21 @@ async function onCommand(cmd) {
   margin-left: 8px;
   font-size: 12px;
   color: var(--text-3);
+}
+@media (max-width: 1180px) {
+  .dispatch-layout { --admin-aside-w: 160px; }
+  .dispatch-layout .main { padding: 14px; }
+}
+@media (max-width: 900px) {
+  .dispatch-layout { flex-direction: column; }
+  .dispatch-layout .brand { display: none; }
+  .dispatch-layout .aside { position: static; width: 100%; height: auto; border: 0; }
+  .dispatch-layout .menu { display: flex; overflow-x: auto; border-bottom: 1px solid #edf0f4; }
+  .dispatch-layout .menu :deep(.el-menu-item) { padding: 0 12px; height: 44px; }
+  .dispatch-layout .menu :deep(.is-active) { background: #eff6ff; }
+  .dispatch-layout .menu-badge { margin-left: 6px; }
+  .dispatch-layout .header { padding: 0 12px; height: auto; min-height: 48px; gap: 6px; flex-wrap: wrap; }
+  .dispatch-layout .header-right { gap: 8px; flex-wrap: wrap; }
+  .dispatch-layout .main { padding: 10px; }
 }
 </style>

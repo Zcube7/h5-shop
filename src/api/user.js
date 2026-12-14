@@ -1,6 +1,8 @@
 import { get, post } from './request'
 
 export const getProfile = () => get('/user/profile')
+export const getVipFamily = () => get('/user/vip-family')
+export const confirmVipFamily = (boosterIds) => post('/user/vip-family', { boosterIds })
 
 /** 修改个人信息：{ nickname?, avatarColor?, phone?, email?, bio? } */
 export const updateProfile = (patch) => post('/user/profile', patch)

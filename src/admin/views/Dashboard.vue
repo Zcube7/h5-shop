@@ -44,7 +44,7 @@ const ordersOption = computed(() => {
   return barOption({
     categories: trend.map((p) => label(p.date)),
     data: trend.map((p) => p.orders),
-    name: '支付订单',
+    name: '成交订单',
     fmtValue: (v) => `${v} 单`,
   })
 })
@@ -64,15 +64,16 @@ const maxIncome = computed(() => Math.max(1, ...(team.value?.rank || []).map((r)
     <div class="section-label">今日</div>
     <div class="grid4">
       <StatTile label="成交额" :value="yuanShort(t.gmv)" :current="t.gmv" :previous="y.gmv" compare-label="较昨日同时段" />
-      <StatTile label="支付订单" :value="int(t.paidOrders)" :current="t.paidOrders" :previous="y.paidOrders" compare-label="较昨日同时段" />
+      <StatTile label="成交订单" :value="int(t.paidOrders)" :current="t.paidOrders" :previous="y.paidOrders" compare-label="较昨日同时段" />
       <StatTile label="退款额" :value="yuanShort(t.refundAmount)" :current="t.refundAmount" :previous="y.refundAmount" :up-is-good="false" compare-label="较昨日同时段" />
       <StatTile label="新增用户" :value="int(t.newUsers)" :current="t.newUsers" :previous="y.newUsers" compare-label="较昨日同时段" />
     </div>
 
     <div class="section-label">待处理</div>
-    <div class="grid5">
-      <StatTile label="待派单" :value="int(data.todo.dispatching)" hint="陪玩服务单，付款后等客服派单" clickable @click="router.push('/work')" />
-      <StatTile label="待确认" :value="int(data.todo.confirming)" hint="打手已报单，等客服核对" clickable @click="router.push('/work')" />
+    <div class="grid6">
+      <StatTile label="待派单" :value="int(data.todo.dispatching)" hint="可直接派单或开放打手报名" clickable @click="router.push('/work')" />
+      <StatTile label="待开始" :value="int(data.todo.awaitingStart)" hint="打手已接单，等客服开始服务" clickable @click="router.push('/work')" />
+      <StatTile label="待审核报单" :value="int(data.todo.confirming)" hint="查看报单说明和截图" clickable @click="router.push('/orders?status=confirming')" />
       <StatTile label="待发货" :value="int(data.todo.delivering)" hint="人工发货商品，付款后等你发货" clickable @click="router.push('/orders?status=delivering')" />
       <StatTile label="退款申请" :value="int(data.todo.refunding)" hint="买家申请了退款，等你审核" clickable @click="router.push('/orders?status=refunding')" />
       <StatTile
@@ -89,7 +90,7 @@ const maxIncome = computed(() => Math.max(1, ...(team.value?.rank || []).map((r)
       <div class="grid6">
         <StatTile label="打手在线" :value="`${team.boostersOnline} / ${team.boostersTotal}`" hint="接单中 / 启用的打手" clickable @click="router.push('/staff')" />
         <StatTile label="进行中" :value="`${int(team.serving)} 单`" hint="打手正在服务" clickable @click="router.push('/work')" />
-        <StatTile label="今日完成" :value="`${int(team.doneToday)} 单`" hint="客服今天确认完成的" />
+        <StatTile label="今日完成" :value="`${int(team.doneToday)} 单`" hint="管理员今天确认完成的服务单" />
         <StatTile label="本月服务流水" :value="yuanShort(team.month.gmv)" :hint="`本月完成 ${int(team.month.done)} 单`" />
         <StatTile label="本月打手分成" :value="yuanShort(team.month.share)" hint="按每单的类型和比例算" />
         <StatTile label="本月店铺留存" :value="yuanShort(team.month.keep)" hint="服务流水 - 打手分成" />
@@ -110,11 +111,10 @@ const maxIncome = computed(() => Math.max(1, ...(team.value?.rank || []).map((r)
           </div>
         </div>
         <div class="panel">
-          <h3 class="panel-title">客服今日 <span class="extra muted">派单含改派</span></h3>
+          <h3 class="panel-title">客服今日派单 <span class="extra muted">含改派</span></h3>
           <el-table :data="team.cs" size="small">
             <el-table-column prop="name" label="客服" />
             <el-table-column label="派单" align="right"><template #default="{ row }">{{ row.dispatches }} 次</template></el-table-column>
-            <el-table-column label="确认完成" align="right"><template #default="{ row }">{{ row.confirms }} 单</template></el-table-column>
           </el-table>
         </div>
       </div>
@@ -125,7 +125,7 @@ const maxIncome = computed(() => Math.max(1, ...(team.value?.rank || []).map((r)
         <el-radio-button :value="7">近 7 天</el-radio-button>
         <el-radio-button :value="30">近 30 天</el-radio-button>
       </el-radio-group>
-      <span class="muted">按付款时间统计；退款额按退款完成时间统计</span>
+      <span class="muted">陪玩服务按首次开始时间统计，其他商品按付款时间统计</span>
     </div>
 
     <div class="grid2">
@@ -142,13 +142,13 @@ const maxIncome = computed(() => Math.max(1, ...(team.value?.rank || []).map((r)
         :rows="tableRows"
       />
       <ChartCard
-        title="支付订单数"
+        title="成交订单数"
         subtitle="单位：单"
         :option="ordersOption"
         :loading="loading"
         :columns="[
           { key: 'date', label: '日期' },
-          { key: 'orders', label: '支付订单', align: 'right' },
+          { key: 'orders', label: '成交订单', align: 'right' },
         ]"
         :rows="tableRows"
       />
@@ -196,7 +196,6 @@ const maxIncome = computed(() => Math.max(1, ...(team.value?.rank || []).map((r)
   color: #666;
 }
 .grid6,
-.grid5,
 .grid4,
 .grid3,
 .grid2 {
@@ -206,9 +205,6 @@ const maxIncome = computed(() => Math.max(1, ...(team.value?.rank || []).map((r)
 }
 .grid6 {
   grid-template-columns: repeat(6, minmax(0, 1fr));
-}
-.grid5 {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 .grid4 {
   grid-template-columns: repeat(4, minmax(0, 1fr));

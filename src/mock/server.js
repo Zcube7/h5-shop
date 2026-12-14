@@ -8,6 +8,8 @@ import { createDb, defaultStorage } from './db.js'
 import { buildInitialData } from './demo.js'
 import { ensureData } from './migrate.js'
 import { createOrderService } from './orders.js'
+import { PARTNER_ROUTE_ROLES, partnerRoutes } from './partners.js'
+import { clearApplications, hallRoutes, HALL_ROUTE_ROLES } from './hall.js'
 import { DEFAULT_SETTINGS } from './seed.js'
 import { shopRoutes } from './shop.js'
 import { checkAdmin, PUBLIC_ADMIN_ROUTES, STAFF_ROUTE_ROLES, staffRoutes } from './staff.js'
@@ -17,12 +19,12 @@ import { WORK_ROUTE_ROLES, workRoutes } from './work.js'
 export { PAY_TIMEOUT_MS, TRANSITIONS } from './orders.js'
 
 // 后台接口哪些角色能用；没写的默认只有管理员能用
-const ROUTE_ROLES = { ...ADMIN_ROUTE_ROLES, ...STAFF_ROUTE_ROLES, ...WORK_ROUTE_ROLES }
+const ROUTE_ROLES = { ...ADMIN_ROUTE_ROLES, ...STAFF_ROUTE_ROLES, ...WORK_ROUTE_ROLES, ...PARTNER_ROUTE_ROLES, ...HALL_ROUTE_ROLES }
 export const rolesOf = (key) => ROUTE_ROLES[key] || ['admin']
 
 /**
  * storage：localStorage 或测试用的内存存储；now / random 可注入，测试里用来控制时间和随机数；
- * buildData：生成初始演示数据（测试里换成冻结的旧目录）。
+ * buildData：生成初始数据，测试可显式注入历史订单或旧目录。
  * handle(method, path, data, meta)：meta.token = 后台登录令牌。后台接口的 meta 里会带上 me（当前员工）。
  */
 export function createMockServer({ storage = defaultStorage(), now = () => Date.now(), random = Math.random, buildData = buildInitialData } = {}) {
@@ -38,7 +40,10 @@ export function createMockServer({ storage = defaultStorage(), now = () => Date.
     settings: () => ({ ...DEFAULT_SETTINGS, ...db.load('settings', {}) }),
   }
   const svc = createOrderService(ctx)
-  const routes = { ...shopRoutes(ctx, svc), ...adminRoutes(ctx, svc), ...staffRoutes(ctx, svc), ...workRoutes(ctx, svc) }
+  const routes = {
+    ...shopRoutes(ctx, svc), ...adminRoutes(ctx, svc), ...staffRoutes(ctx, svc), ...workRoutes(ctx, svc),
+    ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx),
+  }
 
   return {
     handle(method, path, data, meta = {}) {

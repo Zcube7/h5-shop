@@ -24,26 +24,36 @@ function loadImage(src) {
 }
 
 /**
- * 上传图片前在浏览器里压缩：宽度缩到 maxW 以内，转成 JPEG data URL。
+ * 上传图片前按原比例缩放。海报使用 WebP，超长图也要符合画布和接口上限。
  * 假数据模式下图片存在 localStorage（约 5MB 上限），所以要尽量小。
  * @returns {Promise<{url: string, w: number, h: number}>}
  */
-export async function compressImage(file, { maxW = 750, quality = 0.82 } = {}) {
+export async function compressImage(file, { poster = false, square = false, maxW = poster ? 1200 : 750, quality = 0.84 } = {}) {
   if (!file.type.startsWith('image/')) throw new Error('请选择图片文件')
   const src = URL.createObjectURL(file)
   try {
     const img = await loadImage(src)
-    const scale = Math.min(1, maxW / img.naturalWidth)
-    const w = Math.max(1, Math.round(img.naturalWidth * scale))
-    const h = Math.max(1, Math.round(img.naturalHeight * scale))
+    const side = Math.min(img.naturalWidth, img.naturalHeight)
+    const width = square ? side : img.naturalWidth
+    const height = square ? side : img.naturalHeight
+    if (!width || !height) throw new Error('图片尺寸无效')
+    let scale = Math.min(1, maxW / width, 16383 / height, Math.sqrt(16000000 / (width * height)))
     const canvas = document.createElement('canvas')
-    canvas.width = w
-    canvas.height = h
-    const ctx = canvas.getContext('2d')
-    ctx.fillStyle = '#fff' // 透明背景的 PNG 转 JPEG 时垫白底
-    ctx.fillRect(0, 0, w, h)
-    ctx.drawImage(img, 0, 0, w, h)
-    return { url: canvas.toDataURL('image/jpeg', quality), w, h }
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const w = Math.max(1, Math.round(width * scale))
+      const h = Math.max(1, Math.round(height * scale))
+      canvas.width = w
+      canvas.height = h
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('浏览器无法处理该图片，请缩小后重试')
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, w, h)
+      ctx.drawImage(img, (img.naturalWidth - width) / 2, (img.naturalHeight - height) / 2, width, height, 0, 0, w, h)
+      const url = canvas.toDataURL(poster ? 'image/webp' : 'image/jpeg', quality - attempt * 0.04)
+      if (url.startsWith('data:image/') && url.length <= 2_000_000) return { url, w, h }
+      scale *= 0.8
+    }
+    throw new Error('图片过大，请拆分为多张详情图后上传')
   } finally {
     URL.revokeObjectURL(src)
   }

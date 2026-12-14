@@ -3,23 +3,21 @@ import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { ApiError, ERR } from '../src/api/errors.js'
 import { sha256 } from '../src/mock/sha256.js'
-import { expectErr, setup } from './helpers.js'
+import { expectErr, setupDemoServices, startService } from './helpers.js'
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo='
 
 function fresh() {
-  const env = setup({ catalog: 'new' })
+  const env = setupDemoServices()
   env.kefu = env.as('kefu1')
   env.d1 = env.as('dashou1')
   env.d2 = env.as('dashou2')
-  env.shop('GET', '/shop/info') // 第一次请求时生成演示数据
   return env
 }
 
-/** 买家下一单英雄联盟代练（带账号密码），付款 */
+/** 买家下一单纵横巅峰赛按局代练（带账号密码），付款 */
 function boostOrder(env) {
-  const g = env.read('goods').find((x) => x.title === '英雄联盟 · 段位代练')
-  const o = env.create(g.id, 3, { form: ['艾欧尼亚', '钻石', '123456789', 'pw-secret', '微信 abc'] })
+  const o = env.create('g1009', 3, { form: ['PC 国服', '钻石', '123456789', 'pw-secret', '微信 abc'] })
   env.pay(o.id)
   return o.id
 }
@@ -40,12 +38,12 @@ describe('演示数据', () => {
     expect(dash.team.rank.length).toBeGreaterThan(0)
   })
 
-  it('商城不填下单信息也能下服务单（演示值补上），数量不能低于起购数', () => {
+  it('旧版客户端省略下单信息时补演示值，按局代练仍需 3 局起购', () => {
     const env = fresh()
-    const g = env.read('goods').find((x) => x.title === '英雄联盟 · 段位代练')
-    expectErr(() => env.create(g.id, 1), ERR.BAD_REQUEST)
-    const o = env.create(g.id, 3)
-    expect(o.form.find((f) => f.label === '游戏区服').value).toBe('微信区')
+    expect(env.shop('GET', '/goods/detail', { id: 'g1009' })).toMatchObject({ categoryId: 'df-peak', unit: '局', price: 1500, min: 3 })
+    expectErr(() => env.create('g1009', 2), ERR.BAD_REQUEST)
+    const o = env.create('g1009', 3)
+    expect(o.form.find((f) => f.label === '游戏区服').value).toBe('PC 国服')
   })
 })
 
@@ -66,18 +64,26 @@ describe('服务单流程', () => {
     expectErr(() => env.d2('GET', '/admin/booster/order', { id }), ERR.NOT_FOUND) // 别人的单
 
     b = env.d1('POST', '/admin/booster/accept', { orderId: id })
+    expect(b.status).toBe('awaitingStart')
+    expect(b.form.some((f) => f.label === '游戏密码')).toBe(false)
+    startService(env.kefu, id)
+    b = env.d1('GET', '/admin/booster/order', { id })
     expect(b.form.find((f) => f.label === '游戏密码').value).toBe('pw-secret')
 
     env.d1('POST', '/admin/booster/report', { orderId: id, text: '打完了', images: [PNG] })
     expectErr(() => env.d1('POST', '/admin/booster/report', { orderId: id, text: '再报' }), ERR.STATE)
-    env.kefu('POST', '/admin/orders/reject-report', { orderId: id, reason: '缺截图' })
+    expect(env.shop('GET', '/orders/detail', { id }).events.at(-1).text).toBe('服务已完成，等待管理员核对')
+    const rejected = env.admin('POST', '/admin/orders/reject-report', { orderId: id, reason: '缺截图' })
+    expect(rejected.events.at(-1)).toMatchObject({ kind: 'reject', byId: env.staffOf('admin').id })
+    expect(env.shop('GET', '/orders/detail', { id }).events.at(-1).text).toBe('管理员要求打手继续服务')
     b = env.d1('GET', '/admin/booster/order', { id })
     expect(b.lastReject.reason).toBe('缺截图')
     env.d1('POST', '/admin/booster/report', { orderId: id, text: '补好了' })
 
-    const done = env.kefu('POST', '/admin/orders/confirm', { orderId: id })
+    const done = env.admin('POST', '/admin/orders/confirm', { orderId: id })
     expect(done.status).toBe('completed')
-    expectErr(() => env.as('kefu2')('POST', '/admin/orders/confirm', { orderId: id }), ERR.STATE) // 第二个人再确认
+    expect(done.events.at(-1)).toMatchObject({ kind: 'confirm', byId: env.staffOf('admin').id })
+    expectErr(() => env.admin('POST', '/admin/orders/confirm', { orderId: id }), ERR.STATE)
     expect(done.reports).toHaveLength(2)
     expect(done.reports[0].images).toHaveLength(1)
     expect(done.form.find((f) => f.label === '游戏密码').value).toBe('')
@@ -87,7 +93,7 @@ describe('服务单流程', () => {
     expect(buyer).not.toHaveProperty('boosterId')
     expect(buyer.cs.name).toBe('小美')
 
-    // 收入：3 星 × 15 元 × 20%
+    // 收入：3 局 × 15 元 × 20%
     expect(done.split).toBe(900)
     expect(done.incomeCounted).toBe(true)
     // 管理员改分成，收入跟着变
@@ -105,6 +111,7 @@ describe('服务单流程', () => {
 
     env.kefu('POST', '/admin/orders/dispatch', { orderId: id, boosterId: d1.id })
     env.d1('POST', '/admin/booster/accept', { orderId: id })
+    startService(env.kefu, id)
     env.shop('POST', '/orders/refund', { orderId: id, reason: '不想要了' })
     const b = env.d1('GET', '/admin/booster/order', { id })
     expect(b.paused).toBe(true)
@@ -131,10 +138,39 @@ describe('服务单流程', () => {
 })
 
 describe('权限', () => {
+  it('客服可查看报单和截图，只有管理员可以确认或驳回，打手不能审核自己的报单', () => {
+    const env = fresh()
+    const orderId = boostOrder(env)
+    env.kefu('POST', '/admin/orders/dispatch', { orderId, boosterId: env.staffOf('dashou1').id })
+    env.d1('POST', '/admin/booster/accept', { orderId })
+    startService(env.kefu, orderId)
+    const submitted = env.d1('POST', '/admin/booster/report', { orderId, text: '服务记录', images: [PNG] })
+    expect(submitted).toMatchObject({ status: 'confirming', actions: [] })
+    for (const request of [env.kefu, env.admin]) {
+      const detail = request('GET', '/admin/orders/detail', { id: orderId })
+      expect(detail.reports).toMatchObject([{ text: '服务记录', images: [PNG] }])
+      const list = request('GET', '/admin/orders/list', { status: 'confirming', keyword: orderId }).list
+      const board = request('GET', '/admin/workbench/cs').columns.confirming
+      for (const row of [detail, list.find((o) => o.id === orderId), board.find((o) => o.id === orderId)]) {
+        expect(row).toMatchObject({ status: 'confirming', reports: [{ text: '服务记录' }] })
+        expect(row.actions.includes('confirm')).toBe(request === env.admin)
+        expect(row.actions.includes('reject')).toBe(request === env.admin)
+      }
+    }
+    const before = env.read('orders').find((o) => o.id === orderId)
+    for (const request of [env.kefu, env.as('kefu2'), env.d1]) {
+      expectErr(() => request('POST', '/admin/orders/confirm', { orderId }), ERR.FORBIDDEN)
+      expectErr(() => request('POST', '/admin/orders/reject-report', { orderId, reason: '请补充截图' }), ERR.FORBIDDEN)
+    }
+    expect(env.read('orders').find((o) => o.id === orderId)).toEqual(before)
+    expect(env.admin('POST', '/admin/orders/confirm', { orderId }).status).toBe('completed')
+  })
+
   it('越权返回 403', () => {
     const env = fresh()
     expectErr(() => env.d1('GET', '/admin/orders/list'), ERR.FORBIDDEN)
-    expectErr(() => env.kefu('GET', '/admin/goods/list'), ERR.FORBIDDEN)
+    expectErr(() => env.d1('GET', '/admin/goods/list'), ERR.FORBIDDEN)
+    expectErr(() => env.kefu('POST', '/admin/goods/delete'), ERR.FORBIDDEN)
     expectErr(() => env.kefu('POST', '/admin/orders/split', { orderId: 'x' }), ERR.FORBIDDEN)
     expectErr(() => env.admin('GET', '/admin/booster/workbench'), ERR.FORBIDDEN)
     expect(env.kefu('GET', '/admin/staff/list').every((s) => s.role === 'booster' && !('salt' in s))).toBe(true)

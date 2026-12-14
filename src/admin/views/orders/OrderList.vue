@@ -1,9 +1,11 @@
 <script setup>
-import { onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ChatLineSquare, Download, Search } from '@element-plus/icons-vue'
 import { ADMIN_ORDER_TABS } from '@/constants/order'
+import { formatOrderOption } from '@/utils/format'
+import { preferredBoosterNames } from '@/utils/orderBoosters'
 import { ordersApi } from '../../api'
 import StatusTag from '../../components/StatusTag.vue'
 import UserCell from '../../components/UserCell.vue'
@@ -13,12 +15,12 @@ import { saveText } from '../../utils/file'
 import { dateTime, yuan } from '../../utils/fmt'
 
 const DAY = 24 * 3600 * 1000
-// 需要商家处理的页签，数量标成醒目色
-const TODO_TABS = new Set(['dispatching', 'confirming', 'delivering', 'refunding'])
+const TODO_TABS = new Set(['dispatching', 'awaitingStart', 'delivering', 'refunding'])
 
 const route = useRoute()
 const router = useRouter()
 const admin = useAdminStore()
+const isTodo = (key) => TODO_TABS.has(key) || (key === 'confirming' && admin.canReviewReports)
 
 // 筛选条件放在模块里：切到别的页面再回来，筛选和页码还在
 const saved = { status: 'all', keyword: '', buyer: '', range: null, page: 1, size: 20 }
@@ -47,17 +49,20 @@ function filters() {
   return { status: q.status, keyword: q.keyword, buyer: q.buyer, from: from || '', to: to ? Number(to) + DAY - 1 : '' }
 }
 
+let revision = 0
 async function load() {
+  const request = ++revision
   loading.value = true
   try {
     const [res, c] = await Promise.all([ordersApi.list({ ...filters(), page: q.page, size: q.size }), ordersApi.counts()])
+    if (request !== revision) return
     rows.value = res.list
     total.value = res.total
     counts.value = c
   } catch {
     /* 已提示 */
   } finally {
-    loading.value = false
+    if (request === revision) loading.value = false
   }
 }
 
@@ -83,7 +88,11 @@ watch(
   },
 )
 
+function onStorage(event) {
+  if (event.key === 'h5shop:orders') load()
+}
 onMounted(() => {
+  window.addEventListener('storage', onStorage)
   if (route.query.status) {
     q.status = ADMIN_ORDER_TABS.some((t) => t.key === route.query.status) ? String(route.query.status) : 'all'
     Object.assign(q, { keyword: '', buyer: '', range: null, page: 1 })
@@ -91,6 +100,7 @@ onMounted(() => {
   }
   load()
 })
+onBeforeUnmount(() => window.removeEventListener('storage', onStorage))
 
 // 抽屉里处理了订单：刷新列表和数量
 watch(
@@ -118,7 +128,7 @@ async function exportCsv() {
       <el-tab-pane v-for="t in ADMIN_ORDER_TABS" :key="t.key" :name="t.key">
         <template #label>
           <span>{{ t.title }}</span>
-          <span v-if="counts[t.key] !== undefined" class="count" :class="{ todo: TODO_TABS.has(t.key) && counts[t.key] > 0 }">{{ counts[t.key] }}</span>
+          <span v-if="counts[t.key] !== undefined" class="count" :class="{ todo: isTodo(t.key) && counts[t.key] > 0 }">{{ counts[t.key] }}</span>
         </template>
       </el-tab-pane>
     </el-tabs>
@@ -149,9 +159,11 @@ async function exportCsv() {
           <div class="goods-cell">
             <img :src="row.goods.image.url" alt="" />
             <div class="t">
-              <div class="ellipsis">{{ row.goods.title }}</div>
+              <div class="ellipsis" :title="row.goods.title">{{ row.goods.title }}</div>
+              <div v-if="row.goods.optionLabel" class="small">{{ formatOrderOption(row.goods) }}</div>
+              <div v-if="row.goods.retired" class="muted small">历史商品 · 已下架</div>
               <div class="muted small">
-                <span class="mono">{{ row.id }}</span> · {{ yuan(row.goods.price) }} × {{ row.quantity }}
+                <span class="mono">{{ row.id }}</span> · {{ yuan(row.goods.price) }} × {{ row.quantity }} {{ row.goods.unit }}
               </div>
             </div>
           </div>
@@ -163,19 +175,27 @@ async function exportCsv() {
             <UserCell :user="row.buyer" :size="28" />
             <VipTag v-if="row.buyer.vipLevel" :level="row.buyer.vipLevel" />
           </div>
+          <div v-if="preferredBoosterNames(row)" class="small preference">意向打手 · {{ preferredBoosterNames(row) }}</div>
         </template>
       </el-table-column>
       <el-table-column label="处理人" width="120">
         <template #default="{ row }">
           <template v-if="row.goods.deliverMode === 'service'">
-            <div v-if="row.booster" class="small">打手 {{ row.booster.name }}</div>
+            <template v-if="row.boosters?.length === 2">
+              <div v-for="b in row.boosters" :key="b.id" class="small ellipsis" :title="b.name">
+                <span v-if="row.status === 'assigned' || row.status === 'awaitingStart'" :class="b.accepted ? 'accepted' : 'muted'">{{ b.accepted ? '已接' : '待接' }}</span>
+                <span v-else>打手</span>
+                {{ b.name }}
+              </div>
+            </template>
+            <div v-else-if="row.booster" class="small ellipsis" :title="row.booster.name">打手 {{ row.booster.name }}</div>
             <div v-if="row.cs" class="muted small">客服 {{ row.cs.name }}</div>
             <span v-if="!row.booster && !row.cs" class="muted small">未派单</span>
           </template>
           <span v-else class="muted small">—</span>
         </template>
       </el-table-column>
-      <el-table-column label="实付" width="110" align="right">
+      <el-table-column label="订单金额" width="110" align="right">
         <template #default="{ row }">
           <span class="money">{{ yuan(row.amount) }}</span>
         </template>
@@ -183,20 +203,30 @@ async function exportCsv() {
       <el-table-column label="状态" width="130">
         <template #default="{ row }">
           <div class="status-cell">
-            <StatusTag :status="row.status" />
+            <el-tag v-if="row.goods.deliverMode === 'service' && row.status === 'refunding'" type="warning" size="small">售后审核中</el-tag>
+            <el-tag v-else-if="row.goods.deliverMode === 'service' && row.status === 'refunded'" type="info" size="small" title="仅记录售后结果，退款由客服在平台外办理">售后已处理</el-tag>
+            <StatusTag v-else :status="row.status" />
             <el-tooltip v-if="row.adminRemark" :content="`后台备注：${row.adminRemark}`" placement="top">
               <el-icon class="remark-icon"><ChatLineSquare /></el-icon>
             </el-tooltip>
           </div>
+          <div v-if="row.boosters?.length === 2 && row.status === 'assigned'" class="small muted">
+            已接单 {{ row.boosters.filter(b => b.accepted).length }}/2
+          </div>
+          <div v-if="row.status === 'dispatching' && row.offlineService" class="small muted">
+            {{ row.releasedAt == null ? '未开放报名' : `已报名 ${row.hallCount || 0} 人` }}
+          </div>
+          <div v-if="row.status === 'awaitingStart'" class="small muted">等待客服开始</div>
+          <div v-if="row.status === 'confirming'" class="small muted">{{ admin.canReviewReports ? '请核对报单' : '等待管理员审核' }}</div>
           <div v-if="row.status === 'refunding'" class="muted small ellipsis" :title="row.refundReason">{{ row.refundReason }}</div>
         </template>
       </el-table-column>
       <el-table-column label="下单时间" width="150">
         <template #default="{ row }">{{ dateTime(row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column label="" width="70" align="right">
-        <template #default>
-          <el-button link type="primary">详情</el-button>
+      <el-table-column label="" width="86" align="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click.stop="admin.openOrder(row.id)">{{ row.status === 'confirming' ? (admin.canReviewReports ? '审核' : '报单详情') : '详情' }}</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -239,14 +269,26 @@ async function exportCsv() {
 .table :deep(.el-table__row) {
   cursor: pointer;
 }
+.goods-cell img {
+  object-position: center top;
+}
 .small {
   font-size: 12px;
+}
+.accepted {
+  color: #16834d;
 }
 .buyer {
   display: flex;
   gap: 8px;
   align-items: center;
   min-width: 0;
+}
+.preference {
+  margin-top: 4px;
+  line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 .status-cell {
   display: flex;

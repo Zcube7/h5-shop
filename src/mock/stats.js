@@ -1,19 +1,30 @@
 // 经营数据：累计消费、VIP 定级、用户指标、概览汇总。都是纯函数，单独有测试。
 import { BOOSTER_ACTIVE_STATUSES, ORDER_STATUS as S, PAID_STATUSES } from '../constants/order.js'
 import { VIP_NAMES } from '../constants/vip.js'
+import { assignedBoosterIds } from './dispatch.js'
 import { publicImage } from './placeholder.js'
 import { DAY, dateKey, dayStart, monthStart } from './util.js'
 
-/** 算作消费的订单：已付款、还没退款的（服务中、待发货、已完成、退款中；退款完成后就不算了） */
-export const isSpendOrder = (o) => PAID_STATUSES.includes(o.status)
+/** 平台外结算的服务单首次开始时计入业绩，不虚构付款记录。 */
+export const businessAt = (o) => o.offlineService ? o.firstStartedAt : o.paidAt
+export const isSpendOrder = (o) => PAID_STATUSES.includes(o.status) && (!o.offlineService || o.firstStartedAt != null)
 
 // ---------- 陪玩服务：分成和收入 ----------
-/** 打手这单能分到的钱（分）= 实付 × 分成比例，四舍五入到分 */
+/** 整单打手分成（分）= 实付 × 分成比例，四舍五入到分 */
 export const splitAmount = (o) => Math.round((o.amount * (o.ratio || 0)) / 100)
 
-/** 计入打手收入的单：客服确认完成的服务单（完成后申请售后、还在审核的照算；同意退款后不算） */
+/** 先算总额再平分。总额为奇数分时，首位打手多一分。 */
+export function boosterSplit(o, id) {
+  const ids = assignedBoosterIds(o)
+  const index = ids.indexOf(id)
+  if (index < 0) return 0
+  const total = splitAmount(o)
+  return Math.floor(total / ids.length) + (index < total % ids.length ? 1 : 0)
+}
+
+/** 计入打手收入的单：管理员确认完成的服务单（完成后申请售后、还在审核的照算；同意退款后不算） */
 export function isIncomeOrder(o) {
-  if (!o.boosterId || o.goods?.deliverMode !== 'service') return false
+  if (o.goods?.deliverMode !== 'service' || !assignedBoosterIds(o).length) return false
   return o.status === S.COMPLETED || (o.status === S.REFUNDING && o.refundFrom === S.COMPLETED)
 }
 
@@ -25,8 +36,8 @@ export const isBoosterActive = (o) =>
 
 /**
  * 员工业绩 Map(staffId → {...})，[from, to) 时间段内：
- * 打手：done 完成单数、income 收入、declines 拒单、giveups 退单、avgMinutes 平均用时（接单到客服确认）；
- * 客服：dispatches 派单（含改派）、confirms 确认完成。
+ * 打手：done 完成单数、income 收入、declines 拒单、giveups 退单、avgMinutes 平均用时（开始服务到管理员确认）；
+ * dispatches 记录派单（含改派），confirms 记录管理员确认完成的次数。
  * active = 打手现在手上的单数（不看时间段）。拒单、派单这些按处理记录里的 byId 统计。
  */
 export function staffPerformance(orders, from = 0, to = Infinity) {
@@ -37,14 +48,15 @@ export function staffPerformance(orders, from = 0, to = Infinity) {
     return p
   }
   for (const o of orders) {
-    if (o.boosterId) {
-      const p = get(o.boosterId)
+    for (const id of assignedBoosterIds(o)) {
+      const p = get(id)
       if (isBoosterActive(o)) p.active += 1
       if (isIncomeOrder(o) && o.deliveredAt >= from && o.deliveredAt < to) {
         p.done += 1
-        p.income += splitAmount(o)
-        if (o.acceptedAt) {
-          p.minutes += (o.deliveredAt - o.acceptedAt) / 60000
+        p.income += boosterSplit(o, id)
+        const startedAt = o.startedAt ?? o.acceptedAt
+        if (startedAt) {
+          p.minutes += (o.deliveredAt - startedAt) / 60000
           p.timed += 1
         }
       }
@@ -165,7 +177,7 @@ export function activityOf(summary, now) {
 export function usersOverview(users, orders, thresholds, now) {
   const sums = summarizeByUser(orders)
   const since30 = now - 30 * DAY
-  const levels = VIP_NAMES.map((name, level) => ({ level, name, users: 0, spent: 0, share: 0, avg: 0, spent30: 0, buyers30: 0 }))
+  const levels = VIP_NAMES.slice(0, thresholds.length + 1).map((name, level) => ({ level, name, users: 0, spent: 0, share: 0, avg: 0, spent30: 0, buyers30: 0 }))
   const levelOf = new Map()
   let totalSpent = 0
   let paying = 0
@@ -184,7 +196,7 @@ export function usersOverview(users, orders, thresholds, now) {
   }
   const buyers30 = levels.map(() => new Set())
   for (const o of orders) {
-    if (!isSpendOrder(o) || o.paidAt < since30) continue
+    if (!isSpendOrder(o) || businessAt(o) < since30) continue
     const lv = levelOf.get(o.userId)
     if (lv === undefined) continue
     levels[lv].spent30 += o.amount
@@ -219,7 +231,8 @@ export function userSpendDetail(userOrders, categories, now) {
   const byCat = new Map()
   for (const o of userOrders) {
     if (!isSpendOrder(o)) continue
-    const m = months.find((x) => o.paidAt >= x.from && o.paidAt < x.to)
+    const at = businessAt(o)
+    const m = months.find((x) => at >= x.from && at < x.to)
     if (m) {
       m.amount += o.amount
       m.orders += 1
@@ -244,7 +257,8 @@ function periodSummary(orders, users, from, to) {
   let paidOrders = 0
   let refundAmount = 0
   for (const o of orders) {
-    if (o.paidAt != null && o.paidAt >= from && o.paidAt < to) {
+    const at = businessAt(o)
+    if (at != null && at >= from && at < to) {
       gmv += o.amount
       paidOrders += 1
     }
@@ -293,7 +307,7 @@ export function dashboardSummary({ orders, users, goods, cards, settings, now, d
   const rangeFrom = dayStart(now, -(days - 1))
   const byGoods = new Map()
   for (const o of orders) {
-    if (!isSpendOrder(o) || o.paidAt < rangeFrom) continue
+    if (!isSpendOrder(o) || businessAt(o) < rangeFrom) continue
     const r = byGoods.get(o.goods.id) || { id: o.goods.id, title: o.goods.title, image: o.goods.image, qty: 0, amount: 0 }
     r.qty += o.quantity
     r.amount += o.amount
@@ -302,7 +316,7 @@ export function dashboardSummary({ orders, users, goods, cards, settings, now, d
   const topGoods = [...byGoods.values()]
     .sort((a, b) => b.qty - a.qty || b.amount - a.amount)
     .slice(0, 10)
-    .map((r) => ({ ...r, image: publicImage(r.image).url }))
+    .map((r) => ({ ...r, image: publicImage(r.image ?? goods.find((g) => g.id === r.id)?.image).url }))
 
   const low = lowStockGoods(goods, cards, settings.lowStock)
   return {
@@ -311,6 +325,7 @@ export function dashboardSummary({ orders, users, goods, cards, settings, now, d
     yesterday: periodSummary(orders, users, yesterday0, Math.min(today0, yesterday0 + (now - today0))),
     todo: {
       dispatching: orders.filter((o) => o.status === S.DISPATCHING).length,
+      awaitingStart: orders.filter((o) => o.status === S.AWAITING_START).length,
       confirming: orders.filter((o) => o.status === S.CONFIRMING).length,
       delivering: orders.filter((o) => o.status === S.DELIVERING).length,
       refunding: orders.filter((o) => o.status === S.REFUNDING).length,

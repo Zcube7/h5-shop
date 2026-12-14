@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Download, Search } from '@element-plus/icons-vue'
-import { VIP_NAMES } from '@/constants/vip'
+import { FAMILY_SIZES, VIP_NAMES } from '@/constants/vip'
 import { usersApi } from '../../api'
 import MeterBar from '../../components/MeterBar.vue'
 import StatTile from '../../components/StatTile.vue'
@@ -28,7 +28,7 @@ async function loadOverview() {
   ov.value = await usersApi.overview().catch(() => ov.value)
 }
 
-/** 每档的门槛文字：普通 = 不到 VIP1 门槛；VIP3 = 达到门槛以上 */
+/** 以后台设置的实际门槛显示每一档，最高一级没有上限。 */
 function tierRange(level) {
   const t = ov.value?.thresholds || []
   if (level === 0) return `累计不到 ${yuanTrim(t[0])}`
@@ -141,11 +141,11 @@ watch(
 
     <div v-if="ov" class="panel">
       <h3 class="panel-title">
-        VIP 分层
-        <span class="extra muted">累计消费 = 实付 − 已退款 · 全部用户合计 {{ yuan(ov.totalSpent) }} · 点一行筛选下方列表</span>
+        VIP 分层（{{ levels.length - 1 }} 档会员）
+        <span class="extra muted">陪玩服务首次开始时计入消费，已扣除退费 · 全部用户合计 {{ yuan(ov.totalSpent) }} · 点一行筛选下方列表</span>
       </h3>
       <el-table :data="levels" class="tier-table" @row-click="pickLevel">
-        <el-table-column label="等级" min-width="200">
+        <el-table-column label="等级及消费门槛" min-width="210">
           <template #default="{ row }">
             <div class="tier">
               <VipTag :level="row.level" />
@@ -153,7 +153,10 @@ watch(
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="人数" width="100" align="right">
+        <el-table-column label="小窝上限" width="86" align="right">
+          <template #default="{ row }">{{ row.level ? `${FAMILY_SIZES[row.level]} 人` : '—' }}</template>
+        </el-table-column>
+        <el-table-column label="人数" width="95" align="right">
           <template #default="{ row }">
             {{ int(row.users) }}<span class="muted small"> · {{ pct(ov.totalUsers ? row.users / ov.totalUsers : 0, 0) }}</span>
           </template>
@@ -161,7 +164,7 @@ watch(
         <el-table-column label="累计消费合计" width="130" align="right">
           <template #default="{ row }"><span class="money">{{ yuan(row.spent) }}</span></template>
         </el-table-column>
-        <el-table-column label="占总消费" min-width="150">
+        <el-table-column label="占总消费" min-width="120">
           <template #default="{ row }">
             <div class="share">
               <MeterBar :ratio="row.share" :height="6" />

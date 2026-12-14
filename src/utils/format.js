@@ -4,6 +4,15 @@ export function formatPrice(cents) {
   return (n / 100).toFixed(2)
 }
 
+// 只标注独立的保底金额或套餐末尾的保底金额，保留任务条件和已写明的「保」。
+export function formatOptionLabel(label) {
+  return (label || '').replace(/(^\s*|·\s*)(\d+(?:\.\d+)?(?:[W万]|亿(?:\d+[W万])?))(\s*)$/i, '$1保$2$3')
+}
+
+export function formatOrderOption({ optionGroup, optionLabel }) {
+  return [optionGroup, formatOptionLabel(optionLabel)].filter(Boolean).join(' · ')
+}
+
 const pad = (n) => String(n).padStart(2, '0')
 
 export function formatTime(ts) {

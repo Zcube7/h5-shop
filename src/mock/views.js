@@ -1,9 +1,14 @@
 // 订单按角色给不同的视图，都是白名单：管理员 / 客服、打手、买家各一份。
 // 列表、详情和每个操作的返回结果都要经过这里，别直接把存储里的订单返回出去。
 import { ORDER_STATUS as S, SERVICE_STATUSES } from '../constants/order.js'
-import { canRefund } from './orders.js'
+import { preferredBoostersOf } from '../utils/orderBoosters.js'
+import { partnerOf } from './partners.js'
+import { hallStaffView } from './hall.js'
+import { canCancel, canRefund, canRelease, REPORT_BUYER_TEXT } from './orders.js'
+import { acceptedBoosterIds, assignedBoosterIds } from './dispatch.js'
+import { lockedFamily } from './vipFamily.js'
 import { publicImage } from './placeholder.js'
-import { EMPTY_SUMMARY, isIncomeOrder, splitAmount, summarizeByUser, vipLevelOf } from './stats.js'
+import { boosterSplit, EMPTY_SUMMARY, isIncomeOrder, splitAmount, summarizeByUser, vipLevelOf } from './stats.js'
 
 /** 报单截图：编号 → 图片地址 */
 export function imageResolver(images) {
@@ -17,71 +22,129 @@ export function imageResolver(images) {
 
 const isService = (o) => o.goods?.deliverMode === 'service'
 
+// 账号类字段只在打手服务中返回原文。下单回执、买家和客服界面都只需知道有没有填写。
+function maskedForm(order) {
+  return (order.form || []).map(({ label, value, visible, cleared }) => ({
+    label,
+    visible,
+    value: cleared ? '' : visible === 'serving' && value ? '••••••' : value,
+    ...(cleared && { cleared: true }),
+  }))
+}
+
 /** 管理员 / 客服在这单上能做的操作（页面按它显示按钮，接口里还会再校验一遍） */
 export function staffActions(o, me) {
   const admin = me.role === 'admin'
   const a = []
-  if (o.status === S.PENDING) a.push('cancel')
-  else if (o.status === S.DISPATCHING) a.push('dispatch')
-  else if (o.status === S.ASSIGNED) a.push('redispatch', 'withdraw')
+  if (o.status === S.DISPATCHING) {
+    a.push('dispatch')
+    if (canRelease(o)) a.push('release')
+  } else if (o.status === S.ASSIGNED) a.push('redispatch', 'withdraw')
+  else if (o.status === S.AWAITING_START) a.push('start', 'withdraw')
   else if (o.status === S.SERVING) a.push('withdraw')
-  else if (o.status === S.CONFIRMING) a.push('confirm', 'reject')
+  else if (o.status === S.CONFIRMING && admin) a.push('confirm', 'reject')
   else if (o.status === S.DELIVERING) a.push(o.goods.deliverMode === 'card' ? 'deliverStock' : 'deliver')
   else if (o.status === S.REFUNDING) a.push('review')
   if (o.status === S.DELIVERING && o.goods.deliverMode === 'card') a.push('deliver')
-  if (admin && (o.status === S.DELIVERING || o.status === S.COMPLETED || SERVICE_STATUSES.includes(o.status))) a.push('refund')
+  if (canCancel(o)) a.push('cancel')
+  if (admin && !o.offlineService && (o.status === S.DELIVERING || o.status === S.COMPLETED || SERVICE_STATUSES.includes(o.status))) a.push('refund')
   if (admin && isService(o) && (SERVICE_STATUSES.includes(o.status) || o.status === S.COMPLETED || o.status === S.REFUNDING)) a.push('split')
   a.push('remark')
   return a
 }
 
 /** 打手在这单上能做的操作；退款审核中暂停服务，什么都不能做 */
-export function boosterActions(o) {
-  if (o.status === S.ASSIGNED) return ['accept', 'decline']
+export function boosterActions(o, boosterId) {
+  if (o.status === S.ASSIGNED) return acceptedBoosterIds(o).includes(boosterId) ? ['giveUp'] : ['accept', 'decline']
+  if (o.status === S.AWAITING_START) return ['giveUp']
   if (o.status === S.SERVING) return ['report', 'giveUp']
   return []
 }
 
 const who = (st) => (st ? { id: st.id, name: st.name } : null)
 
+// 买家与客服读取下单时的意向快照，不随实际派单或员工更名而变化。
+function preferredView(order) {
+  const preferredBoosters = preferredBoostersOf(order)
+  return { preferredBoosters, preferredBooster: preferredBoosters[0] || null }
+}
+
 /**
  * 管理员 / 客服看的订单：完整信息 + 买家、负责客服、打手、分成、能做的操作。
  * c = { buyer(userId), settings, now, me, staffById, images(ids) }；detail = true 时报单带截图
  */
 export function staffOrderView(o, c, detail = false) {
+  const boosterIds = assignedBoosterIds(o)
+  const accepted = acceptedBoosterIds(o)
   const v = {
     ...o,
-    goods: { ...o.goods, image: publicImage(o.goods.image) },
+    ...hallStaffView(o, c.staffById),
+    ...preferredView(o),
+    form: maskedForm(o),
+    goods: { ...o.goods, image: c.orderImage(o) },
     buyer: c.buyer(o.userId),
     canRefund: canRefund(o, c.settings, c.now),
     cs: who(c.staffById.get(o.csId)),
-    booster: who(c.staffById.get(o.boosterId)),
+    booster: who(c.staffById.get(boosterIds[0])),
+    boosterIds,
+    boosters: boosterIds.map((id) => ({
+      id, name: c.staffById.get(id)?.name || '原打手', accepted: accepted.includes(id), split: boosterSplit(o, id),
+    })),
     split: isService(o) ? splitAmount(o) : 0, // 打手这单的分成（完成后才计入收入）
     incomeCounted: isIncomeOrder(o),
     actions: staffActions(o, c.me),
     reports: (o.reports || []).map((r) => ({ ...r, images: detail ? c.images(r.imageIds) : [] })),
   }
+  // 核实事件包含操作人编号。旧订单也按该编号查昵称，账号不存在时使用事件中的姓名。
+  if (o.offlineService && o.status === S.DISPATCHING) {
+    const release = o.events?.find((event) => event.kind === 'release')
+    v.releasedBy = c.staffById.get(release?.byId)?.name || release?.by?.replace(/^(?:管理员|客服)\s+/, '') || ''
+  }
+  delete v.hallEntries
+  delete v.reportOffset
   return v
 }
 
 /** 打手这单在哪个页签：退款审核中的按申请前的状态算 */
 export const boosterStage = (o) => (o.status === S.REFUNDING ? o.refundFrom : o.status)
 
+// 退单后客服保留完整报单记录，新打手只看本轮的截图、说明和驳回原因。
+function assignmentReports(o) {
+  const reports = o.reports || []
+  if (!reports.length) return []
+  if (Number.isInteger(o.reportOffset)) return reports.slice(o.reportOffset)
+
+  // 旧订单没有起点。时间缺失或精确到同一毫秒时，按处理记录的先后确认本轮报单数。
+  if (o.dispatchedAt == null || reports.some((r) => r.at == null || r.at === o.dispatchedAt)) {
+    const events = o.events || []
+    const start = events.findLastIndex((e) => e.kind === 'dispatch' || e.kind === 'redispatch')
+    if (start >= 0) {
+      const count = events.slice(start).filter((e) => e.kind === 'report').length
+      return count ? reports.slice(-count) : []
+    }
+  }
+  return o.dispatchedAt == null ? [] : reports.filter((r) => r.at != null && r.at >= o.dispatchedAt)
+}
+
 /**
  * 打手看的订单：看不到买家是谁、买家留言、处理记录、仅客服的字段；
- * 账号密码（接单后可见）只在进行中时给。
+ * 账号密码只在客服开始服务后、订单进行中时给。
  */
 export function boosterOrderView(o, c, detail = false) {
   const serving = o.status === S.SERVING
+  const team = assignedBoosterIds(o)
+  const accepted = acceptedBoosterIds(o)
+  const otherId = team.find((id) => id !== c.me.id)
   const cs = c.staffById.get(o.csId)
-  const reports = o.reports || []
+  const reports = assignmentReports(o)
   const last = reports[reports.length - 1]
   return {
     id: o.id,
     status: o.status,
     stage: boosterStage(o),
     paused: o.status === S.REFUNDING,
-    goods: { id: o.goods.id, title: o.goods.title, image: publicImage(o.goods.image), categoryId: o.goods.categoryId, unit: o.goods.unit || '' },
+    goods: { id: o.goods.id, title: o.goods.title, image: c.orderImage(o), categoryId: o.goods.categoryId, unit: o.goods.unit || '',
+      optionGroup: o.goods.optionGroup, optionLabel: o.goods.optionLabel },
     quantity: o.quantity,
     form: (o.form || [])
       .filter((f) => f.visible === 'booster' || (f.visible === 'serving' && serving))
@@ -90,11 +153,17 @@ export function boosterOrderView(o, c, detail = false) {
     dispatchNote: o.dispatchNote,
     orderTypeName: o.orderTypeName,
     ratio: o.ratio,
-    split: splitAmount(o),
+    teamSize: team.length,
+    acceptedCount: accepted.length,
+    acceptedByMe: accepted.includes(c.me.id),
+    teammate: otherId && c.partner?.id === otherId ? c.partner.name : '',
+    split: boosterSplit(o, c.me.id),
     incomeCounted: isIncomeOrder(o),
+    offlineService: o.offlineService,
     paidAt: o.paidAt,
     dispatchedAt: o.dispatchedAt,
     acceptedAt: o.acceptedAt,
+    startedAt: o.startedAt,
     completedAt: o.deliveredAt,
     refundedAt: o.refundedAt,
     stateAt: o.stateAt,
@@ -104,12 +173,13 @@ export function boosterOrderView(o, c, detail = false) {
     reports: detail
       ? reports.map((r) => ({ at: r.at, text: r.text, images: c.images(r.imageIds), rejectedAt: r.rejectedAt, rejectReason: r.rejectReason }))
       : [],
-    actions: boosterActions(o),
+    actions: boosterActions(o, c.me.id),
   }
 }
 
 // 买家看的字段（白名单）
 const BUYER_KEYS = [
+  'offlineService',
   'id',
   'userId',
   'status',
@@ -118,6 +188,7 @@ const BUYER_KEYS = [
   'remark',
   'createdAt',
   'expireAt',
+  'releasedAt',
   'paidAt',
   'deliveredAt',
   'cancelledAt',
@@ -131,6 +202,7 @@ const BUYER_KEYS = [
   'deliverables',
   'dispatchedAt',
   'acceptedAt',
+  'startedAt',
 ]
 
 /**
@@ -138,12 +210,18 @@ const BUYER_KEYS = [
  * 服务单：完成过就带最后一次报单（说明 + 截图）；派过单就带负责客服的联系方式。
  */
 export function buyerOrderView(o, c, detail = false) {
-  const v = {}
+  const v = preferredView(o)
   for (const k of BUYER_KEYS) v[k] = o[k]
-  v.goods = { ...o.goods, image: publicImage(o.goods.image) }
-  v.form = (o.form || []).map((f) => (f.cleared ? { label: f.label, value: '', visible: f.visible, cleared: true } : { label: f.label, value: f.value, visible: f.visible }))
+  v.goods = { ...o.goods, image: c.orderImage(o) }
+  v.form = maskedForm(o)
+  v.canCancel = canCancel(o)
   v.canRefund = canRefund(o, c.settings, c.now)
-  v.events = (o.events || []).filter((e) => !e.hide).map((e) => ({ at: e.at, text: e.buyer || e.text }))
+  // 升级前已报单、仍在等待审核的订单由管理员接手，历史审核记录保留原操作人。
+  const pendingReport = (o.status === S.CONFIRMING || o.refundFrom === S.CONFIRMING)
+    ? o.events?.findLast((e) => e.kind === 'report') : null
+  v.events = (o.events || []).filter((e) => !e.hide).map((e) => ({
+    at: e.at, text: e === pendingReport ? REPORT_BUYER_TEXT.report : e.buyer || e.text,
+  }))
   if (isService(o)) {
     const reports = o.reports || []
     const last = reports[reports.length - 1]
@@ -156,7 +234,7 @@ export function buyerOrderView(o, c, detail = false) {
 }
 
 /** 买家信息（带 VIP 等级） */
-export function buyerInfo(users, sums, thresholds) {
+export function buyerInfo(users, sums, thresholds, staffById) {
   const byId = new Map(users.map((u) => [u.id, u]))
   return (userId) => {
     const u = byId.get(userId)
@@ -167,6 +245,7 @@ export function buyerInfo(users, sums, thresholds) {
       avatarColor: u?.avatarColor || '#909399',
       status: u?.status || 'active',
       vipLevel: vipLevelOf(spent, thresholds),
+      ...(u?.familyLockedAt != null && { vipFamily: lockedFamily(u, staffById) }),
     }
   }
 }
@@ -177,16 +256,27 @@ export function viewContext(ctx, me = null) {
   let buyer = null
   let images = null
   let staffById = null
+  let covers = null
+  let partner
   return {
     settings,
     now: ctx.now(),
+    orderImage(o) {
+      if (o.goods.image || !o.demo) return publicImage(o.goods.image)
+      if (!covers) covers = new Map(ctx.load('goods').map((g) => [g.id, g.image]))
+      return publicImage(covers.get(o.goods.id))
+    },
     me,
+    get partner() {
+      if (partner === undefined) partner = me?.role === 'booster' ? partnerOf(ctx, me.id) : null
+      return partner
+    },
     get staffById() {
       if (!staffById) staffById = new Map(ctx.load('staff').map((s) => [s.id, s]))
       return staffById
     },
     buyer(userId) {
-      if (!buyer) buyer = buyerInfo(ctx.load('users'), summarizeByUser(ctx.load('orders')), settings.vipThresholds)
+      if (!buyer) buyer = buyerInfo(ctx.load('users'), summarizeByUser(ctx.load('orders')), settings.vipThresholds, this.staffById)
       return buyer(userId)
     },
     images(ids) {

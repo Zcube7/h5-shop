@@ -12,7 +12,9 @@ async function callMock(method, path, data, { token, delay }) {
     mockServer = getMockServer()
   }
   await sleep(delay ?? 200 + Math.random() * 300) // 模拟网络延迟，让加载态能被看到
-  return mockServer.handle(method, path, data, { token })
+  // 多个演示标签页共用 localStorage。读取请求也可能结算超时订单，须一起串行执行。
+  const run = () => mockServer.handle(method, path, data, { token })
+  return globalThis.navigator?.locks ? navigator.locks.request('h5shop:mock', run) : run()
 }
 
 // 真后端约定：GET 参数走 query，POST 走 JSON body；返回 { code: 0, data, message }；

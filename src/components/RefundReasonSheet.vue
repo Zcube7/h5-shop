@@ -2,11 +2,12 @@
 import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { showToast } from 'vant'
-import { REFUND_REASONS } from '@/constants/order'
+import { REFUND_REASONS, SERVICE_REFUND_REASONS } from '@/constants/order'
 import { finishRefundSheet, OTHER_REASON, refundSheet as s } from '@/composables/useRefundReason'
 
 const route = useRoute()
 const needNote = computed(() => s.reason === OTHER_REASON)
+const reasonLabel = computed(() => s.service ? '售后原因' : '退款原因')
 
 // 弹层挂在 App 上，换页面（包括按手机返回键）时要当作取消关掉，不然会盖在下一个页面上
 watch(
@@ -17,9 +18,9 @@ watch(
 )
 
 function submit() {
-  if (!s.reason) return showToast('请选择退款原因')
+  if (!s.reason) return showToast('请选择' + reasonLabel.value)
   const note = s.note.trim()
-  if (needNote.value && !note) return showToast('请写一下退款原因')
+  if (needNote.value && !note) return showToast('请写一下' + reasonLabel.value)
   finishRefundSheet(needNote.value ? note : note ? `${s.reason}：${note}` : s.reason)
 }
 
@@ -39,17 +40,11 @@ function onShowChange(v) {
     class="refund-sheet"
     @update:show="onShowChange"
   >
-    <div class="title">申请退款</div>
-    <div class="tip">
-      {{
-        s.delivering
-          ? '提交后由商家审核，同意后款项原路退回。'
-          : '提交后由商家审核；同意后款项原路退回，这个订单的兑换码 / 链接随之失效。'
-      }}
-    </div>
+    <div class="title">{{ s.service ? '申请售后' : '申请退款' }}</div>
+    <div class="tip">{{ s.tip }}</div>
     <van-radio-group v-model="s.reason">
       <van-cell-group inset>
-        <van-cell v-for="r in REFUND_REASONS" :key="r" :title="r" clickable @click="s.reason = r">
+        <van-cell v-for="r in s.service ? SERVICE_REFUND_REASONS : REFUND_REASONS" :key="r" :title="r" clickable @click="s.reason = r">
           <template #right-icon><van-radio :name="r" /></template>
         </van-cell>
       </van-cell-group>
@@ -62,7 +57,7 @@ function onShowChange(v) {
         autosize
         :maxlength="needNote ? 50 : 30"
         show-word-limit
-        :placeholder="needNote ? '请写一下退款原因（必填）' : '补充说明（选填）'"
+        :placeholder="needNote ? '请写一下' + reasonLabel + '（必填）' : '补充说明（选填）'"
       />
     </van-cell-group>
     <div class="actions">
@@ -85,7 +80,7 @@ function onShowChange(v) {
   margin: 8px 16px 12px;
   font-size: 12px;
   line-height: 1.6;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 .note {
   margin-top: 10px;

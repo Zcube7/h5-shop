@@ -30,7 +30,8 @@ export async function loginFromQuery() {
   url.searchParams.delete('as')
   try {
     const home = await loginAs(as)
-    url.hash = `#${home}`
+    const hall = useAuthStore().role === 'booster' && /^#\/b\/hall(?:[/?]|$)/.test(url.hash)
+    if (!hall) url.hash = `#${home}`
   } catch {
     /* 登录失败就照常进登录页 */
   }
@@ -38,7 +39,7 @@ export async function loginFromQuery() {
 }
 
 /** 等待时长的颜色：待派单 / 待接单 / 待确认 超过 30 分钟标黄，超过 2 小时标红 */
-const WATCHED = ['dispatching', 'assigned', 'confirming']
+const WATCHED = ['dispatching', 'assigned', 'awaitingStart', 'confirming']
 export function waitLevel(status, ms) {
   if (!WATCHED.includes(status)) return ''
   if (ms >= 2 * 3600_000) return 'danger'

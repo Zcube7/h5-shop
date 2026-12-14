@@ -63,7 +63,7 @@ img {
   margin: 0 auto;
 }
 
-/* 三个 Tab 页：各自是一个滚动容器，高度 = 屏幕 - 底部栏 */
+/* 各个 Tab 页独立滚动，高度 = 屏幕 - 底部栏 */
 .tab-page {
   height: calc(100vh - var(--tabbar-h) - env(safe-area-inset-bottom));
   height: calc(100dvh - var(--tabbar-h) - env(safe-area-inset-bottom));

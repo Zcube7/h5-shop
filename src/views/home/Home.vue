@@ -1,9 +1,10 @@
 <script setup>
-import { computed, onActivated, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import WaterfallList from '@/components/WaterfallList.vue'
 import { useKeepScroll } from '@/composables/useKeepScroll'
-import { getBanners, getGoodsFeed } from '@/api/goods'
+import { useCatalogRefresh } from '@/composables/useCatalogRefresh'
+import { getBanners, getCategories, getGoodsFeed } from '@/api/goods'
 import { useShopStore } from '@/stores/shop'
 
 defineOptions({ name: 'Home' }) // keep-alive 按名字缓存
@@ -14,22 +15,20 @@ const scrollEl = ref(null)
 useKeepScroll(scrollEl)
 
 const banners = ref([])
+const categories = ref([])
+const catalogKey = computed(() => categories.value.map((c) => c.id).join(','))
 const bannersLoaded = ref(false)
 // Banner 列表变了（后台改过）就重建轮播
 const bannerKey = computed(() => banners.value.map((b) => b.id).join(','))
 
 // 店名、公告、Banner 都可能在后台改过：每次回到首页都重新拿一次
 async function loadTop() {
-  const [list] = await Promise.all([getBanners().catch(() => null), shop.fetch()])
+  const [list, modes] = await Promise.all([getBanners().catch(() => null), getCategories().catch(() => null), shop.fetch()])
   if (list) banners.value = list
+  if (modes) categories.value = modes
   bannersLoaded.value = true
 }
-let firstShow = true
-onMounted(loadTop)
-onActivated(() => {
-  if (firstShow) firstShow = false
-  else loadTop()
-})
+useCatalogRefresh(loadTop)
 
 function openBanner(b) {
   if (b.link?.type === 'goods') router.push(`/goods/${b.link.id}`)
@@ -42,8 +41,8 @@ const fetchFeed = (page) => getGoodsFeed({ page, size: 10 }, { silent: true })
 <template>
   <div ref="scrollEl" class="tab-page home">
     <header class="home-header">
-      <span class="logo">{{ shop.info.shopName }}</span>
-      <span class="slogan">虚拟好物 · 付款秒发货</span>
+      <span class="logo">三角洲行动</span>
+      <span class="slogan">{{ shop.info.shopName }} · 陪玩服务</span>
     </header>
 
     <div v-if="!bannersLoaded || banners.length" class="banner-wrap">
@@ -55,32 +54,49 @@ const fetchFeed = (page) => getGoodsFeed({ page, size: 10 }, { silent: true })
       <div v-else class="banner banner-skeleton" />
     </div>
 
-    <van-notice-bar v-if="shop.info.notice" class="notice" left-icon="volume-o" :text="shop.info.notice" />
+    <van-notice-bar v-if="shop.info.notice" class="notice" left-icon="volume-o" :text="shop.info.notice" :scrollable="false" wrapable />
 
-    <div class="section-title">为你推荐</div>
-    <WaterfallList :fetcher="fetchFeed" />
+    <div class="section-title">推荐服务</div>
+    <WaterfallList v-if="catalogKey" :fetcher="fetchFeed" :reset-key="catalogKey" />
+    <van-empty v-else-if="bannersLoaded" description="暂无开放的玩法" />
   </div>
 </template>
 
 <style scoped>
 .home-header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  padding: 12px 16px 4px;
+  padding: 14px 14px 12px;
   background: linear-gradient(180deg, #fff1eb, var(--page-bg));
 }
 .logo {
+  flex: none;
   font-size: 20px;
-  font-weight: 700;
-  color: var(--brand);
+  font-weight: 800;
+  letter-spacing: .04em;
+  color: #192e32;
+}
+.logo::before {
+  display: inline-block;
+  content: '';
+  width: 5px;
+  height: 15px;
+  margin: 0 12px 0 3px;
+  transform: skew(-18deg);
+  background: var(--brand);
+  box-shadow: 7px 0 #ffac75;
 }
 .slogan {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: 12px;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 .banner-wrap {
-  padding: 8px 12px 0;
+  padding: 0 12px;
 }
 .banner {
   overflow: hidden;
@@ -96,6 +112,8 @@ const fetchFeed = (page) => getGoodsFeed({ page, size: 10 }, { silent: true })
 .notice {
   margin: 8px 12px 0;
   border-radius: var(--radius);
+  font-size: 12px;
+  line-height: 18px;
 }
 .banner-skeleton {
   background: #e9e9ec;
