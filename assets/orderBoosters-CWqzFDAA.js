@@ -1,0 +1,1 @@
+function e(e){return e?.preferredBoosters??(e?.preferredBooster?[e.preferredBooster]:[])}function t(t){return e(t).map(e=>e.name).join(`、`)}export{e as n,t};
