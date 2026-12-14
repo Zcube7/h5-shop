@@ -1,0 +1,1 @@
+function e(e){let t={游戏区服:`PC 国服`,游戏昵称:`演示玩家`,当前段位:`钻石`,想学的内容:`团队协作和对局复盘`,游戏账号:`demo_player`,游戏密码:`demo_only`,"QQ / 微信":`微信 demo_player`,"游戏 UID":`100000001`};return(e||[]).map(e=>Object.hasOwn(t,e.label)?t[e.label]:e.required?`演示`:``)}export{e as t};

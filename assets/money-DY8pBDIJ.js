@@ -1,0 +1,1 @@
+function e(e){let t=String(e??``).trim(),n=/^(\d+)(?:\.(\d{0,2}))?$/.exec(t);if(!n)return null;let r=Number(n[1])*100+Number((n[2]||``).padEnd(2,`0`));return Number.isSafeInteger(r)?r:null}function t(e){let t=Number(e);if(!Number.isInteger(t))return``;let n=t<0?`-`:``,r=Math.abs(t);return`${n}${Math.floor(r/100)}.${String(r%100).padStart(2,`0`)}`}export{e as n,t};
