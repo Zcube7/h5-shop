@@ -1,0 +1,1 @@
+import{B as e}from"./transport-C4jFGKqz.js";var t=0;function n(){let{name:n=`unknown`}=e()?.type||{};return`${n}-${++t}`}export{n as t};
