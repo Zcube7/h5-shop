@@ -1,0 +1,1 @@
+import{r as e}from"./request-NaeP_ETz.js";import{t}from"./writeClipboard-BEwi4UCI.js";async function n(n,r=`已复制`){e(await t(n)?r:`复制失败，请长按手动复制`)}export{n as t};

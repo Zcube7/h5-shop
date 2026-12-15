@@ -1,0 +1,1 @@
+import{V as e}from"./transport-Dcqgc2R8.js";var t=0;function n(){let{name:n=`unknown`}=e()?.type||{};return`${n}-${++t}`}export{n as t};
