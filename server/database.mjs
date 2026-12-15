@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { buildCatalog, DEFAULT_SETTINGS, normalizeRealGoods } from '../src/mock/seed.js'
 import { mediaRepository } from './media.mjs'
 import { orderRepository } from './orders.mjs'
+import { appendAudit } from './audit.mjs'
 import { DAY } from '../src/mock/util.js'
 
 export const project = fileURLToPath(new URL('../', import.meta.url))
@@ -24,7 +25,7 @@ export function externalDir(path) {
 const json = JSON.stringify
 const readDoc = row => JSON.parse(row.doc)
 const present = (field, value) => value === undefined ? {} : { [field]: value }
-const version = 1
+const version = 2
 
 export function openDatabase(path = dataDir()) {
   const root = externalDir(path)
@@ -135,9 +136,8 @@ export function openDatabase(path = dataDir()) {
     }
   }
 
-  function audit(action, target = null, outcome = 200) {
-    sql.prepare('INSERT INTO audit_logs(at,actor,action,target,outcome) VALUES(?,?,?,?,?)')
-      .run(Date.now(), actor, action, target, outcome)
+  function audit(action, target = null, outcome = 200, error) {
+    appendAudit(sql, { actor, action, target, outcome, error })
   }
   try {
     transaction(() => {
@@ -154,9 +154,12 @@ export function openDatabase(path = dataDir()) {
         }
         save('goods', goods)
         save('settings', { ...DEFAULT_SETTINGS, contact: '', notice: '陪玩服务由客服在平台外收款。请勿填写游戏密码。' })
-        sql.exec('PRAGMA user_version=1')
-        audit('store.initialized')
       }
+      if (current < 2) {
+        sql.exec(readFileSync(new URL('audit-v2.sql', import.meta.url), 'utf8'))
+        sql.exec('PRAGMA user_version=2')
+      }
+      if (current === 0) audit('store.initialized')
     })
   } catch (error) { sql.close(); throw error }
   return {

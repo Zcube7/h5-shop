@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline'
 import { homedir } from 'node:os'
 import { ApiError } from '../src/api/errors.js'
 import { createApi } from './api.mjs'
+import { valid } from './auth.mjs'
 import { dataDir, project } from './database.mjs'
 import { shopHandler, startServer } from './index.mjs'
 import { prepareTrial } from './trial-data.mjs'
@@ -43,7 +44,7 @@ function openCloudflare(port, onReady, onExit) {
   return () => child.kill()
 }
 
-export async function startTrial({ sourceRoot = dataDir(), root = join(local, 'h5-shop-trial'),
+export async function startTrial({ sourceRoot = dataDir(), root = join(local, 'h5-shop-trial'), initialPasswords,
   port = 4198, connect = openCloudflare, lifetime = trialLifetime, boosters = process.env.SHOP_TRIAL_BOOSTERS } = {}) {
   if (!existsSync(join(project, 'dist-local', 'admin.html'))) throw new Error('请先运行 npm run build:local')
   const accounts = prepareTrial({ sourceRoot, root, boosters })
@@ -51,7 +52,18 @@ export async function startTrial({ sourceRoot = dataDir(), root = join(local, 'h
   const nonce = secret()
   const app = await startServer({ root, port, panel })
   const { db } = app
-  const initial = new Map(db.load('staff').map(s => [s.username, s.passwordHash]))
+  const staff = db.load('staff')
+  const initial = new Map(staff.map(s => [s.username, s.passwordHash]))
+  // 仅本机进程交接时可传入旧控制台仍在展示的临时密码。普通重启不恢复任何密码。
+  if (!accounts.length && initialPasswords instanceof Map) {
+    for (const { username, name, role, status, mustChangePassword, passwordHash } of staff) {
+      const password = initialPasswords.get(username)
+      if (status === 'active' && mustChangePassword && password && valid(password, passwordHash)) {
+        accounts.push({ username, name, role, password })
+      }
+    }
+    initialPasswords.clear()
+  }
   const url = app.origin + '/_trial'
 
   function stop(round, message) {

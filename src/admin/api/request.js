@@ -31,7 +31,9 @@ export async function request(method, path, data, { silent = false, restoring = 
       }
       throw err
     }
-    if (!silent) ElMessage.error(err?.message || '请求失败')
+    // 登录与改密表单会持续显示等待时间，避免再弹相同的错误。
+    const inline = REAL_BACKEND && err?.code === 429 && (path === '/login' || path === '/me/password')
+    if (!silent && !inline) ElMessage.error(err?.message || '请求失败')
     throw err
   }
 }

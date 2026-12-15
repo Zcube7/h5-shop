@@ -10,6 +10,7 @@ import { staffRoutes } from '../src/mock/staff.js'
 import { fail, makeRandStr } from '../src/mock/util.js'
 import { workRoutes } from '../src/mock/work.js'
 import { createAuth } from './auth.mjs'
+import { auditRoutes } from './audit.mjs'
 import { digest } from './media.mjs'
 
 const guest = new Set([
@@ -30,7 +31,7 @@ export function createApi(db) {
   const auth = createAuth(db, ctx, employees['GET /admin/me'])
   const routes = {
     ...shopRoutes(ctx, svc), ...adminRoutes(ctx, svc), ...employees, ...workRoutes(ctx, svc),
-    ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx), ...auth.routes,
+    ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx), ...auth.routes, ...auditRoutes(db),
   }
 
   function canReadReport(cookies, id, url) {
@@ -102,13 +103,13 @@ export function createApi(db) {
     const staff = path.startsWith('/admin/')
     const realm = staff ? 'staff' : 'buyer'
     const record = write || path.endsWith('/export')
-    const target = data.orderId || data.id || data.boosterId
+    const target = Object.hasOwn(auth.routes, action) || path === '/admin/audit/unlock' ? null : data.orderId || data.id || data.boosterId
     const targetId = typeof target === 'string' && /^[\w-]{1,64}$/.test(target) ? target : null
     let actor = 'guest'
     try {
       return db.transaction(() => {
         const subject = auth.lookup(realm, cookies)
-        if (subject) actor = realm + ':' + subject.id
+        if (subject && !['/auth/login', '/admin/login', '/auth/register', '/auth/recover'].includes(path)) actor = realm + ':' + subject.id
         db.identify(actor)
         if (!guest.has(action)) {
           if (!subject) fail(401, '请先登录')
@@ -121,14 +122,15 @@ export function createApi(db) {
         const result = isOrder ? mutateOrder(path, data, meta, actor, key, run) : run()
         if (record) {
           const label = path === '/admin/booster/partner/respond' ? (data.accept ? 'partner.accept' : 'partner.reject') : action
-          db.audit(label, targetId || result?.id || null)
+          const target = path === '/admin/audit/unlock' ? result.target : targetId || result?.id || null
+          db.audit(label, target)
         }
         return { data: result ?? null, cookie: meta.cookie }
       }, record)
     } catch (error) {
       if (record) db.transaction(() => {
         db.identify(actor)
-        db.audit(action, targetId, error instanceof ApiError ? error.code : 500)
+        db.audit(action, targetId, error instanceof ApiError ? error.code : 500, error)
       })
       throw error
     }

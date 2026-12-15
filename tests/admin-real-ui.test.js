@@ -75,6 +75,8 @@ describe('后台真实账号', () => {
     auth.set({ ...me, mustChangePassword: true })
     const forced = await renderPage(Password)
     expect(forced).toContain('首次登录，请修改密码')
+    expect(forced).toContain('第一栏请填刚才登录员工账号时用的临时密码')
+    expect(forced).toContain('邀请码只用于进入内测页面')
     expect(forced).toContain('退出登录')
     expect(forced).not.toContain('取消')
     auth.set(me)

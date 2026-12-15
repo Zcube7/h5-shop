@@ -26,7 +26,7 @@ export const useAuthStore = defineStore('auth', {
     username: saved?.username || '',
   }),
   getters: {
-    loggedIn: (s) => REAL_BACKEND ? !!s.id && !!s.role : !!s.token,
+    loggedIn: (s) => REAL_BACKEND ? !!s.id && ['admin', 'cs', 'booster'].includes(s.role) : !!s.token,
   },
   actions: {
     set({ id, token, role, name, username, mustChangePassword }) {

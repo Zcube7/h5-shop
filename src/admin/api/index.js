@@ -13,6 +13,11 @@ export const authApi = {
   setStatus: (data) => post('/me/status', data),
 }
 
+export const auditApi = {
+  list: (query) => get('/audit', query, { silent: true }),
+  unlock: ({ realm, username, version }) => post('/audit/unlock', { realm, username, version }),
+}
+
 // ===== 陪玩服务：派单台、打手工作台、员工 =====
 export const workApi = {
   release: (orderId, size, expectedAmount, version) => post('/orders/release', { orderId, size, expectedAmount, version }),

@@ -21,6 +21,7 @@ const demo = USE_MOCK && !REAL_BACKEND
 const setupRequired = ref(false)
 const checking = ref(REAL_BACKEND && !auth.loggedIn)
 const failed = ref(false)
+const rateLimit = ref('')
 const form = reactive({
   username: demo && !hallLink.value ? 'admin' : '', password: demo && !hallLink.value ? 'admin123' : '',
   name: '', confirmPassword: '',
@@ -54,6 +55,7 @@ onMounted(() => { if (checking.value) checkSetup() })
 async function submit() {
   if (loading.value || checking.value || failed.value) return
   loading.value = true
+  rateLimit.value = ''
   try {
     if (!(await formRef.value.validate().catch(() => false))) return
     const r = setupRequired.value ? await authApi.setup(form) : await authApi.login(form.username, form.password)
@@ -62,6 +64,7 @@ async function submit() {
     const target = hallLink.value && r.role !== 'booster' ? homeOf(r.role) : redirect.value || homeOf(r.role)
     router.replace(auth.mustChangePassword ? { name: 'password', query: { redirect: target } } : target)
   } catch (err) {
+    if (err?.code === 429) rateLimit.value = err.message
     if (setupRequired.value && err?.code === 409) {
       form.password = form.confirmPassword = ''
       await checkSetup()
@@ -105,7 +108,7 @@ const ROLE_TAG = { admin: 'danger', cs: 'primary', booster: 'success' }
           <el-input v-model.trim="form.name" maxlength="8" placeholder="管理员姓名" autocomplete="name" />
         </el-form-item>
         <el-form-item prop="username">
-          <el-input v-model.trim="form.username" :placeholder="setupRequired ? '管理员账号（小写字母、数字或下划线）' : '账号'" :prefix-icon="User" autocomplete="username" />
+          <el-input v-model.trim="form.username" @input="rateLimit = ''" :placeholder="setupRequired ? '管理员账号（小写字母、数字或下划线）' : '账号'" :prefix-icon="User" autocomplete="username" />
         </el-form-item>
         <el-form-item prop="password">
           <el-input
@@ -120,6 +123,7 @@ const ROLE_TAG = { admin: 'danger', cs: 'primary', booster: 'success' }
         <el-form-item v-if="setupRequired" prop="confirmPassword">
           <el-input v-model="form.confirmPassword" type="password" show-password placeholder="再次输入密码" :prefix-icon="Lock" autocomplete="new-password" />
         </el-form-item>
+        <p v-if="rateLimit" class="limit-note" role="alert">{{ rateLimit }}</p>
         <el-button type="primary" size="large" class="btn" :loading="loading" native-type="submit">{{ setupRequired ? '创建管理员并登录' : '登录' }}</el-button>
       </el-form>
       <div v-if="demo" class="demo">
@@ -138,6 +142,7 @@ const ROLE_TAG = { admin: 'danger', cs: 'primary', booster: 'success' }
 </template>
 
 <style scoped>
+.limit-note { color: #b54708; font-size: 14px; line-height: 1.5; }
 .login {
   display: flex;
   align-items: center;

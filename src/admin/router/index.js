@@ -27,6 +27,7 @@ const routes = [
       { path: 'users', name: 'users', component: () => import('../views/users/UserList.vue'), meta: { title: '用户', menu: '/users' } },
       { path: 'categories', name: 'categories', component: () => import('../views/Categories.vue'), meta: { title: '分类', menu: '/categories' } },
       { path: 'banners', name: 'banners', component: () => import('../views/Banners.vue'), meta: { title: 'Banner', menu: '/banners' } },
+      ...(REAL_BACKEND ? [{ path: 'audit', name: 'audit', component: () => import('../views/Audit.vue'), meta: { title: '登录与操作日志', menu: '/audit', adminOnly: true } }] : []),
       { path: 'settings', name: 'settings', component: () => import('../views/Settings.vue'), meta: { title: '店铺设置', menu: '/settings' } },
     ],
   },

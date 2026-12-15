@@ -153,6 +153,7 @@ async function onCommand(cmd) {
   top: 0;
   width: var(--admin-aside-w);
   height: 100vh;
+  overflow-y: auto;
   background: #fff;
   border-right: 1px solid #e5e6eb;
 }

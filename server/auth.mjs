@@ -1,8 +1,10 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { ApiError } from '../src/api/errors.js'
 import { DEFAULT_PROFILE } from '../src/mock/demo.js'
 import { makeStaff, SESSION_MS } from '../src/mock/staff.js'
 import { fail, textLen, trimStr } from '../src/mock/util.js'
 import { digest } from './media.mjs'
+import { checkCredential } from './audit.mjs'
 
 const randomHex = n => randomBytes(n).toString('hex')
 const normalize = value => trimStr(value).toLowerCase()
@@ -17,7 +19,7 @@ export function hashPassword(password) {
   return ['scrypt-v1', salt, derive(password, salt).toString('hex')].join('$')
 }
 
-function valid(password, encoded) {
+export function valid(password, encoded) {
   if (typeof password !== 'string' || password.length > 128) return false
   const [format, salt, hash] = (encoded || '').split('$')
   // 账号不存在时也做相同工作。
@@ -53,16 +55,6 @@ export function createAuth(db, ctx, meView) {
   const { sql } = db
   ctx.hashPassword = hashPassword
   ctx.revokeStaff = id => revoke(db, 'staff', id)
-  const failures = []
-  function check(key, test) {
-    const now = Date.now()
-    while (failures[0]?.at <= now - 600000) failures.shift()
-    if (failures.length >= 60 || failures.filter(f => f.key === key).length >= 6) fail(429, '尝试次数太多，请稍后再试')
-    if (!test()) {
-      failures.push({ at: now, key: key.slice(0, 50) })
-      fail(400, '账号或验证信息错误')
-    }
-  }
 
   function lookup(realm, cookies) {
     const token = cookies['shop_' + realm]
@@ -115,14 +107,20 @@ export function createAuth(db, ctx, meView) {
     'POST /admin/login': (d, m) => {
       const username = normalize(d.username)
       const st = db.load('staff').find(s => s.username === username)
-      check('staff:' + username, () => valid(d.password, st?.passwordHash))
-      if (st.status !== 'active') fail(403, '账号已停用，请联系管理员')
+      checkCredential(sql, 'staff', st, username, () => valid(d.password, st?.passwordHash),
+        st?.passwordHash ? '员工登录密码错误' : '尚未开通员工登录')
+      if (st.status !== 'active') {
+        const error = new ApiError(403, '账号已停用，请联系管理员')
+        error.attempt = { realm: 'staff', subject: st.id, reason: '员工账号已停用' }
+        throw error
+      }
       return signIn(st, m)
     },
     'POST /admin/logout': logout,
     'POST /admin/me/password': (d, m) => {
       const st = m.me
-      check('staff:' + st.username, () => valid(d.oldPassword, st.passwordHash))
+      checkCredential(sql, 'staff', st, st.username, () => valid(d.oldPassword, st.passwordHash),
+        st.mustChangePassword ? '首次改密时临时密码错误' : '员工原密码错误')
       if (d.oldPassword === d.newPassword) fail(400, '新密码不能与原密码相同')
       st.passwordHash = hashPassword(d.newPassword)
       st.mustChangePassword = false
@@ -146,14 +144,14 @@ export function createAuth(db, ctx, meView) {
     },
     'POST /auth/login': (d, m) => {
       const row = userRow(d.username)
-      check('buyer:' + normalize(d.username), () => valid(d.password, row?.password_hash))
+      checkCredential(sql, 'buyer', row, normalize(d.username), () => valid(d.password, row?.password_hash), '买家登录密码错误')
       session(m, row.id)
       return fields(JSON.parse(row.doc))
     },
     'POST /auth/logout': logout,
     'POST /auth/password': (d, m) => {
       const row = byId(m.userId)
-      check('buyer:' + row.username, () => valid(d.oldPassword, row.password_hash))
+      checkCredential(sql, 'buyer', row, row.username, () => valid(d.oldPassword, row.password_hash), '买家原密码错误')
       confirm(d.newPassword, d.confirmPassword)
       if (d.oldPassword === d.newPassword) fail(400, '新密码不能与原密码相同')
       sql.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(d.newPassword), row.id)
@@ -163,7 +161,7 @@ export function createAuth(db, ctx, meView) {
     },
     'POST /auth/recovery-code': (d, m) => {
       const row = byId(m.userId)
-      check('buyer:' + row.username, () => valid(d.password, row.password_hash))
+      checkCredential(sql, 'buyer', row, row.username, () => valid(d.password, row.password_hash), '更换恢复码时密码错误')
       const recoveryCode = randomHex(16)
       sql.prepare('UPDATE users SET recovery_hash=? WHERE id=?').run(digest(recoveryCode), row.id)
       return { recoveryCode }
@@ -171,8 +169,8 @@ export function createAuth(db, ctx, meView) {
     'POST /auth/recover': (d, m) => {
       const row = userRow(d.username)
       const code = normalize(d.recoveryCode)
-      check('recover:' + normalize(d.username), () => row && /^[0-9a-f]{32}$/.test(code)
-        && timingSafeEqual(Buffer.from(row.recovery_hash), Buffer.from(digest(code))))
+      checkCredential(sql, 'recover', row, normalize(d.username), () => row && /^[0-9a-f]{32}$/.test(code)
+        && timingSafeEqual(Buffer.from(row.recovery_hash), Buffer.from(digest(code))), '恢复码错误或已失效')
       confirm(d.newPassword, d.confirmPassword)
       const recoveryCode = randomHex(16)
       sql.prepare('UPDATE users SET password_hash=?,recovery_hash=? WHERE id=?')
