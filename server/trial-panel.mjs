@@ -24,13 +24,14 @@ export function trialPanel({ origin, code, expiresAt, accounts = [], localOrigin
   const remote = ready ? origin.replace(/\/$/, '') : ''
   const local = /^http:\/\/127\.0\.0\.1:\d{1,5}\/?$/.test(localOrigin)
     ? localOrigin.replace(/\/$/, '') : 'http://127.0.0.1:4198'
-  const expiry = Number.isFinite(expiresAt) ? beijing(expiresAt) : '待确定'
+  const expiry = expiresAt === null ? '本轮不设截止时间，隧道关闭后链接失效。'
+    : Number.isFinite(expiresAt) ? '截止时间 ' + beijing(expiresAt) + '（北京时间）' : '截止时间待确定'
   const invitation = ready ? [
     '陪玩商城内测',
     '商城 ' + remote + '/',
     '后台 ' + remote + '/admin.html',
     '访问码 ' + code,
-    '截止时间 ' + expiry + '（北京时间）',
+    expiry,
     '请只用测试资料，勿填真实联系方式或常用密码。',
   ].join('\n') : ''
 
@@ -119,7 +120,7 @@ export function trialPanel({ origin, code, expiresAt, accounts = [], localOrigin
           ${ready ? `<p>选中下方文字复制给受邀人，员工密码请另行单独交付。</p>
           <textarea aria-label="可转发的内测邀请" readonly rows="8" spellcheck="false">${escapeText(invitation)}</textarea>` : running ?
           `<p>外网地址尚未就绪，可先使用下方本机入口。</p>
-          <p>截止时间 ${escapeText(expiry)}（北京时间）</p>` :
+          <p>${escapeText(expiry)}</p>` :
           '<p>外网访问已关闭。重新开启内测后，请复制新的邀请信息。</p>'}
         </section>
         <section>

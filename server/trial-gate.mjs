@@ -34,12 +34,15 @@ export function sendHtml(res, html, status = 200) {
 
 // 每轮都使用新的邀请凭证。个人业务账号和通行凭证分开验证，任何一个都不能充当另一个。
 export function createGate({ code, expiresAt }) {
-  if (typeof code !== 'string' || !code || !Number.isFinite(expiresAt)) throw new Error('内测访问参数不完整')
-  const passes = new Set()
+  if (typeof code !== 'string' || !code || (expiresAt !== null && !Number.isFinite(expiresAt))) {
+    throw new Error('内测访问参数不完整')
+  }
+  // 邀请在本轮内持续可用，单台设备的通行凭证单独过期。
+  const passes = new Map()
   let closed = false
   let failures = []
   function checkOpen() {
-    if (closed || Date.now() >= expiresAt) throw new ApiError(403, '本轮内测已结束')
+    if (closed || (expiresAt !== null && Date.now() >= expiresAt)) throw new ApiError(403, '本轮内测已结束')
   }
   async function authorize(req, res, url) {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive')
@@ -65,16 +68,22 @@ export function createGate({ code, expiresAt }) {
         return sendHtml(res, invitePage('邀请码不正确，请核对本轮邀请码。'), 403)
       }
       const pass = randomBytes(32).toString('hex')
-      if (passes.size >= 500) passes.delete(passes.values().next().value)
-      passes.add(digest(pass))
-      const ttl = Math.ceil((expiresAt - Date.now()) / 1000)
+      const issuedAt = Date.now()
+      const until = Math.min(expiresAt ?? Infinity, issuedAt + 7 * 86_400_000)
+      if (passes.size >= 500) passes.delete(passes.keys().next().value)
+      passes.set(digest(pass), until)
+      const ttl = Math.ceil((until - issuedAt) / 1000)
       res.setHeader('Set-Cookie', passName + '=' + pass + '; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=' + ttl)
       res.writeHead(303, { Location: path })
       res.end()
       return false
     }
     const cookie = (req.headers.cookie || '').split(/;\s*/).find(p => p.startsWith(passName + '='))
-    if (cookie && passes.has(digest(cookie.slice(passName.length + 1)))) return true
+    if (cookie) {
+      const id = digest(cookie.slice(passName.length + 1))
+      if (passes.get(id) > Date.now()) return true
+      passes.delete(id)
+    }
     if (entry && ['GET', 'HEAD'].includes(req.method)) return sendHtml(res, invitePage())
     throw new ApiError(403, '请先打开商城或后台首页输入本轮邀请码')
   }

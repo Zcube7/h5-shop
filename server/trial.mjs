@@ -14,7 +14,6 @@ import { prepareTrial } from './trial-data.mjs'
 import { createGate, form, secret, sendHtml } from './trial-gate.mjs'
 import { trialPanel } from './trial-panel.mjs'
 
-const trialLifetime = 24 * 60 * 60 * 1000
 const local = join(process.env.LOCALAPPDATA || homedir(), 'Zcube7')
 const portable = join(local, 'tools', 'cloudflared.exe')
 const binary = () => process.env.SHOP_CLOUDFLARED || (existsSync(portable) ? portable : 'cloudflared')
@@ -45,7 +44,11 @@ function openCloudflare(port, onReady, onExit) {
 }
 
 export async function startTrial({ sourceRoot = dataDir(), root = join(local, 'h5-shop-trial'), initialPasswords,
-  port = 4198, connect = openCloudflare, lifetime = trialLifetime, boosters = process.env.SHOP_TRIAL_BOOSTERS } = {}) {
+  port = 4198, connect = openCloudflare, lifetime = null, boosters = process.env.SHOP_TRIAL_BOOSTERS } = {}) {
+  // null 表示由店主手动停止。拒绝会被 Node 的定时器截断或溢出的时长。
+  if (lifetime !== null && (!Number.isSafeInteger(lifetime) || lifetime < 1 || lifetime > 2_147_483_647)) {
+    throw new Error('内测时长必须是有效的正整数毫秒数或 null')
+  }
   if (!existsSync(join(project, 'dist-local', 'admin.html'))) throw new Error('请先运行 npm run build:local')
   const accounts = prepareTrial({ sourceRoot, root, boosters })
   let current = null, status = '暂未开启公网访问', closing = false
@@ -83,7 +86,7 @@ export async function startTrial({ sourceRoot = dataDir(), root = join(local, 'h
     if (current || closing) throw new ApiError(409, '内测已在运行或正在关闭')
     // 即便启动脚本参数错误，也必须确认库标记。只有内测库允许被转发。
     if (!db.sql.prepare('SELECT 1 FROM trial_info WHERE version=1').get()) throw new Error('缺少独立内测库标识')
-    const round = { code: secret(), expiresAt: Date.now() + lifetime, origin: '' }
+    const round = { code: secret(), expiresAt: lifetime === null ? null : Date.now() + lifetime, origin: '' }
     current = round
     status = '正在建立外网连接，请稍后刷新本页'
     round.gate = createGate(round)
@@ -96,7 +99,9 @@ export async function startTrial({ sourceRoot = dataDir(), root = join(local, 'h
       })
       if (current !== round) return
       round.timeout = setTimeout(() => end('连接超时，可重新开启内测'), 90000)
-      round.expiry = setTimeout(() => end('本轮内测到期，外网访问已关闭'), lifetime)
+      if (round.expiresAt !== null) {
+        round.expiry = setTimeout(() => end('本轮内测到期，外网访问已关闭'), Math.max(1, round.expiresAt - Date.now()))
+      }
       round.disconnect = connect(round.listener.address().port, origin => {
         if (current !== round) return
         if (origin.match(originPattern)?.[0] !== origin) return end('内测域名不符合要求')

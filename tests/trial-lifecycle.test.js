@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -45,6 +45,7 @@ afterEach(async () => {
     await shop?.close()
     expect(spawn).not.toHaveBeenCalled()
   } finally {
+    vi.useRealTimers()
     vi.restoreAllMocks()
     trial = shop = null
     if (dir && dirname(realpathSync(dir)) === temp && /^h5shop-round-[a-zA-Z0-9]{6}$/.test(basename(dir))) {
@@ -107,6 +108,50 @@ const buyer = username => {
   const password = randomUUID()
   return { username, password, confirmPassword: password }
 }
+
+it('默认不设截止时间，经过原先的 24 小时后邀请仍可用，店主仍可手动停止', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  await launch()
+  const first = await panel()
+  expect(first.invite).toContain('不设截止时间')
+  expect(first.text).not.toMatch(/\d{4}[-年/]\d{1,2}[-月/]\d{1,2}/)
+  vi.advanceTimersByTime(24 * 60 * 60 * 1000 + 1)
+  expect(connections[0].disconnect).not.toHaveBeenCalled()
+  expect((await panel()).invite).toBe(first.invite)
+  expect((await action('stop', first.nonce)).status).toBe(303)
+  expect(connections[0].disconnect).toHaveBeenCalledOnce()
+  expect((await panel()).invite).toBe('')
+}, 30_000)
+
+it('非法限时时长在建库和启动隧道前就被拒绝', async () => {
+  for (const lifetime of [-1, 0, 1.5, 2_147_483_648, NaN, Infinity, '60000']) {
+    await expect(startTrial({ ...options, lifetime })).rejects.toThrow(/内测时长/)
+  }
+  expect(existsSync(options.root)).toBe(false)
+  expect(connections).toHaveLength(0)
+})
+
+it('显式限时后按北京时间显示截止时间，到期断开，重开使用新的计时和访问码', async () => {
+  vi.useFakeTimers({ now: Date.UTC(2026, 11, 15, 0, 0), toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  options.lifetime = 60_000
+  await launch()
+  const first = await panel()
+  expect(first.invite).toContain('2026-12-15 08:01:00')
+  expect(first.invite).toContain('北京时间')
+  expect(first.invite).not.toContain('不设截止时间')
+  vi.advanceTimersByTime(options.lifetime - 1)
+  expect(connections[0].disconnect).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(1)
+  expect(connections[0].disconnect).toHaveBeenCalledOnce()
+  const expired = await panel()
+  expect(expired.invite).toBe('')
+  expect(expired.text).toContain('action="/_trial/start"')
+  expect((await action('start', expired.nonce)).status).toBe(303)
+  const next = await panel()
+  expect(next.invite).toContain('2026-12-15 08:02:00')
+  expect(next.code).not.toBe(first.code)
+  expect(connections[1].disconnect).not.toHaveBeenCalled()
+}, 30_000)
 
 it('控制台核对 nonce，停止后可重新开启，旧连接的退出事件不影响新一轮', async () => {
   await launch()

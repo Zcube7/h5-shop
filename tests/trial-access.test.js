@@ -16,19 +16,19 @@ const code = 'trial-code_12345'
 const product = '/api/goods/detail?id=secret-01'
 const formType = 'application/x-www-form-urlencoded'
 const temp = realpathSync(tmpdir())
-let root, db, gate, server, expiresAt
+const week = 7 * 24 * 60 * 60 * 1000
+let root, db, gate, server
 
-beforeEach(async () => {
+async function listen(expiresAt) {
   root = mkdtempSync(join(temp, 'h5shop-trial-'))
   db = openDatabase(root)
-  expiresAt = Date.now() + 60_000
   gate = createGate({ code, expiresAt })
   server = createServer(shopHandler(createApi(db), () => origin, { gate }))
   await new Promise((resolve, reject) => {
     server.once('error', reject)
     server.listen(0, loopback, resolve)
   })
-})
+}
 
 afterEach(async () => {
   vi.restoreAllMocks()
@@ -90,7 +90,53 @@ async function enter(path = '/') {
   return pass
 }
 
+it('必须明确指定截止时间或传入 null，遗漏和非法参数不能意外开启长期访问', () => {
+  expect(() => createGate({ code })).toThrow()
+  for (const expiresAt of [undefined, NaN, Infinity, false, '']) {
+    expect(() => createGate({ code, expiresAt })).toThrow()
+  }
+  expect(() => createGate({ code: '', expiresAt: null })).toThrow()
+})
+
+it('长期内测仍须输入邀请码，七天后旧通行证失效，原邀请码可重新进入直到手动关闭', async () => {
+  const now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  await listen(null)
+  expect((await send(product)).status).toBe(403)
+  expect((await send('/', { body: 'code=wrong' })).status).toBe(403)
+  const response = await send('/', { body: validForm })
+  expect(response.status).toBe(303)
+  const cookie = secureCookie(response, 'shop_trial')
+  expect(response.headers['set-cookie'][0]).toMatch(/;\s*Max-Age=604800(?:;|$)/)
+  clock.mockReturnValue(now + week - 1)
+  expect((await send(product, { cookie })).status).toBe(200)
+  clock.mockReturnValue(now + week)
+  // 即使浏览器强行带回到期 Cookie，服务端也不再承认它。
+  expect((await send(product, { cookie })).status).toBe(403)
+  expect((await send('/', { cookie })).text).toContain('name="code"')
+  const renewed = await enter('/admin.html')
+  expect(renewed).not.toBe(cookie)
+  expect((await send(product, { cookie: renewed })).status).toBe(200)
+  expect((await send(product, { cookie })).status).toBe(403)
+  gate.close()
+  expect((await send(product, { cookie: renewed })).status).toBe(403)
+  expect((await send('/', { body: validForm })).status).toBe(403)
+})
+
 describe('邀请内测访问（本机模拟隧道）', () => {
+  let expiresAt
+  beforeEach(async () => {
+    expiresAt = Date.now() + 60_000
+    await listen(expiresAt)
+  })
+
+  it('限时内测将通行证有效期限制在本轮剩余时间内', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(expiresAt - 5000)
+    const response = await send('/', { body: validForm })
+    expect(response.status).toBe(303)
+    expect(response.headers['set-cookie'][0]).toMatch(/;\s*Max-Age=5(?:;|$)/)
+  })
+
   it.each(['/', '/admin.html'])('%s 未通行只显示邀请页，正确表单通行后可以读取商品', async (path) => {
     const page = await send(path)
     expect(page.status).toBe(200)
