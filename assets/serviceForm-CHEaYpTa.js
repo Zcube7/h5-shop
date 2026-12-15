@@ -1,0 +1,1 @@
+function e(e){let t=(e?.label||``).normalize(`NFKC`).replace(/[\s/、_-]/g,``);return!!t&&!/账[户号]|帐[户号]|密[码碼]|口令|昵称|微信|QQ|联系|组队码|队伍码|游戏(?:内)?ID|^ID$|password|account|teamcode|gameid|wechat|contact/i.test(t)}export{e as t};
