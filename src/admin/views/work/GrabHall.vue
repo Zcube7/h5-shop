@@ -111,8 +111,8 @@ async function act(order, mode) {
       confirmButtonText: cancel ? '确认撤回' : '确认报名', cancelButtonText: '取消', customClass: 'hall-confirm',
     }).then(() => true).catch(() => false)
     if (!ok) return
-    if (cancel) await boosterApi.withdrawApplication(order.id)
-    else await boosterApi.apply(order.id, mode, mode === 'pair' ? pair.id : undefined)
+    if (cancel) await boosterApi.withdrawApplication(order.id, order.version)
+    else await boosterApi.apply(order.id, mode, mode === 'pair' ? pair.id : undefined, order.version)
     ElMessage.success(cancel ? '报名已撤回' : '报名成功，等待客服派单')
   } catch { /* 请求层已提示 */ }
   finally {

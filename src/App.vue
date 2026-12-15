@@ -1,12 +1,44 @@
 <script setup>
-import { watchEffect } from 'vue'
-import { useRoute } from 'vue-router'
+import { onUnmounted, watch, watchEffect } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import RefundReasonSheet from '@/components/RefundReasonSheet.vue'
 import { useShopStore } from '@/stores/shop'
+import { useUserStore } from '@/stores/user'
+import { REAL_BACKEND } from '@/config'
+import { loginFor, requiresBuyer } from '@/router/buyer'
 
 const route = useRoute()
+const router = useRouter()
+const user = useUserStore()
 const shop = useShopStore()
 shop.fetch()
+
+if (REAL_BACKEND) {
+  // Cookie 在同源标签页之间共享，只发送「重新检查」信号，不广播用户资料。
+  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('h5shop-buyer') : null
+  function syncSession() {
+    if (!document.hidden) user.checkSession().catch(() => {})
+  }
+  function expire() {
+    if (user.account && route.name === 'GoodsDetail') {
+      const query = { ...route.query, book: '1' }
+      router.replace(loginFor(router.resolve({ path: route.path, query }).fullPath))
+    }
+    user.setAccount(null)
+  }
+  watch(() => user.account?.id, (id, previous) => {
+    channel?.postMessage('refresh')
+    if (previous && requiresBuyer(route)) router.replace(id ? '/mine' : loginFor(route.fullPath))
+  })
+  channel?.addEventListener('message', syncSession)
+  document.addEventListener('visibilitychange', syncSession)
+  window.addEventListener('buyer-session-expired', expire)
+  onUnmounted(() => {
+    channel?.close()
+    document.removeEventListener('visibilitychange', syncSession)
+    window.removeEventListener('buyer-session-expired', expire)
+  })
+}
 
 // 页面标题：「当前页 - 店名」，店名在后台「设置」里改
 watchEffect(() => {
@@ -22,7 +54,8 @@ const CACHED = ['Home', 'Category', 'BoosterList']
 <template>
   <div class="app-shell">
     <router-view v-slot="{ Component, route: r }">
-      <keep-alive :include="CACHED">
+      <component v-if="r.name === 'BuyerLogin'" :is="Component" />
+      <keep-alive v-else :key="user.revision" :include="CACHED">
         <component :is="Component" :key="r.meta.tabbar ? r.name : r.path" />
       </keep-alive>
     </router-view>

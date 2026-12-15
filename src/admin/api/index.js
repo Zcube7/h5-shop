@@ -2,9 +2,12 @@
 import { get, post } from './request'
 
 export const authApi = {
+  setupStatus: () => get('/setup'),
+  setup: ({ username, name, password, confirmPassword }) => post('/setup', { username, name, password, confirmPassword }),
   login: (username, password) => post('/login', { username, password }),
   logout: () => post('/logout', {}, { silent: true }),
-  me: () => get('/me'),
+  me: (opts) => get('/me', undefined, opts),
+  changePassword: (oldPassword, newPassword) => post('/me/password', { oldPassword, newPassword }),
   saveProfile: (data) => post('/me/profile', data),
   /** 打手：接单中 / 休息 */
   setStatus: (data) => post('/me/status', data),
@@ -12,18 +15,18 @@ export const authApi = {
 
 // ===== 陪玩服务：派单台、打手工作台、员工 =====
 export const workApi = {
-  release: (orderId, size, expectedAmount) => post('/orders/release', { orderId, size, expectedAmount }),
-  start: (orderId, expectedAssignment) => post('/orders/start', { orderId, expectedAssignment }),
-  setHallSize: (orderId, size) => post('/orders/hall-size', { orderId, size }),
+  release: (orderId, size, expectedAmount, version) => post('/orders/release', { orderId, size, expectedAmount, version }),
+  start: (orderId, expectedAssignment, version) => post('/orders/start', { orderId, expectedAssignment, version }),
+  setHallSize: (orderId, size, version) => post('/orders/hall-size', { orderId, size, version }),
   /** 客服派单台 { counts, columns, boosters }；mine = 只看我负责的 */
   csBoard: (mine) => get('/workbench/cs', { mine }, { silent: true }),
   /** 派单 / 改派 */
-  dispatch: (orderId, boosterIds, note, expectedAssignment) => post('/orders/dispatch', { orderId, boosterIds, note, expectedAssignment }),
-  withdraw: (orderId, reason) => post('/orders/withdraw', { orderId, reason }),
-  confirm: (orderId) => post('/orders/confirm', { orderId }),
-  rejectReport: (orderId, reason) => post('/orders/reject-report', { orderId, reason }),
+  dispatch: (orderId, boosterIds, note, expectedAssignment, version) => post('/orders/dispatch', { orderId, boosterIds, note, expectedAssignment, version }),
+  withdraw: (orderId, reason, version) => post('/orders/withdraw', { orderId, reason, version }),
+  confirm: (orderId, version) => post('/orders/confirm', { orderId, version }),
+  rejectReport: (orderId, reason, version) => post('/orders/reject-report', { orderId, reason, version }),
   /** 管理员改订单类型和分成比例 */
-  split: (orderId, orderType, ratio) => post('/orders/split', { orderId, orderType, ratio }),
+  split: (orderId, orderType, ratio, version) => post('/orders/split', { orderId, orderType, ratio, version }),
 }
 
 export const partnerApi = {
@@ -36,23 +39,24 @@ export const partnerApi = {
 
 export const boosterApi = {
   hall: (orderId) => get('/booster/hall', { orderId }, { silent: true }),
-  apply: (orderId, mode, partnerId) => post('/booster/hall/apply', { orderId, mode, partnerId }),
-  withdrawApplication: (orderId) => post('/booster/hall/withdraw', { orderId }),
+  apply: (orderId, mode, partnerId, version) => post('/booster/hall/apply', { orderId, mode, partnerId, version }),
+  withdrawApplication: (orderId, version) => post('/booster/hall/withdraw', { orderId, version }),
   workbench: () => get('/booster/workbench', undefined, { silent: true }),
   /** month：'YYYY-MM' */
   orders: (month) => get('/booster/orders', { month }),
   detail: (id) => get('/booster/order', { id }),
-  accept: (orderId) => post('/booster/accept', { orderId }),
-  decline: (orderId, reason) => post('/booster/decline', { orderId, reason }),
+  accept: (orderId, version) => post('/booster/accept', { orderId, version }),
+  decline: (orderId, reason, version) => post('/booster/decline', { orderId, reason, version }),
   /** images：data URL 数组 */
-  report: (orderId, text, images) => post('/booster/report', { orderId, text, images }),
-  giveUp: (orderId, reason) => post('/booster/give-up', { orderId, reason }),
+  report: (orderId, text, images, version) => post('/booster/report', { orderId, text, images, version }),
+  giveUp: (orderId, reason, version) => post('/booster/give-up', { orderId, reason, version }),
 }
 
 export const staffApi = {
   /** 管理员拿到全部员工 + 近 30 天业绩；客服只拿到启用的打手 */
   list: () => get('/staff/list'),
   games: () => get('/games'),
+  save: (data) => post('/staff/save', data),
   saveBooster: (profile) => post('/staff/booster', profile),
   setPassword: (id, password) => post('/staff/reset-password', { id, password }),
   setStatus: (id, status) => post('/staff/status', { id, status }),
@@ -104,13 +108,14 @@ export const ordersApi = {
   list: (q) => get('/orders/list', q),
   counts: () => get('/orders/counts', undefined, { silent: true }),
   detail: (id) => get('/orders/detail', { id }),
+  teamCode: (orderId, teamCode, version) => post('/orders/team-code', { orderId, teamCode, version }),
   export: (q) => get('/orders/export', q),
-  cancel: (orderId, reason) => post('/orders/cancel', { orderId, reason }),
+  cancel: (orderId, reason, version) => post('/orders/cancel', { orderId, reason, version }),
   /** groups：[{ fields: [{ label, value }] }]；fromStock = true 时从卡密库存发 */
-  deliver: (orderId, payload) => post('/orders/deliver', { orderId, ...payload }),
-  refund: (orderId, reason) => post('/orders/refund', { orderId, reason }),
-  review: (orderId, approve, reason) => post('/orders/review', { orderId, approve, reason }),
-  remark: (orderId, remark) => post('/orders/remark', { orderId, remark }),
+  deliver: (orderId, payload, version) => post('/orders/deliver', { orderId, ...payload, version }),
+  refund: (orderId, reason, version) => post('/orders/refund', { orderId, reason, version }),
+  review: (orderId, approve, reason, version) => post('/orders/review', { orderId, approve, reason, version }),
+  remark: (orderId, remark, version) => post('/orders/remark', { orderId, remark, version }),
 }
 
 export const familiesApi = {

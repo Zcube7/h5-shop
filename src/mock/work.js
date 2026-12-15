@@ -17,6 +17,7 @@ const BOOSTER = ['booster']
 export const WORK_ROUTE_ROLES = {
   'GET /admin/workbench/cs': STAFF,
   'POST /admin/orders/release': STAFF,
+  'POST /admin/orders/team-code': STAFF,
   'POST /admin/orders/start': STAFF,
   'POST /admin/orders/dispatch': STAFF,
   'POST /admin/orders/withdraw': STAFF,
@@ -70,6 +71,7 @@ export function workRoutes(ctx, svc) {
         return {
           id: s.id,
           name: s.name,
+          ...(ctx.real && { hasLogin: !!s.passwordHash }),
           partner: partners.get(s.id) || null,
           rank,
           ...(avatar && { avatar }),
@@ -114,6 +116,9 @@ export function workRoutes(ctx, svc) {
     },
 
     'POST /admin/orders/release': (d, meta) => staffDetail(svc.release(d.orderId, meta.me, d).id, meta.me),
+    ...(ctx.real && {
+      'POST /admin/orders/team-code': (d, meta) => staffDetail(svc.updateTeamCode(null, d, meta.me).id, meta.me),
+    }),
     'POST /admin/orders/start': (d, meta) => staffDetail(svc.start(d.orderId, meta.me, d).id, meta.me),
     'POST /admin/orders/dispatch': (d, meta) => staffDetail(svc.dispatch(d.orderId, meta.me, d).id, meta.me),
     'POST /admin/orders/withdraw': ({ orderId, reason }, meta) => staffDetail(svc.withdraw(orderId, meta.me, reason).id, meta.me),
@@ -139,7 +144,7 @@ export function workRoutes(ctx, svc) {
       for (const k of BOOSTER_ACTIVE_STATUSES) tabs[k].sort((a, b) => wait(a) - wait(b))
       tabs.completed.sort((a, b) => b.deliveredAt - a.deliveredAt)
       return {
-        me: { ...boosterInfo(me), maxActive: me.maxActive, active: mine.filter(isBoosterActive).length },
+        me: { ...boosterInfo(me), ...(ctx.real && { hasLogin: !!me.passwordHash }), maxActive: me.maxActive, active: mine.filter(isBoosterActive).length },
         month: { done: month.done, income: month.income },
         tabs: Object.fromEntries(Object.entries(tabs).map(([k, list]) => [k, list.map((o) => boosterOrderView(o, c))])),
         serverNow: t,

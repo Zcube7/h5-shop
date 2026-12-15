@@ -54,7 +54,7 @@ export function buyerFamily(ctx, user) {
 
   // 绑定长期权益，不要求此刻空闲。实际下单仍校验打手是否可接单。
   const games = new Map(ctx.load('categories').map((c) => [c.id, c.label || c.name]))
-  result.candidates = [...staff.values()].filter((s) => isActive(s) && !fixed.has(s.id)).map((s) => ({
+  result.candidates = [...staff.values()].filter((s) => isActive(s) && (!ctx.real || s.passwordHash) && !fixed.has(s.id)).map((s) => ({
     ...member(s.id, staff, true), inFamily: existing.has(s.id),
     games: s.games.map((id) => games.get(id)).filter(Boolean),
   })).sort((a, b) => boosterRankOrder(a.rank) - boosterRankOrder(b.rank))

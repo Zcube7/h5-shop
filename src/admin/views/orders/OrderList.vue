@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ChatLineSquare, Download, Search } from '@element-plus/icons-vue'
+import { REAL_BACKEND } from '@/config'
 import { ADMIN_ORDER_TABS } from '@/constants/order'
 import { formatOrderOption } from '@/utils/format'
 import { preferredBoosterNames } from '@/utils/orderBoosters'
@@ -12,9 +13,10 @@ import UserCell from '../../components/UserCell.vue'
 import VipTag from '../../components/VipTag.vue'
 import { useAdminStore } from '../../stores/admin'
 import { saveText } from '../../utils/file'
-import { dateTime, yuan } from '../../utils/fmt'
+import { date, dateTime, dayStart, yuan } from '../../utils/fmt'
 
 const DAY = 24 * 3600 * 1000
+const tabs = REAL_BACKEND ? ADMIN_ORDER_TABS.filter((t) => !['pending', 'delivering'].includes(t.key)) : ADMIN_ORDER_TABS
 const TODO_TABS = new Set(['dispatching', 'awaitingStart', 'delivering', 'refunding'])
 
 const route = useRoute()
@@ -34,19 +36,19 @@ const exporting = ref(false)
 
 const shortcuts = [
   { text: '今天', value: () => [today(), today()] },
-  { text: '近 7 天', value: () => [today() - 6 * DAY, today()] },
-  { text: '近 30 天', value: () => [today() - 29 * DAY, today()] },
+  { text: '近 7 天', value: () => [today(6), today()] },
+  { text: '近 30 天', value: () => [today(29), today()] },
 ]
-function today() {
-  const d = new Date()
-  d.setHours(0, 0, 0, 0)
+function today(daysAgo = 0) {
+  const d = new Date(date(Date.now()) + 'T00:00:00')
+  d.setDate(d.getDate() - daysAgo)
   return d.getTime()
 }
 
 /** 当前筛选条件（日期选到天，结束日包含当天） */
 function filters() {
   const [from, to] = q.range || []
-  return { status: q.status, keyword: q.keyword, buyer: q.buyer, from: from || '', to: to ? Number(to) + DAY - 1 : '' }
+  return { status: q.status, keyword: q.keyword, buyer: q.buyer, from: dayStart(from), to: to ? dayStart(to) + DAY - 1 : '' }
 }
 
 let revision = 0
@@ -81,7 +83,7 @@ watch(
   () => route.query.status,
   (s) => {
     if (!s) return
-    q.status = ADMIN_ORDER_TABS.some((t) => t.key === s) ? String(s) : 'all'
+    q.status = tabs.some((t) => t.key === s) ? String(s) : 'all'
     Object.assign(q, { keyword: '', buyer: '', range: null })
     router.replace({ query: {} })
     search()
@@ -91,16 +93,28 @@ watch(
 function onStorage(event) {
   if (event.key === 'h5shop:orders') load()
 }
+let timer = 0
+function refresh() {
+  if (!document.hidden && !loading.value) load()
+}
 onMounted(() => {
+  if (REAL_BACKEND) {
+    window.addEventListener('focus', refresh)
+    timer = window.setInterval(refresh, 15_000)
+  }
   window.addEventListener('storage', onStorage)
   if (route.query.status) {
-    q.status = ADMIN_ORDER_TABS.some((t) => t.key === route.query.status) ? String(route.query.status) : 'all'
+    q.status = tabs.some((t) => t.key === route.query.status) ? String(route.query.status) : 'all'
     Object.assign(q, { keyword: '', buyer: '', range: null, page: 1 })
     router.replace({ query: {} })
   }
   load()
 })
-onBeforeUnmount(() => window.removeEventListener('storage', onStorage))
+onBeforeUnmount(() => {
+  window.removeEventListener('storage', onStorage)
+  window.removeEventListener('focus', refresh)
+  window.clearInterval(timer)
+})
 
 // 抽屉里处理了订单：刷新列表和数量
 watch(
@@ -125,7 +139,7 @@ async function exportCsv() {
 <template>
   <div class="panel">
     <el-tabs v-model="q.status" class="tabs" @tab-change="search">
-      <el-tab-pane v-for="t in ADMIN_ORDER_TABS" :key="t.key" :name="t.key">
+      <el-tab-pane v-for="t in tabs" :key="t.key" :name="t.key">
         <template #label>
           <span>{{ t.title }}</span>
           <span v-if="counts[t.key] !== undefined" class="count" :class="{ todo: isTodo(t.key) && counts[t.key] > 0 }">{{ counts[t.key] }}</span>
@@ -221,7 +235,7 @@ async function exportCsv() {
           <div v-if="row.status === 'refunding'" class="muted small ellipsis" :title="row.refundReason">{{ row.refundReason }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="下单时间" width="150">
+      <el-table-column :label="REAL_BACKEND ? '下单时间（北京）' : '下单时间'" width="150">
         <template #default="{ row }">{{ dateTime(row.createdAt) }}</template>
       </el-table-column>
       <el-table-column label="" width="86" align="right">

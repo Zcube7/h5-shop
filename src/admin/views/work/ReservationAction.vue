@@ -36,7 +36,7 @@ function review() {
 }
 
 // 派单台会刷新报名人数。仅当核对的订单、金额或操作变化时要求重新确认。
-watch([() => props.order.id, () => props.order.amount, action, () => JSON.stringify(assignment.value)], () => {
+watch([() => props.order.id, () => props.order.amount, () => props.order.version, action, () => JSON.stringify(assignment.value)], () => {
   if (!open.value || busy.value) return
   open.value = false
   ElMessage.info('订单已变化，请重新核对')
@@ -45,12 +45,12 @@ watch([() => props.order.id, () => props.order.amount, action, () => JSON.string
 async function submit() {
   if (!canSubmit.value) return
   busy.value = true
-  const { id, amount } = props.order
+  const { id, amount, version } = props.order
   const release = releasing.value
   try {
     const updated = release
-      ? await workApi.release(id, size.value, amount)
-      : await workApi.start(id, snapshot.value)
+      ? await workApi.release(id, size.value, amount, version)
+      : await workApi.start(id, snapshot.value, version)
     open.value = false
     ElMessage.success(release ? '已开放报名，可在派单台选择打手' : '服务已开始')
     emit('done', updated)

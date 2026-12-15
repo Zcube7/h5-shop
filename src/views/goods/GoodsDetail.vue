@@ -5,12 +5,16 @@ import { showImagePreview } from 'vant'
 import ServiceSteps from '@/components/ServiceSteps.vue'
 import BookingSheet from '@/components/BookingSheet.vue'
 import { getGoodsDetail } from '@/api/goods'
+import { useUserStore } from '@/stores/user'
+import { loginFor } from '@/router/buyer'
+import { useLiveRefresh } from '@/composables/useLiveRefresh'
 import { useContact } from '@/composables/useContact'
 import { formatPrice, formatSales } from '@/utils/format'
 import { goBack } from '@/utils/nav'
 
 const route = useRoute()
 const router = useRouter()
+const user = useUserStore()
 const { showContact } = useContact()
 
 const goods = ref(null)
@@ -19,13 +23,13 @@ const current = ref(0)
 
 const sheet = ref(null)
 let revision = 0
-async function loadGoods() {
+async function loadGoods(silent = false) {
   const request = ++revision
   try {
-    const item = await getGoodsDetail(route.params.id)
+    const item = await getGoodsDetail(route.params.id, { silent })
     if (request === revision) goods.value = item
-  } catch {
-    if (request === revision) goods.value = null
+  } catch (err) {
+    if (request === revision && (!silent || err?.code === 404)) goods.value = null
   } finally {
     loading.value = false
   }
@@ -44,6 +48,7 @@ onMounted(async () => {
   }
 })
 onUnmounted(() => window.removeEventListener('storage', refresh))
+useLiveRefresh(() => loadGoods(true))
 
 const manual = computed(() => goods.value?.deliverMode === 'manual')
 const service = computed(() => goods.value?.deliverMode === 'service')
@@ -61,6 +66,10 @@ function preview(i) {
   showImagePreview({ images, startPosition: i, closeable: !!poster, showIndex: !poster || images.length > 1 })
 }
 function buy() {
+  if (service.value && user.guest) {
+    const redirect = router.resolve({ path: route.path, query: { ...route.query, book: '1' } }).fullPath
+    return router.push(loginFor(redirect))
+  }
   if (service.value) sheet.value.open()
   else router.push({ path: '/order/confirm', query: { goodsId: goods.value.id } })
 }
@@ -160,7 +169,7 @@ function buy() {
         <van-action-bar-icon v-else icon="vip-card-o" text="VIP 权益" to="/mine/vip" />
         <van-action-bar-button type="danger" :text="blocked || (service ? '下单' : '立即购买')" :disabled="!!blocked" @click="buy" />
       </van-action-bar>
-      <BookingSheet v-if="service" ref="sheet" :goods="goods" :preferred-id="typeof route.query.booster === 'string' ? route.query.booster : ''" @refresh="loadGoods" />
+      <BookingSheet v-if="service && !user.guest" ref="sheet" :goods="goods" :preferred-id="typeof route.query.booster === 'string' ? route.query.booster : ''" @refresh="loadGoods" />
     </template>
 
     <van-loading v-else-if="loading" class="state" vertical>加载中...</van-loading>

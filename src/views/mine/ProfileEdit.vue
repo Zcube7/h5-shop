@@ -5,6 +5,8 @@ import { showToast } from 'vant'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { AVATAR_COLORS } from '@/constants/user'
 import { useUserStore } from '@/stores/user'
+import { REAL_BACKEND } from '@/config'
+import { compressImage } from '@/admin/utils/file'
 import { goBack } from '@/utils/nav'
 
 const router = useRouter()
@@ -13,6 +15,26 @@ const user = useUserStore()
 const form = reactive({ nickname: '', avatarColor: AVATAR_COLORS[0], phone: '', email: '', bio: '' })
 const ready = ref(false)
 const saving = ref(false)
+const avatar = ref(null)
+const upload = ref(null)
+const compressing = ref(false)
+
+async function pickAvatar(event) {
+  const file = event.target.files?.[0]
+  if (!file || saving.value || compressing.value) return
+  event.target.value = ''
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return showToast('请选择 JPG、PNG 或 WebP 图片')
+  compressing.value = true
+  try {
+    const { url } = await compressImage(file, { square: true, maxW: 320 })
+    if (url.length > 200_000) return showToast('头像压缩后仍过大，请换一张图片')
+    avatar.value = url
+  } catch (err) {
+    showToast(err.message || '图片读取失败')
+  } finally {
+    compressing.value = false
+  }
+}
 
 onMounted(async () => {
   const p = user.profile || (await user.fetch().catch(() => null))
@@ -28,9 +50,10 @@ const rules = {
 }
 
 async function onSubmit() {
+  if (saving.value || compressing.value) return
   saving.value = true
   try {
-    await user.update({ ...form })
+    await user.update({ ...form, ...(avatar.value !== null && { avatar: avatar.value }) })
     showToast('已保存')
     goBack(router, '/mine')
   } catch {
@@ -47,8 +70,16 @@ async function onSubmit() {
 
     <template v-if="ready">
       <div class="card avatar-card">
-        <UserAvatar :name="form.nickname" :color="form.avatarColor" :size="72" />
-        <div class="swatches">
+        <UserAvatar :name="form.nickname" :color="form.avatarColor" :size="72" :src="avatar ?? user.profile?.avatar" />
+        <template v-if="REAL_BACKEND">
+          <input ref="upload" type="file" hidden accept="image/png,image/jpeg,image/webp" @change="pickAvatar" />
+          <div class="avatar-actions">
+            <van-button size="small" round plain type="primary" :loading="compressing" :disabled="saving" @click="upload.click()">上传头像</van-button>
+            <van-button v-if="avatar ?? user.profile?.avatar" size="small" round :disabled="saving || compressing" @click="avatar = ''">恢复默认</van-button>
+          </div>
+          <div class="muted tip">支持 JPG、PNG、WebP，自动居中裁成正方形</div>
+        </template>
+        <div v-if="!(avatar ?? user.profile?.avatar)" class="swatches">
           <span
             v-for="c in AVATAR_COLORS"
             :key="c"
@@ -58,11 +89,12 @@ async function onSubmit() {
             @click="form.avatarColor = c"
           />
         </div>
-        <div class="muted tip">头像用昵称首字显示，点上面的颜色换底色</div>
+        <div v-if="!(avatar ?? user.profile?.avatar)" class="muted tip">头像用昵称首字显示，点上面的颜色换底色</div>
       </div>
 
       <van-form @submit="onSubmit">
         <van-cell-group inset>
+          <van-cell v-if="REAL_BACKEND" title="用户名" :value="user.account?.username" />
           <van-field v-model.trim="form.nickname" name="nickname" label="昵称" placeholder="1~12 个字" maxlength="12" :rules="rules.nickname" />
           <van-field v-model.trim="form.phone" name="phone" type="tel" label="手机号" placeholder="选填" maxlength="11" :rules="rules.phone" />
           <van-field v-model.trim="form.email" name="email" label="邮箱" placeholder="选填" :rules="rules.email" />
@@ -80,7 +112,7 @@ async function onSubmit() {
           <van-cell title="用户 ID" :value="user.profile?.id" />
         </van-cell-group>
         <div class="submit">
-          <van-button round block type="primary" native-type="submit" :loading="saving">保存</van-button>
+          <van-button round block type="primary" native-type="submit" :disabled="compressing" :loading="saving">保存</van-button>
         </div>
       </van-form>
     </template>
@@ -95,7 +127,7 @@ async function onSubmit() {
   align-items: center;
   padding: 20px 12px 14px;
 }
-.swatches {
+.avatar-actions, .swatches {
   display: flex;
   gap: 12px;
   margin-top: 14px;

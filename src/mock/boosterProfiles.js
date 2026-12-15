@@ -1,6 +1,6 @@
 import { ERR } from '../api/errors.js'
 import { BOOSTER_RANKS } from '../constants/staff.js'
-import { fail, textLen } from './util.js'
+import { fail, isImageData, isStoredImage, textLen } from './util.js'
 
 // 仅为六个演示编号提供虚构的展示资料。昵称、接单状态和专长均来自当前员工记录。
 const DEMO_PROFILES = {
@@ -29,6 +29,14 @@ function readText(value, label, max) {
   return text
 }
 
+export function readAvatar(avatar) {
+  if (typeof avatar !== 'string' || avatar.length > 200000 ||
+      (avatar && !isStoredImage(avatar) && !isImageData(avatar))) {
+    fail(ERR.BAD_REQUEST, '请上传体积合适的 JPG、PNG 或 WebP 头像')
+  }
+  return avatar
+}
+
 export function readBoosterInput(d, existing) {
   if (Object.keys(d).some((key) => !editable.has(key))) fail(ERR.FORBIDDEN, '仅可修改打手展示资料和接单信息')
   const current = existing ? boosterProfile(existing) : EMPTY_PROFILE
@@ -42,12 +50,8 @@ export function readBoosterInput(d, existing) {
   if (!['male', 'female', ''].includes(gender)) fail(ERR.BAD_REQUEST, '性别选项无效')
   if (rank !== '' && !BOOSTER_RANKS.includes(rank)) fail(ERR.BAD_REQUEST, '请选择有效的打手等级')
   if (typeof online !== 'boolean') fail(ERR.BAD_REQUEST, '接单状态无效')
-  if (typeof avatar !== 'string' || avatar.length > 200000 ||
-      (avatar && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(avatar))) {
-    fail(ERR.BAD_REQUEST, '请上传体积合适的 JPG、PNG 或 WebP 头像')
-  }
   const profile = {
-    avatar, gender, rank,
+    avatar: readAvatar(avatar), gender, rank,
     bio: readText(bio, '文字介绍', 200),
   }
   return { name: nickname, profile, online: existing?.status === 'disabled' ? false : online }

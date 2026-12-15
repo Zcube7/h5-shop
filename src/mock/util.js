@@ -21,6 +21,9 @@ export const textLen = (s) => Array.from(String(s ?? '')).length
 
 export const trimStr = (v) => String(v ?? '').trim()
 
+export const isStoredImage = (url) => /^\/api\/files\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(url)
+export const isImageData = (url) => /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(url)
+
 /** 把 v 当整数读；读不出来返回 NaN（调用方配合范围判断报错） */
 export function toInt(v) {
   if (v === '' || v === null || v === undefined || typeof v === 'boolean') return NaN

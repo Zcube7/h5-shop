@@ -111,6 +111,7 @@ const perksOf = (user) => ({ id: user.id, birthday: user.birthday || '', familyI
 
 /** 清掉某个员工的登录（keepToken 留着当前这个） */
 function dropSessions(ctx, staffId, keepToken = '') {
+  if (ctx.real) return ctx.revokeStaff(staffId)
   ctx.save(
     'adminSessions',
     ctx.load('adminSessions').filter((s) => s.staffId !== staffId || s.token === keepToken),
@@ -236,7 +237,7 @@ export function staffRoutes(ctx, svc) {
       if (!unchanged && ids.length > Math.max(fixed.length, limit)) {
         fail(ERR.BAD_REQUEST, limit ? `${VIP_NAMES[level]} 的小窝最多可选 ${limit} 名打手` : '普通用户暂不能添加小窝打手')
       }
-      const active = new Set(ctx.load('staff').filter((s) => s.role === ROLE.BOOSTER && s.status === 'active').map((s) => s.id))
+      const active = new Set(ctx.load('staff').filter((s) => s.role === ROLE.BOOSTER && s.status === 'active' && (!ctx.real || s.passwordHash)).map((s) => s.id))
       if (!unchanged && ids.slice(fixed.length).some((member) => !active.has(member))) fail(ERR.BAD_REQUEST, '小窝只能添加已启用的打手')
       Object.assign(user, { birthday, familyIds: ids })
       ctx.save('users', users)
@@ -259,6 +260,7 @@ export function staffRoutes(ctx, svc) {
         if (!isAdmin) {
           return {
             ...boosterInfo(st), role: st.role, status: st.status, gameNames, partner,
+            ...(ctx.real ? { hasLogin: !!st.passwordHash } : {}),
             maxActive: st.maxActive, active: p.active, done30: p.done,
           }
         }
@@ -299,9 +301,10 @@ export function staffRoutes(ctx, svc) {
       if (list.some((s) => s.username === username && s.id !== d.id)) fail(ERR.BAD_REQUEST, '这个账号已经有人用了')
       const name = trimStr(d.name)
       if (!name) fail(ERR.BAD_REQUEST, '请填写姓名')
-      if (textLen(name) > 8) fail(ERR.BAD_REQUEST, '姓名最多 8 个字')
+      const maxName = ctx.real && d.role === ROLE.BOOSTER ? 20 : 8
+      if (textLen(name) > maxName) fail(ERR.BAD_REQUEST, '姓名最多 ' + maxName + ' 个字')
       const role = d.role
-      if (!ROLE_TEXT[role]) fail(ERR.BAD_REQUEST, '请选择角色')
+      if (!ALL.includes(role)) fail(ERR.BAD_REQUEST, '请选择角色')
       const contact = trimStr(d.contact)
       if (textLen(contact) > 50) fail(ERR.BAD_REQUEST, '联系方式最多 50 个字')
       const maxActive = d.maxActive === undefined || d.maxActive === '' ? 3 : toInt(d.maxActive)
@@ -314,11 +317,21 @@ export function staffRoutes(ctx, svc) {
         if (st.role === 'admin' && role !== 'admin' && st.status === 'active' && activeAdmins(list).length <= 1) {
           fail(ERR.STATE, '至少要保留一个启用的管理员')
         }
+        if (ctx.real && role !== st.role) {
+          if (!st.passwordHash) fail(ERR.STATE, '请先开通员工登录')
+          dropSessions(ctx, st.id)
+          st.online = false
+        }
         Object.assign(st, { username, name, role, contact, games, maxActive })
       } else {
-        st = makeStaff({ id: nextId(list, 's'), username, name, role, contact, games, maxActive, createdAt: now() }, readPassword(d.password), ctx.randStr)
+        st = makeStaff({ id: nextId(list, 's'), username, name, role, contact, games, maxActive, createdAt: now() }, ctx.real ? null : readPassword(d.password), ctx.randStr)
+        if (ctx.real) {
+          st.passwordHash = ctx.hashPassword(d.password)
+          st.mustChangePassword = true
+        }
         list.push(st)
       }
+      if (ctx.real && role === ROLE.BOOSTER && !st.profile) st.profile = { gender: '', rank: '', bio: '', avatar: '' }
       ctx.save('staff', list)
       if (leaving) removeBooster(st.id, meta.me)
       return staffPublic(st)
@@ -347,7 +360,11 @@ export function staffRoutes(ctx, svc) {
     'POST /admin/staff/reset-password': ({ id, password }, meta) => {
       const list = ctx.load('staff')
       const st = findStaff(list, id)
-      setPassword(st, readPassword(password, '新密码'))
+      if (ctx.real) {
+        if (st.id === meta.me.id) fail(ERR.BAD_REQUEST, '请在个人设置中修改自己的密码')
+        st.passwordHash = ctx.hashPassword(password)
+        st.mustChangePassword = true
+      } else setPassword(st, readPassword(password, '新密码'))
       ctx.save('staff', list)
       dropSessions(ctx, st.id, st.id === meta.me.id ? meta.token : '')
       return true

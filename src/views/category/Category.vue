@@ -40,8 +40,8 @@ function select(cid) {
 // 地址里的分类不存在（被隐藏或删除）就退回第一个分类
 const pick = (cid) => (categories.value.some((c) => c.id === cid) ? cid : categories.value[0]?.id)
 
-async function loadCategories() {
-  const list = await getCategories().catch(() => null)
+async function loadCategories(silent = false) {
+  const list = await getCategories({ silent }).catch(() => null)
   if (list) categories.value = list
   loaded.value = true
   if (!categories.value.length) activeCid.value = ''
@@ -59,7 +59,7 @@ watch(
   },
 )
 
-const fetchFeed = (page) => getGoodsFeed({ categoryId: activeCid.value, page, size: 10 }, { silent: true })
+const fetchFeed = (page, size = 10) => getGoodsFeed({ categoryId: activeCid.value, page, size }, { silent: true })
 </script>
 
 <template>

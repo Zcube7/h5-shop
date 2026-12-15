@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
 import BoosterAvatar from '@/components/BoosterAvatar.vue'
 import { BOOSTER_RANKS } from '@/constants/staff'
+import { REAL_BACKEND } from '@/config'
 import { authApi, staffApi } from '../../api'
 import { compressImage } from '../../utils/file'
 
@@ -21,6 +22,7 @@ const loading = ref(false)
 const uploading = ref(false)
 const saving = ref(false)
 const disabled = current.status === 'disabled'
+const needsLogin = REAL_BACKEND && !props.selfEdit && (!current.id || current.hasLogin === false)
 const busy = computed(() => saving.value || uploading.value || loading.value)
 
 const form = reactive({
@@ -30,7 +32,7 @@ const form = reactive({
   bio: current.bio || '',
   avatar: current.avatar || '',
   games: [...(current.games || [])],
-  online: current.online ?? true,
+  online: needsLogin ? false : current.online ?? true,
 })
 const rules = {
   name: [{ required: true, whitespace: true, message: '请填写打手昵称', trigger: 'blur' }],
@@ -149,12 +151,13 @@ async function save() {
       </el-form-item>
       <div class="availability">
         <div>
-          <b>{{ disabled ? '账号已停用' : form.online ? '接单中' : '休息中' }}</b>
+          <b>{{ disabled ? '账号已停用' : needsLogin ? '未开通登录' : form.online ? '接单中' : '休息中' }}</b>
           <p v-if="disabled">保存资料不会启用账号。</p>
+          <p v-else-if="needsLogin">请管理员在员工列表中开通登录。打手首次登录修改临时密码后，可在工作台开启接单。</p>
           <p v-else>专区有在售服务时，买家可在「选人」查看资料。休息时不可预约。</p>
-          <p v-if="!current.id">如需登录打手工作台，请管理员在列表中开通登录。</p>
+          <p v-if="!REAL_BACKEND && !current.id">如需登录打手工作台，请管理员在列表中开通登录。</p>
         </div>
-        <el-switch v-model="form.online" :disabled="disabled" aria-label="接单中" />
+        <el-switch v-model="form.online" :disabled="disabled || needsLogin" aria-label="接单中" />
       </div>
     </el-form>
     <template #footer>

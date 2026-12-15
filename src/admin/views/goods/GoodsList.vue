@@ -1,4 +1,5 @@
 <script setup>
+import { REAL_BACKEND } from '@/config'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -29,7 +30,7 @@ const selected = ref([])
 async function load() {
   loading.value = true
   try {
-    const res = await goodsApi.list({ ...q })
+    const res = await goodsApi.list({ ...q, mode: REAL_BACKEND ? 'service' : q.mode })
     rows.value = res.list
     total.value = res.total
   } catch {
@@ -133,9 +134,9 @@ const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' :
       <el-select v-model="q.status" placeholder="全部状态" clearable style="width: 120px" @change="search">
         <el-option label="在售" value="on" />
         <el-option label="已下架" value="off" />
-        <el-option label="售罄" value="soldout" />
+        <el-option v-if="!REAL_BACKEND" label="售罄" value="soldout" />
       </el-select>
-      <el-select v-model="q.mode" placeholder="交付方式" clearable style="width: 120px" @change="search">
+      <el-select v-if="!REAL_BACKEND" v-model="q.mode" placeholder="交付方式" clearable style="width: 120px" @change="search">
         <el-option v-for="(t, k) in DELIVER_MODE_TEXT" :key="k" :label="t" :value="k" />
       </el-select>
       <el-button type="primary" plain @click="search">查询</el-button>
@@ -183,7 +184,7 @@ const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' :
           </template>
         </template>
       </el-table-column>
-      <el-table-column label="库存" prop="stock" width="80" sortable="custom">
+      <el-table-column v-if="!REAL_BACKEND" label="库存" prop="stock" width="80" sortable="custom">
         <template #default="{ row }">
           <span v-if="row.stock === null" class="muted">不限</span>
           <span v-else :class="['stock', stockClass(row)]">{{ row.stock === 0 ? '售罄' : int(row.stock) }}</span>
@@ -209,7 +210,7 @@ const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' :
           />
         </template>
       </el-table-column>
-      <el-table-column label="交付" width="90">
+      <el-table-column v-if="!REAL_BACKEND" label="交付" width="90">
         <template #default="{ row }">
           <el-tag size="small" :type="row.deliverMode === 'manual' ? 'warning' : row.deliverMode === 'fixed' ? 'success' : 'primary'" effect="plain">
             {{ DELIVER_MODE_TEXT[row.deliverMode] }}
@@ -225,7 +226,7 @@ const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' :
         <template #default="{ row }">
           <div class="ops">
             <el-button link type="primary" @click="router.push(`/goods/${row.id}/edit`)">编辑</el-button>
-            <el-button v-if="isAdmin && row.deliverMode === 'card'" link type="primary" @click="router.push(`/goods/${row.id}/cards`)">卡密</el-button>
+            <el-button v-if="!REAL_BACKEND && isAdmin && row.deliverMode === 'card'" link type="primary" @click="router.push(`/goods/${row.id}/cards`)">卡密</el-button>
             <el-button v-if="!isAdmin" link type="primary" @click="viewInShop(row.id)">预览</el-button>
             <el-dropdown v-else trigger="click" @command="(cmd) => onMore(cmd, row)">
               <el-button link type="primary">更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>

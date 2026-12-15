@@ -3,6 +3,8 @@
 import { computed, h, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, Search } from '@element-plus/icons-vue'
+import { REAL_BACKEND } from '@/config'
+import { businessFields, dispatchableStaff } from '../../utils/serviceFields'
 import { FORM_VISIBLE_TEXT } from '@/constants/order'
 import { boosterRankOrder } from '@/constants/staff'
 import { formatOrderOption } from '@/utils/format'
@@ -54,7 +56,7 @@ const unchanged = computed(() => redispatch.value && picked.value.length === cur
 const canSubmit = computed(() => !loading.value && !busy.value && chosen.value.length === picked.value.length && chosen.value.length > 0 && chosen.value.length <= 2 && !unchanged.value)
 
 const boosters = computed(() => {
-  const list = props.roster ?? staffList.value
+  const list = dispatchableStaff(props.roster ?? staffList.value)
   return list.map((s) => {
     const current = currentIds.value.includes(s.id)
     // 改派保留原打手时，这一单不重复占用接单名额。
@@ -178,7 +180,8 @@ async function submit() {
   if (!canSubmit.value) return
   busy.value = true
   try {
-    const orderId = props.order.id
+    const { id: orderId, version } = props.order
+    if (REAL_BACKEND && !Number.isSafeInteger(version)) return ElMessage.error('请刷新订单后再派单')
     const expected = assignment.value
     const boosterIds = chosen.value.map((b) => b.id)
     const warnings = chosen.value.map(warningFor).filter(Boolean)
@@ -189,7 +192,7 @@ async function submit() {
         .catch(() => false)
       if (!ok || !open.value || props.order?.id !== orderId) return
     }
-    const o = await workApi.dispatch(orderId, boosterIds, note.value.trim(), expected)
+    const o = await workApi.dispatch(orderId, boosterIds, note.value.trim(), expected, version)
     ElMessage.success(`已${redispatch.value ? '改派' : '派单'}给 ${boosterIds.length} 名打手`)
     open.value = false
     emit('done', o)
@@ -247,7 +250,7 @@ async function submit() {
           </div>
         </div>
         <div class="form-grid">
-          <div v-for="f in order.form" :key="f.label" class="fv">
+          <div v-for="f in businessFields(order.form)" :key="f.label" class="fv">
             <span class="k">{{ f.label }}</span>
             <span class="v">{{ f.visible === 'serving' ? '••••••（开始服务后打手可见）' : f.value || '—' }}</span>
             <el-tag v-if="f.visible !== 'booster'" size="small" type="info" effect="plain">{{ FORM_VISIBLE_TEXT[f.visible] }}</el-tag>

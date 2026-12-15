@@ -3,11 +3,12 @@
 // van-list 会自动找最近的可滚动父元素来判断「是否到底」。
 import { nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { USE_MOCK } from '@/config'
+import { refreshPages, useLiveRefresh } from '@/composables/useLiveRefresh'
 import { appendToColumns, createColumns, estimateCardHeight } from '@/utils/waterfall'
 import GoodsCard from './GoodsCard.vue'
 
 const props = defineProps({
-  /** (page: number) => Promise<{ list: any[], hasMore: boolean }> */
+  /** (page: number, size?: number) => Promise<{ list: any[], hasMore: boolean }> */
   fetcher: { type: Function, required: true },
   /** 变化时清空重来（比如切换分类） */
   resetKey: { type: [String, Number], default: '' },
@@ -32,20 +33,32 @@ const colWidth = () => {
   return w ? (w - GAP * 3) / 2 : 170
 }
 
+function renderItems(res, restart) {
+  // 只有一张海报时用整行预览，避免空着右栏。
+  if (restart) {
+    const single = !res.hasMore && res.list.length === 1 && res.list[0].poster
+    columns.value = createColumns(single ? 1 : 2)
+    empty.value = res.list.length === 0
+  }
+  const w = colWidth()
+  columns.value = appendToColumns(columns.value, res.list, (it) => estimateCardHeight(it, w, CARD_INFO_H))
+  finished.value = !res.hasMore
+}
+
+useLiveRefresh(async () => {
+  if (page === 1 || loading.value) return
+  const my = seq
+  const latest = await refreshPages(props.fetcher, page - 1).catch(() => null)
+  if (latest && my === seq) renderItems(latest, true)
+})
+
 async function onLoad() {
   const my = ++seq
   try {
     const res = await props.fetcher(page)
     if (my !== seq) return
-    // 只有一张海报时用整行预览，避免空着右栏。切换分类时 reset 会恢复双列。
-    if (page === 1 && !res.hasMore && res.list.length === 1 && res.list[0].poster) {
-      columns.value = createColumns(1)
-    }
-    const w = colWidth()
-    columns.value = appendToColumns(columns.value, res.list, (it) => estimateCardHeight(it, w, CARD_INFO_H))
-    empty.value = page === 1 && res.list.length === 0
+    renderItems(res, page === 1)
     page += 1
-    finished.value = !res.hasMore
   } catch {
     if (my === seq) error.value = true
   } finally {

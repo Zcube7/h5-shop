@@ -1,5 +1,14 @@
 // 后台展示用的格式化（金额一律是整数「分」）
+import { REAL_BACKEND } from '@/config'
 import { formatTime } from '@/utils/format'
+
+// 日期选择器按浏览器所在时区生成时间戳。真实版按所选日历日期的北京时间零点查询。
+export function dayStart(value) {
+  if (!value) return ''
+  if (!REAL_BACKEND) return Number(value)
+  const d = new Date(Number(value))
+  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), -8)
+}
 
 const yuanFmt = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const intFmt = new Intl.NumberFormat('zh-CN')

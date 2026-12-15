@@ -22,8 +22,8 @@ const bannersLoaded = ref(false)
 const bannerKey = computed(() => banners.value.map((b) => b.id).join(','))
 
 // 店名、公告、Banner 都可能在后台改过：每次回到首页都重新拿一次
-async function loadTop() {
-  const [list, modes] = await Promise.all([getBanners().catch(() => null), getCategories().catch(() => null), shop.fetch()])
+async function loadTop(silent = false) {
+  const [list, modes] = await Promise.all([getBanners({ silent }).catch(() => null), getCategories({ silent }).catch(() => null), shop.fetch()])
   if (list) banners.value = list
   if (modes) categories.value = modes
   bannersLoaded.value = true
@@ -35,7 +35,7 @@ function openBanner(b) {
   else if (b.link?.type === 'category') router.push({ path: '/category', query: { cid: b.link.id } })
 }
 
-const fetchFeed = (page) => getGoodsFeed({ page, size: 10 }, { silent: true })
+const fetchFeed = (page, size = 10) => getGoodsFeed({ page, size }, { silent: true })
 </script>
 
 <template>

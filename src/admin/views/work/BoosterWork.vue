@@ -5,6 +5,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Edit, Refresh } from '@element-plus/icons-vue'
 import BoosterAvatar from '@/components/BoosterAvatar.vue'
 import PartnerPanel from './PartnerPanel.vue'
+import { REAL_BACKEND } from '@/config'
+import { boosterFields } from '../../utils/serviceFields'
 import { formatOrderOption } from '@/utils/format'
 import BoosterEditor from '../staff/BoosterEditor.vue'
 import { authApi, boosterApi } from '../../api'
@@ -40,6 +42,10 @@ async function load() {
     if (request !== revision) return
     offset.value = d.serverNow - Date.now()
     tick.value = Date.now()
+    // 重新登录后直接显示手头的服务，轮询时不打断打手自己选中的标签。
+    if (!data.value && REAL_BACKEND) {
+      tab.value = ['assigned', 'serving', 'awaitingStart', 'confirming'].find(key => d.tabs[key]?.length) || 'assigned'
+    }
     data.value = d
     auth.name = d.me.name
     if (tab.value === 'income') loadIncome()
@@ -73,6 +79,7 @@ let timer = 0
 onMounted(() => {
   load()
   window.addEventListener('storage', onStorage)
+  window.addEventListener('focus', refreshOrders)
   timer = window.setInterval(() => {
     tick.value = Date.now()
     if (!document.hidden) refreshOrders()
@@ -81,6 +88,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.clearInterval(timer)
   window.removeEventListener('storage', onStorage)
+  window.removeEventListener('focus', refreshOrders)
 })
 
 function waitOf(o) {
@@ -88,7 +96,6 @@ function waitOf(o) {
   return now.value - (since ?? o.stateAt ?? o.dispatchedAt ?? now.value)
 }
 const waitingForPartner = (o) => o.teamSize === 2 && o.status === 'assigned' && o.acceptedByMe
-const visibleFields = (o) => o.form.filter((f) => f.visible === 'booster' || (f.visible === 'serving' && o.status === 'serving'))
 const teamHint = (o) => {
   if (o.paused) return ''
   if (waitingForPartner(o)) return '你已接单，等待队友接单'
@@ -144,19 +151,19 @@ async function reasonOf(title, message, placeholder) {
   }
 }
 
-const accept = (o) => run(o, () => boosterApi.accept(o.id), (updated) =>
+const accept = (o) => run(o, () => boosterApi.accept(o.id, o.version), (updated) =>
   waitingForPartner(updated) ? '已接单，等待队友接单' : '已接单，请等待客服开始服务')
 
 async function decline(o) {
   const message = o.teamSize === 2 ? '拒单后你和队友一起退出，整单退回客服重新派单。' : '拒单后订单退回客服重新派单。'
   const r = await reasonOf('拒单', message + '请填写原因，客服可见。', '比如：这个时间段有别的单了')
-  if (r !== null) run(o, () => boosterApi.decline(o.id, r), '已拒单')
+  if (r !== null) run(o, () => boosterApi.decline(o.id, r, o.version), '已拒单')
 }
 
 async function giveUp(o) {
   const message = o.teamSize === 2 ? '退单后整单退回客服，你和队友都不计收入。' : '退单后订单退回客服，这单不计收入。'
   const r = await reasonOf('退单', message + '请填写原因，客服可见。', '比如：临时有事无法继续')
-  if (r !== null) run(o, () => boosterApi.giveUp(o.id, r), '已退单')
+  if (r !== null) run(o, () => boosterApi.giveUp(o.id, r, o.version), '已退单')
 }
 
 // ---------- 报单 ----------
@@ -190,12 +197,15 @@ async function submitReport() {
   if (!text) return ElMessage.warning('请写完成说明')
   rep.busy = true
   try {
-    await boosterApi.report(rep.order.id, text, rep.images)
+    await boosterApi.report(rep.order.id, text, rep.images, rep.order.version)
     ElMessage.success('已报单，等待管理员审核')
     rep.open = false
     load()
-  } catch {
-    /* 已提示 */
+  } catch (err) {
+    if (err?.code === 409) {
+      rep.open = false
+      load()
+    }
   } finally {
     rep.busy = false
   }
@@ -328,12 +338,12 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
               <el-alert v-if="o.lastReject" type="error" :closable="false" show-icon :title="`报单被驳回：${o.lastReject.reason}`" class="c-alert" />
 
               <div class="c-form">
-                <div v-for="f in visibleFields(o)" :key="f.label" class="kv">
+                <div v-for="f in boosterFields(o)" :key="f.label" class="kv">
                   <span class="k">{{ f.label }}</span>
                   <span class="v" :class="{ secret: f.visible === 'serving' }">{{ f.value || '—' }}</span>
                   <el-button v-if="f.visible === 'serving' && f.value" link :icon="CopyDocument" title="复制" @click="copy(f.value)" />
                 </div>
-                <div v-if="o.hasSecret && ['assigned', 'awaitingStart'].includes(o.status)" class="kv muted small">客服开始服务后，可查看游戏账号和密码</div>
+                <div v-if="!REAL_BACKEND && o.hasSecret && ['assigned', 'awaitingStart'].includes(o.status)" class="kv muted small">客服开始服务后，可查看游戏账号和密码</div>
                 <div v-if="o.dispatchNote" class="kv"><span class="k">派单备注</span><span class="v note">{{ o.dispatchNote }}</span></div>
                 <div v-if="o.cs" class="kv"><span class="k">负责客服</span><span class="v">{{ o.cs.name }} <span class="muted">{{ o.cs.contact }}</span></span></div>
               </div>
@@ -415,7 +425,7 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
           </div>
           <template v-if="rep.images.length < 6">
             <button type="button" class="shot-add" @click="fileRef.click()">上传截图</button>
-            <button type="button" class="shot-add" @click="addDemoShot">加一张演示截图</button>
+            <button v-if="!REAL_BACKEND" type="button" class="shot-add" @click="addDemoShot">加一张演示截图</button>
           </template>
           <input ref="fileRef" type="file" accept="image/*" multiple hidden @change="onFiles" />
         </div>
@@ -434,6 +444,13 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
           <div class="kv"><span class="k">服务</span><span class="v">{{ det.order.goods.title }} × {{ det.order.quantity }} {{ det.order.goods.unit }}</span></div>
           <div v-if="det.order.goods.optionLabel" class="kv"><span class="k">价位</span><span class="v">{{ formatOrderOption(det.order.goods) }}</span></div>
           <div class="kv"><span class="k">状态</span><span class="v">{{ stageText(det.order) }}{{ det.order.paused && !det.order.completedAt ? '（暂停服务）' : '' }}</span></div>
+          <template v-if="REAL_BACKEND">
+            <div v-for="f in boosterFields(det.order)" :key="f.label" class="kv">
+              <span class="k">{{ f.label }}</span>
+              <span class="v" :class="{ secret: f.visible === 'serving' }">{{ f.value || '—' }}</span>
+              <el-button v-if="f.visible === 'serving' && f.value" link :icon="CopyDocument" title="复制" @click="copy(f.value)" />
+            </div>
+          </template>
           <template v-if="det.order.teamSize === 2">
             <div v-if="det.order.teammate" class="kv"><span class="k">固排</span><span class="v">{{ det.order.teammate }}</span></div>
             <div class="kv"><span class="k">接单进度</span><span class="v">{{ det.order.acceptedCount }}/2 人已接单 · {{ det.order.acceptedByMe ? '我已接单' : '我未接单' }}</span></div>

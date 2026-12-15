@@ -1,6 +1,6 @@
 // 不带界面的请求层，商城和后台共用：假数据模式直接调假后端，否则发 HTTP。
 // 出错一律抛 ApiError；怎么提示（Vant 的 toast 还是 Element Plus 的消息）由各自的 request.js 决定。
-import { API_BASE, USE_MOCK } from '@/config'
+import { API_BASE, REAL_BACKEND, USE_MOCK } from '@/config'
 import { ApiError, ERR } from './errors'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -18,19 +18,22 @@ async function callMock(method, path, data, { token, delay }) {
 }
 
 // 真后端约定：GET 参数走 query，POST 走 JSON body；返回 { code: 0, data, message }；
-// 后台接口带 Authorization: Bearer <token>
-async function callHttp(method, path, data, { token }) {
+// 本机版使用同源 HttpOnly 会话，内存联调演示沿用 Bearer 令牌。
+async function callHttp(method, path, data, { token, idempotencyKey }) {
   let url = API_BASE + path
   const init = { method, headers: {} }
-  if (token) init.headers.Authorization = `Bearer ${token}`
-  if (method === 'GET' && data) {
+  if (REAL_BACKEND) {
+    init.credentials = 'same-origin'
+    if (method === 'POST') init.headers['Idempotency-Key'] = idempotencyKey || crypto.randomUUID()
+  } else if (token) init.headers.Authorization = `Bearer ${token}`
+  if (method === 'GET') {
     const qs = new URLSearchParams()
-    for (const [k, v] of Object.entries(data)) if (v !== undefined && v !== null && v !== '') qs.append(k, v)
+    for (const [k, v] of Object.entries(data ?? {})) if (v !== undefined && v !== null && v !== '') qs.append(k, v)
     const s = qs.toString()
     if (s) url += `?${s}`
-  } else if (data) {
+  } else if (data || REAL_BACKEND) {
     init.headers['Content-Type'] = 'application/json'
-    init.body = JSON.stringify(data)
+    init.body = JSON.stringify(data ?? {})
   }
   let res
   try {

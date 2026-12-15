@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import OrderCard from '@/components/OrderCard.vue'
 import { getOrderCounts, listOrders } from '@/api/order'
 import { ORDER_TABS, tabMatches } from '@/constants/order'
+import { refreshPages, useLiveRefresh } from '@/composables/useLiveRefresh'
 import { goBack } from '@/utils/nav'
 
 const route = useRoute()
@@ -32,6 +33,24 @@ const refreshing = ref(false)
 
 let page = 1
 let seq = 0 // 切 Tab 时丢弃上一个 Tab 还没回来的请求
+
+// 静默刷新已加载的分页，不重置滚动位置。切页或本页操作优先于在途的轮询。
+let changed = 0
+useLiveRefresh(async () => {
+  if (loading.value || refreshing.value || page === 1) return
+  const id = seq
+  const previous = changed
+  const status = active.value
+  try {
+    const data = await refreshPages((page, size) => listOrders({ status, page, size }, { silent: true }), page - 1)
+    if (seq !== id || previous !== changed) return
+    list.value = data.list
+    finished.value = !data.hasMore
+    if (list.value.some((o) => o.status === 'pending')) hasPending.value = true
+  } catch {
+    // 网络中断时保留已载入的订单。
+  }
+})
 
 async function onLoad() {
   const my = ++seq
@@ -74,6 +93,7 @@ function onRefresh() {
 
 // 卡片上做了操作（取消 / 申请退款 / 撤销申请）后，就地更新；不再属于当前 Tab 的移出列表
 function onChanged(updated) {
+  changed++
   const i = list.value.findIndex((o) => o.id === updated.id)
   if (i < 0) return
   if (list.value[i].status === 'pending' && updated.status !== 'pending') refreshPending()

@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { getGoodsFeed } from '@/api/goods'
+import { refreshPages, useLiveRefresh } from '@/composables/useLiveRefresh'
 import { formatPrice } from '@/utils/format'
 import BoosterAvatar from '@/components/BoosterAvatar.vue'
 
@@ -20,13 +21,23 @@ const failed = ref(false)
 const more = ref(false)
 let page = 1
 let request = 0
+const fetchServices = (page, size) => getGoodsFeed({ boosterId: props.booster.id, categoryId: modeId.value, page, size }, { silent: true })
+
+useLiveRefresh(async () => {
+  if (busy.value || page < 2) return
+  const id = request
+  const data = await refreshPages(fetchServices, page - 1, 12).catch(() => null)
+  if (id !== request || !data) return
+  list.value = data.list
+  more.value = data.hasMore
+})
 
 async function load() {
   const id = ++request
   busy.value = true
   failed.value = false
   try {
-    const res = await getGoodsFeed({ boosterId: props.booster.id, categoryId: modeId.value, page, size: 12 }, { silent: true })
+    const res = await fetchServices(page, 12)
     if (id !== request) return
     list.value.push(...res.list)
     more.value = res.hasMore

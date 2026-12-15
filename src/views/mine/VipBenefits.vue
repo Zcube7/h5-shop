@@ -4,6 +4,8 @@ import { useRouter } from 'vue-router'
 import { showImagePreview } from 'vant'
 import { DEFAULT_VIP_THRESHOLDS, FAMILY_SIZES, VIP_NAMES } from '@/constants/vip'
 import { useUserStore } from '@/stores/user'
+import { loginFor } from '@/router/buyer'
+import { useLiveRefresh } from '@/composables/useLiveRefresh'
 import { formatPrice } from '@/utils/format'
 import { goBack } from '@/utils/nav'
 import VipFamily from './VipFamily.vue'
@@ -18,10 +20,11 @@ const level = computed(() => selected.value ?? (vip.value?.level || 1))
 const thresholds = computed(() => vip.value?.thresholds || DEFAULT_VIP_THRESHOLDS)
 const poster = `${import.meta.env.BASE_URL}vip/benefits.jpg`
 
-async function refresh() {
+async function refresh(silent = false) {
+  if (user.guest) return
   loading.value = true
   try {
-    await user.fetch()
+    await user.fetch({ silent })
   } catch {
     // 个人进度加载失败时仍可查看权益和原图。
   } finally {
@@ -36,6 +39,7 @@ onMounted(() => {
   window.addEventListener('storage', onStorage)
 })
 onUnmounted(() => window.removeEventListener('storage', onStorage))
+useLiveRefresh(() => refresh(true))
 
 const progress = computed(() => {
   const v = vip.value
@@ -96,10 +100,11 @@ const benefits = computed(() => {
         <span v-if="vip.level >= 3">VIP · {{ vip.active ? '已活跃' : '未活跃' }}</span>
       </div>
     </section>
+    <van-cell v-else-if="user.guest" title="登录后查看会员等级与小家庭" value="去登录" is-link :to="loginFor('/mine/vip')" />
     <van-loading v-else-if="loading" class="loading" color="#6356aa" size="20">正在获取会员等级</van-loading>
-    <van-cell v-else title="会员等级加载失败" value="重新加载" is-link @click="refresh" />
+    <van-cell v-else title="会员等级加载失败" value="重新加载" is-link @click="refresh()" />
 
-    <VipFamily ref="family" />
+    <VipFamily v-if="!user.guest" ref="family" />
 
     <section class="card details">
       <h2>等级权益</h2>
@@ -120,7 +125,7 @@ const benefits = computed(() => {
         <div v-for="[label, value] in benefits" :key="label" class="row">
           <dt>{{ label }}</dt>
           <dd v-if="label === 'VIP 小家庭'">
-            <button class="family-link" type="button" @click="family.open()">
+            <button class="family-link" type="button" @click="user.guest ? router.push(loginFor('/mine/vip')) : family.open()">
               {{ value }} · 查看小家庭 <van-icon name="arrow" />
             </button>
           </dd>

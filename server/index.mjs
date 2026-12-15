@@ -1,0 +1,131 @@
+import { createServer } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { extname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { ApiError } from '../src/api/errors.js'
+import { createApi } from './api.mjs'
+import { dataDir, openDatabase, project } from './database.mjs'
+import { acquireLock, scheduleBackups } from './maintenance.mjs'
+
+// Local-only operation. Never bind to all interfaces, even when an environment variable is set.
+process.env.TZ = 'Asia/Shanghai'
+const host = '127.0.0.1'
+const mime = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.woff2': 'font/woff2', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml',
+}
+
+function cookies(header) {
+  return Object.fromEntries((header || '').split(/;\s*/).map(s => s.split('=')).filter(([name]) => /^shop_(buyer|staff)$/.test(name)))
+}
+
+async function payload(req, path) {
+  if (!/^application\/json(;|$)/i.test(req.headers['content-type'] || '')) throw new ApiError(415, '请使用 JSON 提交')
+  const limit = /^\/(auth\/|admin\/(setup|login|me\/password))/.test(path) ? 4096 : 16 * 1024 * 1024
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > limit) throw new ApiError(413, '提交内容过大')
+    chunks.push(chunk)
+  }
+  try {
+    const value = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value
+  } catch { /* 非 JSON */ }
+  throw new ApiError(400, '请求格式错误')
+}
+
+function send(res, code, message, data = null) {
+  res.writeHead(code || 200, { 'Content-Type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify({ code, message, data }))
+}
+
+async function page(req, res, pathname) {
+  const file = pathname === '/' ? '/index.html' : pathname
+  if (!/^\/(?:(?:index|admin)\.html|(?:assets|products|vip)\/(?:[\w-]+\/)*[\w.-]+\.[a-z0-9]+)$/.test(file) || !mime[extname(file)]) {
+    throw new ApiError(404, '文件不存在')
+  }
+  const data = await readFile(join(project, 'dist-local', file)).catch(e => {
+    if (e.code === 'ENOENT') throw new ApiError(404, '文件不存在，请先执行 npm run build:local')
+    throw e
+  })
+  res.setHeader('Content-Type', mime[extname(file)])
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+  res.end(req.method === 'HEAD' ? undefined : data)
+}
+
+export async function startServer({ root = dataDir(), port = 4197, autoBackup = true } = {}) {
+  const unlock = acquireLock(root)
+  let db, stopBackup, origin
+  const server = createServer(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    try {
+      if (!['GET', 'POST', 'HEAD'].includes(req.method)) throw new ApiError(405, '不支持的请求方式')
+      const site = req.headers['sec-fetch-site']
+      const entry = req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && !req.url.startsWith('/api/')
+      if ('http://' + req.headers.host !== origin || (!entry && site && !['same-origin', 'none'].includes(site))
+        || ((req.headers.origin || req.method === 'POST') && req.headers.origin !== origin)) {
+        throw new ApiError(403, '请从本机商城或管理后台访问')
+      }
+      const url = new URL(req.url, origin)
+      if (url.origin !== origin) throw new ApiError(403, '无效地址')
+      if (!url.pathname.startsWith('/api/')) {
+        if (req.method === 'POST') throw new ApiError(405, '请求方式错误')
+        return await page(req, res, url.pathname)
+      }
+      const path = url.pathname.slice(4)
+      const input = req.method === 'POST' ? await payload(req, path) : Object.fromEntries(url.searchParams)
+      const result = api(req.method, path, input, { cookies: cookies(req.headers.cookie), key: req.headers['idempotency-key'] })
+      if (result.file) {
+        res.setHeader('Content-Type', result.file.mime)
+        return res.end(result.file.data)
+      }
+      if (result.cookie) res.setHeader('Set-Cookie', result.cookie)
+      send(res, 0, '', result.data)
+    } catch (error) {
+      if (error instanceof ApiError) send(res, error.code, error.message)
+      else {
+        console.error('服务处理失败', error.code || error.name, error.stack?.split('\n').slice(1, 4).join('\n'))
+        send(res, 500, '操作未成功，请稍后重试')
+      }
+    }
+  })
+  let api
+  try {
+    db = openDatabase(root)
+    api = createApi(db)
+    if (autoBackup) stopBackup = scheduleBackups(db)
+    await new Promise((ok, fail) => {
+      server.once('error', fail)
+      server.listen(port, host, ok)
+    })
+    origin = 'http://' + host + ':' + server.address().port
+    return {
+      db, origin,
+      async close() {
+        stopBackup?.()
+        await new Promise(done => server.close(done))
+        try { db.close() } finally { unlock() }
+      },
+    }
+  } catch (e) {
+    stopBackup?.()
+    try { db?.close() } finally { unlock() }
+    throw e
+  }
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  startServer().then(shop => {
+    console.log('商城 ' + shop.origin + '/\n后台 ' + shop.origin + '/admin.html\n数据 ' + shop.db.root)
+    if (!shop.db.load('staff').length) console.log('首次使用，请打开后台创建店主账号。')
+    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => shop.close())
+  }).catch(error => {
+    console.error('启动失败', error.message)
+    process.exitCode = 1
+  })
+}

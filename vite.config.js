@@ -25,11 +25,22 @@ const elStyleEntries = styleEntries(
   (d) => `element-plus/es/components/${d}/style/css`,
 )
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  define: { __LOCAL_SHOP__: JSON.stringify(mode === 'localapi') },
   // 相对路径：打包后的 dist 放到任意子目录都能打开（配合哈希路由）
   base: './',
   plugins: [
     vue(),
+    // Vant 图标已经内嵌 WOFF2，删去远程备用字体，让本机版完全离线工作。
+    {
+      name: 'shop-local-icons',
+      enforce: 'pre',
+      transform(css, id) {
+        if (id.endsWith('/vant/es/icon/index.css') && css.includes('data:font/woff2')) {
+          return css.replace(/,url\(\/\/at\.alicdn\.com\/[^)]+\)\s*format\("woff"\)/g, '')
+        }
+      },
+    },
     // 模板里写 <van-button> / <el-button> 就自动按需引入组件和样式
     Components({ resolvers: [VantResolver(), ElementPlusResolver()], dts: false }),
   ],
@@ -62,4 +73,4 @@ export default defineConfig({
     environment: 'node',
     include: ['tests/**/*.test.js'],
   },
-})
+}))

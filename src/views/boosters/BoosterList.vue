@@ -1,6 +1,10 @@
 <script setup>
 import { computed, onActivated, onDeactivated, ref, watch } from 'vue'
 import { showDialog, showToast } from 'vant'
+import { useRoute, useRouter } from 'vue-router'
+import { useUserStore } from '@/stores/user'
+import { useLiveRefresh } from '@/composables/useLiveRefresh'
+import { loginFor } from '@/router/buyer'
 import { getBoosters, getCategories } from '@/api/goods'
 import { useKeepScroll } from '@/composables/useKeepScroll'
 import BoosterAvatar from '@/components/BoosterAvatar.vue'
@@ -8,6 +12,9 @@ import ServicePicker from './ServicePicker.vue'
 
 defineOptions({ name: 'BoosterList' })
 
+const user = useUserStore()
+const route = useRoute()
+const router = useRouter()
 const tabs = [{ value: '', label: '全部' }, { value: 'male', label: '男神' }, { value: 'female', label: '女神' }]
 const statusLabel = { available: '空闲中', busy: '忙碌中', offline: '离线' }
 const genderLabel = { male: '男', female: '女' }
@@ -44,13 +51,13 @@ function reset() {
 }
 
 let request = 0
-async function load() {
+async function load(silent = false) {
   const id = ++request
   failed.value = false
   try {
-    const [staff, modes] = await Promise.all([getBoosters(), getCategories()])
+    const [staff, modes] = await Promise.all([getBoosters({ silent }), getCategories({ silent })])
     if (id !== request) return
-    people.value = staff
+    if (JSON.stringify(people.value) !== JSON.stringify(staff)) people.value = staff
     categories.value = modes
     if (!zones.value.some((z) => z.id === zone.value)) zone.value = ''
     if (picking.value && person.value?.status !== 'available') {
@@ -58,8 +65,14 @@ async function load() {
       showToast('打手状态已更新，请重新选择')
     }
     if (!person.value) profile.value = false
+    if (user.account && route.name === 'BoosterList' && route.query.booster) {
+      const person = staff.find((b) => b.id === route.query.booster)
+      router.replace({ name: 'BoosterList' })
+      if (person?.status === 'available') start(person)
+      else showToast('打手当前无法接单，请重新选择')
+    }
   } catch {
-    if (id === request) failed.value = true
+    if (id === request && (!silent || !loaded.value)) failed.value = true
   } finally {
     if (id === request) loaded.value = true
   }
@@ -76,6 +89,7 @@ onDeactivated(() => {
   window.removeEventListener('storage', onStorage)
   picking.value = profile.value = showZones.value = false
 })
+useLiveRefresh(() => load(true))
 
 function details(p) {
   selected.value = p.id
@@ -83,6 +97,10 @@ function details(p) {
 }
 function start(p) {
   if (p.status !== 'available') return
+  if (user.guest) {
+    const redirect = router.resolve({ name: 'BoosterList', query: { booster: p.id } }).fullPath
+    return router.push(loginFor(redirect))
+  }
   selected.value = p.id
   profile.value = false
   picking.value = true
@@ -113,7 +131,7 @@ function reward(p) {
 
     <main ref="listEl">
       <van-empty v-if="failed" image="network" description="打手列表加载失败">
-        <van-button round size="small" @click="load">重新加载</van-button>
+        <van-button round size="small" @click="load()">重新加载</van-button>
       </van-empty>
       <van-loading v-else-if="!loaded" class="loading" vertical>正在加载打手</van-loading>
       <van-empty v-else-if="!results.length" image="search" :description="people.length ? '没有匹配的打手' : '暂时没有可展示的打手'">

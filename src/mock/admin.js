@@ -8,7 +8,7 @@ import { CURRENT_USER_ID } from './demo.js'
 import { assignedBoosterIds } from './dispatch.js'
 import { familyList, lockedFamily } from './vipFamily.js'
 import { publicImage, resolveImage } from './placeholder.js'
-import { fakeCardValues } from './seed.js'
+import { fakeCardValues, normalizeRealGoods, realFormField } from './seed.js'
 import { bySort } from './shop.js'
 import { activityOf, cardStatsByGoods, dashboardSummary, EMPTY_SUMMARY, summarizeByUser, userSpendDetail, usersOverview, vipLevelOf, vipProgress } from './stats.js'
 import { ALNUM, fail, inRange, nextId, paginate, textLen, toCsv, toInt, trimStr } from './util.js'
@@ -508,11 +508,13 @@ export function adminRoutes(ctx, svc) {
     'GET /admin/goods/detail': ({ id }) => goodsDetail(findGoods(ctx.load('goods'), id)),
 
     'POST /admin/goods/save': (d, { me }) => {
+      if (ctx.real && d.deliver?.mode !== 'service') fail(ERR.BAD_REQUEST, '本店只支持陪玩服务')
       const goods = ctx.load('goods')
       const existing = d.id ? findGoods(goods, d.id) : null
       const settings = ctx.settings()
       const input = readGoodsInput(d, ctx.load('categories'), settings, existing)
-      input.offlineService = input.deliver.mode === 'service'
+      if (ctx.real) normalizeRealGoods(input)
+      else input.offlineService = input.deliver.mode === 'service'
       if (me.role === 'cs' && input.deliver.mode === 'service' && input.deliver.orderType !== (existing?.deliver.orderType || settings.orderTypes[0].id)) {
         fail(ERR.FORBIDDEN, '仅管理员可更改订单类型')
       }
@@ -810,7 +812,7 @@ export function adminRoutes(ctx, svc) {
       const staffName = new Map(ctx.load('staff').map((s) => [s.id, s.name]))
       const formText = (o) =>
         (o.form || [])
-          .filter((f) => f.visible !== 'serving' && f.value)
+          .filter((f) => f.visible !== 'serving' && f.value && (!ctx.real || realFormField(f)))
           .map((f) => `${f.label}：${f.value}`)
           .join('；')
       const rows = filterOrders(ctx.load('orders'), users, d).map((o) => [
@@ -864,6 +866,7 @@ export function adminRoutes(ctx, svc) {
           id: r.user.id,
           nickname: r.user.nickname,
           avatarColor: r.user.avatarColor,
+          ...(ctx.real && { avatar: r.user.avatar || '' }),
           phone: maskPhone(r.user.phone),
           status: r.user.status,
           joinedAt: r.user.joinedAt,
@@ -873,7 +876,7 @@ export function adminRoutes(ctx, svc) {
           avg: r.avg,
           lastAt: r.sum.lastAt,
           activity: r.activity,
-          isMe: r.user.id === CURRENT_USER_ID,
+          isMe: !ctx.real && r.user.id === CURRENT_USER_ID,
         })),
       }
     },
@@ -890,13 +893,14 @@ export function adminRoutes(ctx, svc) {
         id: u.id,
         nickname: u.nickname,
         avatarColor: u.avatarColor,
+        ...(ctx.real && { avatar: u.avatar || '' }),
         phone: u.phone,
         email: u.email,
         bio: u.bio,
         status: u.status,
         joinedAt: u.joinedAt,
         adminRemark: u.adminRemark,
-        isMe: u.id === CURRENT_USER_ID,
+        isMe: !ctx.real && u.id === CURRENT_USER_ID,
         vip: vipProgress(s.spent, ctx.settings().vipThresholds),
         summary: { ...s, avg: s.spendCount ? Math.round(s.spent / s.spendCount) : 0, orderCount: mine.length },
         activity: activityOf(s, t),
@@ -954,6 +958,7 @@ export function adminRoutes(ctx, svc) {
 
     // 假数据模式：恢复全部初始演示数据（商城和后台一起，登录也会失效）
     'POST /admin/dev/reset': () => {
+      if (ctx.real) fail(ERR.FORBIDDEN, '正式店铺不能重置演示数据')
       ctx.db.resetAll()
       return true
     },

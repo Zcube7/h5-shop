@@ -10,7 +10,7 @@ import UserCell from '../../components/UserCell.vue'
 import VipTag from '../../components/VipTag.vue'
 import { useAdminStore } from '../../stores/admin'
 import { saveText } from '../../utils/file'
-import { ago, date, int, pct, yuan, yuanShort, yuanTrim } from '../../utils/fmt'
+import { ago, date, dayStart, int, pct, yuan, yuanShort, yuanTrim } from '../../utils/fmt'
 
 const DAY = 24 * 3600 * 1000
 const ACTIVITY = [
@@ -55,8 +55,8 @@ function filters() {
     vip: q.vip,
     active: q.active,
     status: q.status,
-    joinedFrom: from || '',
-    joinedTo: to ? Number(to) + DAY - 1 : '',
+    joinedFrom: dayStart(from),
+    joinedTo: to ? dayStart(to) + DAY - 1 : '',
     orderBy: q.orderBy,
     order: q.order,
   }

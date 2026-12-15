@@ -5,7 +5,9 @@ import { AVATAR_COLORS } from '../constants/user.js'
 import { CURRENT_USER_ID } from './demo.js'
 import { publicImage } from './placeholder.js'
 import { cardStatsByGoods } from './stats.js'
-import { availableBoosters, boosterRoster, buyerVip, quoteService } from './booking.js'
+import { availableBoosters, bookingStaff, boosterRoster, buyerVip, quoteService } from './booking.js'
+import { readAvatar } from './boosterProfiles.js'
+import { realFormField } from './seed.js'
 import { buyerFamily, lockFamily } from './vipFamily.js'
 import { fail, paginate, textLen, trimStr } from './util.js'
 import { buyerOrderView, viewContext } from './views.js'
@@ -21,7 +23,15 @@ const STATUS_ORDER = { available: 0, busy: 1, offline: 2 }
 const pricedService = (g) => g.deliver.mode === 'service' && (g.options?.length ? g.options.some((o) => o.price > 0) : g.price > 0)
 
 export function shopRoutes(ctx, svc) {
-  const uidOf = (meta) => meta?.userId || CURRENT_USER_ID
+  function uidOf(meta) {
+    if (meta?.userId) return meta.userId
+    if (ctx.real) fail(ERR.UNAUTHORIZED, '请先登录')
+    return CURRENT_USER_ID
+  }
+
+  // 游客只取普通报价，不关联任何存量买家的订单、折扣和小家庭。
+  const shopper = (meta) => ctx.real && !meta?.userId ? { id: null } : findMe(meta)
+  const sellableMode = (g) => !ctx.real || g.deliver?.mode === 'service'
 
   const stockOf = (g, stats) => (g.deliver.mode === 'card' ? stats.get(g.id)?.unused || 0 : null)
 
@@ -53,10 +63,14 @@ export function shopRoutes(ctx, svc) {
   // 给买家看的订单（白名单，见 views.js）：看不到打手、卡密编号、后台备注；带上「现在能不能申请退款」
   const toUserOrder = (o, detail = false) => buyerOrderView(o, viewContext(ctx), detail)
 
-  const myOrders = (meta) => ctx.load('orders').filter((o) => o.userId === uidOf(meta))
+  function myOrders(meta) {
+    const id = uidOf(meta)
+    return ctx.load('orders').filter((o) => o.userId === id)
+  }
 
   function findMe(meta, users = ctx.load('users')) {
-    const me = users.find((u) => u.id === uidOf(meta))
+    const id = uidOf(meta)
+    const me = users.find((u) => u.id === id)
     if (!me) fail(ERR.NOT_FOUND, '用户不存在')
     return me
   }
@@ -65,21 +79,24 @@ export function shopRoutes(ctx, svc) {
     const visible = new Set(ctx.load('categories')
       .filter((c) => c.visible && (!sectionId || c.sectionId === sectionId) && (!categoryId || c.id === categoryId))
       .map((c) => c.id))
-    return ctx.load('goods').filter((g) => !g.deleted && g.status === 'on' && visible.has(g.categoryId))
+    return ctx.load('goods').filter((g) => sellableMode(g) && !g.deleted && g.status === 'on' && visible.has(g.categoryId))
   }
 
   function rosterFor(services, meta) {
     const categoryIds = new Set(services.map((g) => g.categoryId))
-    const user = findMe(meta)
+    const user = shopper(meta)
     const orders = ctx.load('orders')
-    const { level } = buyerVip(orders, user.id, ctx.settings(), ctx.now())
-    return boosterRoster(ctx.load('staff'), orders, categoryIds, user, level)
+    const level = user.id ? buyerVip(orders, user.id, ctx.settings(), ctx.now()).level : 0
+    // 仅建档的打手可以展示，不能因资料里的接单开关成为预约候选人。
+    const roster = ctx.load('staff').map(s => ctx.real && !s.passwordHash ? { ...s, online: false } : s)
+    return boosterRoster(roster, orders, categoryIds, user, level)
   }
 
   function profileOf(me) {
     const vip = buyerVip(ctx.load('orders'), me.id, ctx.settings(), ctx.now())
     const { id, nickname, avatarColor, phone, email, bio, joinedAt } = me
-    return { id, nickname, avatarColor, phone, email, bio, joinedAt, vip }
+    return { id, nickname, avatarColor, phone, email, bio, joinedAt, vip,
+      ...(ctx.real && { username: me.username, avatar: me.avatar || '' }) }
   }
 
   function validateProfile(p) {
@@ -107,7 +124,7 @@ export function shopRoutes(ctx, svc) {
         .filter((b) => {
           if (!b.visible) return false
           if (b.link?.type === 'category') return visible.has(b.link.id)
-          if (b.link?.type === 'goods') return goods.some((g) => g.id === b.link.id && !g.deleted && g.status === 'on' && visible.has(g.categoryId))
+          if (b.link?.type === 'goods') return goods.some((g) => g.id === b.link.id && sellableMode(g) && !g.deleted && g.status === 'on' && visible.has(g.categoryId))
           return true
         })
         .map((b) => ({ id: b.id, title: b.title, image: publicImage(b.image).url, link: b.link }))
@@ -136,16 +153,17 @@ export function shopRoutes(ctx, svc) {
     },
 
     'GET /goods/detail': ({ id }, meta) => {
-      const g = ctx.load('goods').find((x) => x.id === id && !x.deleted)
+      const g = ctx.load('goods').find((x) => x.id === id && sellableMode(x) && !x.deleted)
       if (!g) fail(ERR.NOT_FOUND, '商品不存在或已下架')
       const cat = ctx.load('categories').find((c) => c.id === g.categoryId)
       const stats = cardStatsByGoods(ctx.load('cards'))
       const orders = ctx.load('orders')
       let booking = {}
       if (g.deliver.mode === 'service') {
-        const user = findMe(meta)
-        booking = quoteService(g, orders, user, ctx.settings(), ctx.now())
-        booking.boosters = availableBoosters(ctx.load('staff'), orders, g.categoryId, user, booking.vip.level)
+        const user = shopper(meta)
+        booking = quoteService(g, user.id ? orders : [], user, ctx.settings(), ctx.now())
+        booking.boosters = availableBoosters(bookingStaff(ctx), orders, g.categoryId, user, booking.vip.level)
+        if (!user.id) delete booking.vip
       } else if (g.minVip || g.userLimit) {
         const rule = quoteService(g, orders, findMe(meta), ctx.settings(), ctx.now()).options[0]
         if (rule) booking = { purchaseBlock: rule.blocked, remainingLimit: rule.max }
@@ -159,7 +177,8 @@ export function shopRoutes(ctx, svc) {
         min: g.deliver.mode === 'service' ? g.deliver.min || 1 : 1,
         deliverTip: g.deliver.mode === 'manual' || g.deliver.mode === 'service' ? g.deliver.tip : '',
         deliverFields: deliverLabels(g),
-        form: (g.deliver.form || []).map(({ label, required, visible }) => ({ label, required, visible })), // 下单时要填的信息
+        form: (g.deliver.form || []).filter((f) => !ctx.real || realFormField(f))
+          .map(({ label, required, visible }) => ({ label, required, visible })),
         images: (g.poster && g.images.length ? g.images : [g.image, ...g.images]).map((img) => publicImage(img).url),
         description: g.description,
         notice: g.notice,
@@ -167,6 +186,10 @@ export function shopRoutes(ctx, svc) {
     },
 
     'POST /orders/create': (d, meta) => toUserOrder(svc.createOrder(uidOf(meta), d), true),
+
+    ...(ctx.real && {
+      'POST /orders/team-code': (d, meta) => toUserOrder(svc.updateTeamCode(uidOf(meta), d), true),
+    }),
 
     // 模拟「支付渠道扣款成功 + 支付回调」
     'POST /orders/pay': ({ orderId }, meta) => toUserOrder(svc.pay(uidOf(meta), orderId), true),
@@ -215,10 +238,10 @@ export function shopRoutes(ctx, svc) {
 
     'POST /user/profile': (patch, meta) => {
       const users = ctx.load('users')
-      const me = users.find((u) => u.id === uidOf(meta))
-      if (!me) fail(ERR.NOT_FOUND, '用户不存在')
+      const me = findMe(meta, users)
       const merged = { ...me }
       for (const k of ['nickname', 'avatarColor', 'phone', 'email', 'bio']) if (k in patch) merged[k] = patch[k]
+      if (ctx.real && 'avatar' in patch) merged.avatar = readAvatar(patch.avatar)
       Object.assign(me, validateProfile(merged)) // id、注册时间、状态都不在可改字段里
       ctx.save('users', users)
       return profileOf(me)
@@ -226,6 +249,7 @@ export function shopRoutes(ctx, svc) {
 
     // 开发辅助：恢复全部初始演示数据（商城和后台一起）
     'POST /dev/reset': () => {
+      if (ctx.real) fail(ERR.FORBIDDEN, '正式店铺不能重置演示数据')
       ctx.db.resetAll()
       return true
     },

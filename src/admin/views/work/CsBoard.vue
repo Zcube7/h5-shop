@@ -4,6 +4,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Clock, CopyDocument, Refresh, Search, TopRight } from '@element-plus/icons-vue'
 import BoosterAvatar from '@/components/BoosterAvatar.vue'
 import { SERVICE_STATUSES, STATUS_META } from '@/constants/order'
+import { REAL_BACKEND } from '@/config'
+import { dispatchableStaff } from '../../utils/serviceFields'
 import { formatOrderOption, formatTime } from '@/utils/format'
 import { preferredBoosterNames } from '@/utils/orderBoosters'
 import { writeClipboard } from '@/utils/writeClipboard'
@@ -58,7 +60,7 @@ async function load() {
     if (request !== revision) return
     offset.value = d.serverNow - Date.now()
     tick.value = Date.now()
-    data.value = d
+    data.value = { ...d, boosters: dispatchableStaff(d.boosters) }
     lastRefresh.value = formatTime(d.serverNow).slice(-8)
     failed.value = false
     if (boosterId.value && !staff.value.has(boosterId.value)) boosterId.value = ''
@@ -134,7 +136,7 @@ async function setHallSize(order, size) {
   if (resizing.value || size === hallSizeOf(order)) return
   resizing.value = order.id
   try {
-    await workApi.setHallSize(order.id, size)
+    await workApi.setHallSize(order.id, size, order.version)
     ElMessage.success(`大厅需求已调整为 ${size} 人`)
   } catch {
     /* 接口层已提示，重新获取最新报名情况 */
@@ -201,7 +203,7 @@ async function withdraw(o) {
     serving,
     '比如：买家要求换人',
   )
-  if (reason !== null) run(o, () => workApi.withdraw(o.id, reason), '已撤回，订单回到待派单')
+  if (reason !== null) run(o, () => workApi.withdraw(o.id, reason, o.version), '已撤回，订单回到待派单')
 }
 
 async function confirmDone(o) {
@@ -214,14 +216,14 @@ async function confirmDone(o) {
   })
     .then(() => true)
     .catch(() => false)
-  if (ok && canReview(o, 'confirm')) run(o, () => workApi.confirm(o.id), '审核通过，订单已完成')
+  if (ok && canReview(o, 'confirm')) run(o, () => workApi.confirm(o.id, o.version), '审核通过，订单已完成')
 }
 
 async function rejectReport(o) {
   if (!canReview(o, 'reject')) return
   const message = isPair(o) ? '两人将继续服务，任意一人可重新报单。两名打手都能看到驳回原因。' : '订单回到「进行中」，打手可查看原因并重新报单。'
   const reason = await prompt('驳回报单', message, true, '比如：截图看不到战绩，请补一张结算截图')
-  if (reason !== null && canReview(o, 'reject')) run(o, () => workApi.rejectReport(o.id, reason), '报单已驳回')
+  if (reason !== null && canReview(o, 'reject')) run(o, () => workApi.rejectReport(o.id, reason, o.version), '报单已驳回')
 }
 
 </script>
@@ -241,7 +243,7 @@ async function rejectReport(o) {
           <router-link to="/orders?status=refunding">
             退款申请 <b :class="{ pending: data?.counts.refunding }">{{ data?.counts.refunding ?? '—' }}</b><el-icon><TopRight /></el-icon>
           </router-link>
-          <router-link to="/orders?status=delivering">
+          <router-link v-if="!REAL_BACKEND" to="/orders?status=delivering">
             待发货 <b>{{ data?.counts.delivering ?? '—' }}</b><el-icon><TopRight /></el-icon>
           </router-link>
         </div>

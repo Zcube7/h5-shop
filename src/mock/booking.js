@@ -32,6 +32,12 @@ export function buyerVip(orders, userId, settings, now) {
 
 const family = (user, level) => new Set((user.familyIds || []).slice(0, FAMILY_SIZES[level]))
 
+// 正式店铺里只有开通登录的打手可以接单。演示模式仍允许展示未开通的资料。
+export function bookingStaff(ctx) {
+  const staff = ctx.load('staff')
+  return ctx.real ? staff.filter((s) => s.passwordHash) : staff
+}
+
 // 选人、商品详情和提交订单使用同一份接单状态。意向不占用派单名额。
 export function boosterRoster(staff, orders, categoryIds, user, level) {
   const active = new Map()

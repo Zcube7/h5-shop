@@ -6,6 +6,13 @@
   "scripts": {
     "dev": "vite",
     "dev:shared": "node scripts/dev-shared.mjs",
+    "build:local": "vite build --mode localapi --outDir dist-local",
+    "start:local": "npm run build:local && node server/index.mjs",
+    "serve:local": "node server/index.mjs",
+    "db:backup": "node server/maintenance.mjs backup",
+    "db:verify": "node server/maintenance.mjs verify",
+    "db:restore": "node server/maintenance.mjs restore",
+    "admin:recover": "node server/maintenance.mjs recover",
     "build": "vite build",
     "preview": "vite preview --port 4195",
     "test": "vitest run",

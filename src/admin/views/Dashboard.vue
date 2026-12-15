@@ -1,4 +1,5 @@
 <script setup>
+import { REAL_BACKEND } from '@/config'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { WarningFilled } from '@element-plus/icons-vue'
@@ -70,13 +71,14 @@ const maxIncome = computed(() => Math.max(1, ...(team.value?.rank || []).map((r)
     </div>
 
     <div class="section-label">待处理</div>
-    <div class="grid6">
+    <div :class="REAL_BACKEND ? 'grid4' : 'grid6'">
       <StatTile label="待派单" :value="int(data.todo.dispatching)" hint="可直接派单或开放打手报名" clickable @click="router.push('/work')" />
       <StatTile label="待开始" :value="int(data.todo.awaitingStart)" hint="打手已接单，等客服开始服务" clickable @click="router.push('/work')" />
       <StatTile label="待审核报单" :value="int(data.todo.confirming)" hint="查看报单说明和截图" clickable @click="router.push('/orders?status=confirming')" />
-      <StatTile label="待发货" :value="int(data.todo.delivering)" hint="人工发货商品，付款后等你发货" clickable @click="router.push('/orders?status=delivering')" />
+      <StatTile v-if="!REAL_BACKEND" label="待发货" :value="int(data.todo.delivering)" hint="人工发货商品，付款后等你发货" clickable @click="router.push('/orders?status=delivering')" />
       <StatTile label="退款申请" :value="int(data.todo.refunding)" hint="买家申请了退款，等你审核" clickable @click="router.push('/orders?status=refunding')" />
       <StatTile
+        v-if="!REAL_BACKEND"
         label="库存告急"
         :value="int(data.todo.lowStock)"
         hint="在售卡密商品，可售数不超过告急阈值"
@@ -154,7 +156,7 @@ const maxIncome = computed(() => Math.max(1, ...(team.value?.rank || []).map((r)
       />
     </div>
 
-    <div class="grid2 bottom">
+    <div class="bottom" :class="{ grid2: !REAL_BACKEND }">
       <div class="panel" :class="{ stale: loading }">
         <h3 class="panel-title">热销商品 Top 10 <span class="extra muted">按件数，不含已退款</span></h3>
         <div v-if="!data.topGoods.length" class="muted empty">这段时间还没有成交</div>
@@ -172,7 +174,7 @@ const maxIncome = computed(() => Math.max(1, ...(team.value?.rank || []).map((r)
         </div>
       </div>
 
-      <div class="panel">
+      <div v-if="!REAL_BACKEND" class="panel">
         <h3 class="panel-title">库存告急 <span class="extra muted">共 {{ data.todo.lowStock }} 件</span></h3>
         <div v-if="!data.lowStock.length" class="muted empty">库存都很充足</div>
         <div v-for="g in data.lowStock" :key="g.id" class="stock-row">

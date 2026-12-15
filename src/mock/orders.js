@@ -6,9 +6,10 @@ import { ROLE_TEXT } from '../constants/staff.js'
 import { demoFormValues } from '../utils/demoForm.js'
 import { preferredBoostersOf } from '../utils/orderBoosters.js'
 import { servicePrice } from '../constants/vip.js'
-import { availableBoosters, quoteService } from './booking.js'
+import { availableBoosters, bookingStaff, quoteService } from './booking.js'
 import { acceptedBoosterIds, assignedBoosterIds, readDispatchIds } from './dispatch.js'
-import { ALNUM, DAY, DIGITS, fail, inRange, MINUTE, orderStamp, textLen, toInt, trimStr } from './util.js'
+import { realFormField } from './seed.js'
+import { ALNUM, DAY, DIGITS, fail, inRange, isImageData, isStoredImage, MINUTE, orderStamp, textLen, toInt, trimStr } from './util.js'
 
 /** 默认付款时限；实际以设置里的 payTimeoutMin 为准 */
 export const PAY_TIMEOUT_MS = 15 * MINUTE
@@ -169,8 +170,29 @@ export function canRefund(order, settings, now) {
   return false
 }
 
-/** 订单结束（完成、退款、取消）时清掉仅服务中可见的账号密码 */
+export function canEditTeamCode(order) {
+  return !!order.teamCode && [S.DISPATCHING, S.ASSIGNED, S.AWAITING_START, S.SERVING].includes(order.status)
+}
+
+function requiredText(value, label) {
+  const text = typeof value === 'string' ? value.trim() : ''
+  if (!text || textLen(text) > 50) fail(ERR.BAD_REQUEST, label + '需填写 1 到 50 个字')
+  return text
+}
+
+function bookingDetails(contactType, contact, gameId, teamCode) {
+  if (!['qq', 'wechat'].includes(contactType)) fail(ERR.BAD_REQUEST, '请选择 QQ 或微信')
+  return {
+    contactType,
+    contact: requiredText(contact, '联系方式'),
+    gameId: requiredText(gameId, '游戏 ID'),
+    teamCode: requiredText(teamCode, '组队码'),
+  }
+}
+
+/** 终态清除组队码，以及旧版仅在服务中展示的敏感字段。 */
 export function clearSecrets(order) {
+  if ('teamCode' in order) order.teamCode = ''
   for (const f of order.form || []) {
     if (f.visible === 'serving' && f.value) {
       f.value = ''
@@ -207,17 +229,18 @@ function releaseCards(cards, order) {
   }
 }
 
-// 报单截图：只收 JPEG / PNG / WebP 的 data URL
+// 正式版还可回传服务端已经保存的截图地址。
 const MAX_REPORT_IMAGES = 6
 const MAX_IMAGE_CHARS = 400_000
 
-function readReportImages(list) {
+function readReportImages(list, real) {
   const arr = Array.isArray(list) ? list : []
   if (arr.length > MAX_REPORT_IMAGES) fail(ERR.BAD_REQUEST, `截图最多 ${MAX_REPORT_IMAGES} 张`)
   return arr.map((x) => {
     const url = String(x?.url ?? x ?? '')
-    if (!/^data:image\/(jpeg|png|webp);base64,/.test(url)) fail(ERR.BAD_REQUEST, '截图只支持 JPG、PNG、WebP')
     if (url.length > MAX_IMAGE_CHARS) fail(ERR.BAD_REQUEST, '截图太大了，请换一张或压缩后再传')
+    const valid = real ? isStoredImage(url) || isImageData(url) : /^data:image\/(jpeg|png|webp);base64,/.test(url)
+    if (!valid) fail(ERR.BAD_REQUEST, '截图只支持 JPG、PNG、WebP')
     return url
   })
 }
@@ -350,6 +373,7 @@ export function createOrderService(ctx) {
   // ---------- 买家操作 ----------
   function createOrder(userId, {
     goodsId, quantity = 1, remark = '', form, optionId = '', preferredBoosterId, preferredBoosterIds, expectedAmount, deferPayment,
+    contactType, contact, gameId, teamCode,
   } = {}) {
     const user = ctx.load('users').find((u) => u.id === userId)
     if (!user) fail(ERR.NOT_FOUND, '用户不存在')
@@ -360,6 +384,8 @@ export function createOrderService(ctx) {
     if (!g) fail(ERR.NOT_FOUND, '商品不存在或已下架')
     if (g.status !== 'on' || !ctx.load('categories').some((c) => c.id === g.categoryId && c.visible)) fail(ERR.STATE, '商品已下架')
     const service = g.deliver.mode === 'service'
+    if (ctx.real && !service) fail(ERR.BAD_REQUEST, '本店只支持陪玩服务')
+    const details = ctx.real ? bookingDetails(contactType, contact, gameId, teamCode) : null
     const min = service ? g.deliver.min || 1 : 1
     const qty = Number(quantity)
     if (!Number.isInteger(qty) || qty < min || qty > g.limit) fail(ERR.BAD_REQUEST, `购买数量需在 ${min} ~ ${g.limit} 之间`)
@@ -383,7 +409,7 @@ export function createOrderService(ctx) {
       if (qty > item.max) fail(ERR.STATE, `本次最多可购买 ${item.max} ${g.deliver.unit}`)
       const ids = readPreferredIds(preferredBoosterId, preferredBoosterIds)
       if (ids.length) {
-        const available = availableBoosters(ctx.load('staff'), orders, g.categoryId, user, quote.vip.level)
+        const available = availableBoosters(bookingStaff(ctx), orders, g.categoryId, user, quote.vip.level)
         // 按买家选择的顺序保存当时的昵称和小家庭标记，不复制头像等资料。
         preferredBoosters = ids.map((id) => {
           const member = available.find((s) => s.id === id)
@@ -397,12 +423,17 @@ export function createOrderService(ctx) {
     const amount = snapshot.price * qty
     if (expectedAmount !== undefined && expectedAmount !== amount) fail(ERR.STATE, '价格已更新，请重新确认')
     // 在售服务由目录标记，客户端不能通过省略参数或传 false 打开模拟支付。
-    const offlineService = service && (g.offlineService === true || deferPayment === true || !!g.options?.length)
+    const offlineService = service && (ctx.real || g.offlineService === true || deferPayment === true || !!g.options?.length)
     const legacyForm = form === undefined && !offlineService
-    const formValues = readOrderForm(g.deliver.form, legacyForm ? demoFormValues(g.deliver.form) : form)
+    const defs = ctx.real ? (g.deliver.form || []).filter(realFormField) : g.deliver.form
+    if (ctx.real && form !== undefined && (!Array.isArray(form) || form.length > defs.length)) {
+      fail(ERR.BAD_REQUEST, '下单信息已变化，请刷新后重试')
+    }
+    const formValues = readOrderForm(defs, legacyForm ? demoFormValues(defs) : form)
     const order = blankOrder({
       id: newOrderId(orders),
       userId,
+      ...(ctx.real && { version: 1, ...details }),
       goods: snapshot,
       quantity: qty,
       amount,
@@ -523,6 +554,19 @@ export function createOrderService(ctx) {
     })
   }
 
+  // 只记录修改人和时间，组队码本身不进入任何处理记录。
+  function updateTeamCode(userId, { orderId, teamCode, version }, me = null) {
+    if (!ctx.real || (me ? !['cs', 'admin'].includes(me.role) : !userId)) fail(ERR.FORBIDDEN, '无权修改组队码')
+    return mutate(orderId, userId, (o) => {
+      if (!Number.isSafeInteger(version) || version < 1) fail(ERR.BAD_REQUEST, '请提供订单版本')
+      if (o.version !== version) fail(ERR.STATE, '订单已更新，请刷新后重试')
+      if (!canEditTeamCode(o)) fail(ERR.STATE, '当前订单不能修改组队码')
+      o.teamCode = requiredText(teamCode, '组队码')
+      const by = me || { id: userId, name: '买家' }
+      addEvent(o, now(), '更新组队码', { by, kind: 'teamCode', hide: true })
+    })
+  }
+
   // ---------- 商家（管理员 / 客服）操作 ----------
   function reviewRefund(orderId, approve, reason = '', by = null) {
     return mutate(orderId, null, (o, data) => {
@@ -615,12 +659,14 @@ export function createOrderService(ctx) {
   // ---------- 陪玩服务：客服 ----------
   function teamActive(o, staff) {
     const ids = assignedBoosterIds(o)
-    return ids.length > 0 && ids.every((id) => staff.some((s) => s.id === id && s.role === 'booster' && s.status === 'active'))
+    return ids.length > 0 && ids.every((id) => staff.some((s) => s.id === id && s.role === 'booster' &&
+      s.status === 'active' && (!ctx.real || s.passwordHash)))
   }
 
   function findActiveBooster(staff, boosterId) {
     const b = staff.find((s) => s.id === boosterId && s.role === 'booster')
     if (!b) fail(ERR.NOT_FOUND, '打手不存在')
+    if (ctx.real && !b.passwordHash) fail(ERR.STATE, '打手尚未开通登录，不能派单')
     if (b.status !== 'active') fail(ERR.STATE, `${b.name} 的账号已停用，不能派单`)
     return b
   }
@@ -830,7 +876,7 @@ export function createOrderService(ctx) {
     const txt = trimStr(text)
     if (!txt) fail(ERR.BAD_REQUEST, '请写完成说明')
     if (textLen(txt) > 300) fail(ERR.BAD_REQUEST, '完成说明最多 300 个字')
-    const urls = readReportImages(images)
+    const urls = readReportImages(images, ctx.real)
     return mutateMine(orderId, me, (o) => {
       expectStatus(o, S.SERVING)
       const t = now()
@@ -838,6 +884,13 @@ export function createOrderService(ctx) {
       if (urls.length) {
         const store = ctx.load('images')
         imageIds = urls.map((url) => {
+          // 驳回后可复用本轮已交过的截图，不得引用其他订单或改派前的文件。
+          if (ctx.real && isStoredImage(url)) {
+            const image = store.find((m) => m.orderId === o.id && m.image.url === url)
+            const reports = o.reports.slice(o.reportOffset || 0)
+            if (!image || !reports.some((r) => r.imageIds.includes(image.id))) fail(ERR.BAD_REQUEST, '请选择本次服务的截图')
+            return image.id
+          }
           const id = `m${randStr(10, ALNUM)}`
           store.push({ id, orderId: o.id, image: { url }, createdAt: t })
           return id
@@ -856,6 +909,7 @@ export function createOrderService(ctx) {
     settleExpired,
     deliverOrder,
     createOrder,
+    updateTeamCode,
     pay,
     release,
     start,

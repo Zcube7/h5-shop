@@ -26,9 +26,10 @@ const portrait = computed(() => Object.hasOwn(portraits, props.id) ? portraits[p
 
 <template>
   <img
-    v-if="avatar?.startsWith('data:image/') && !failed"
+    v-if="(avatar?.startsWith('data:image/') || avatar?.startsWith('/api/files/')) && !failed"
     class="booster-avatar"
     :src="avatar"
+    referrerpolicy="no-referrer"
     :alt="label"
     @error="failed = true"
   />

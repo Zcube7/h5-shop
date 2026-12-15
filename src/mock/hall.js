@@ -89,6 +89,7 @@ function hallOrder(o, c, covers) {
   const { title, categoryId, optionLabel, optionGroup, unit } = o.goods
   return {
     id: o.id, status: o.status, offlineService: o.offlineService, paidAt: o.paidAt, releasedAt: o.releasedAt, quantity: o.quantity, amount: o.amount,
+    ...(o.version != null && { version: o.version }),
     goods: { title, categoryId, optionLabel, optionGroup, unit, image: publicImage(o.goods.image || covers.get(o.goods.id)) },
     size: sizeOf(o), count: count(o), named: preferredBoostersOf(o).some((b) => b.id === me.id),
     mine: own ? (own.ids.length === 2 ? 'pair' : 'solo') : '',

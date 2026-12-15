@@ -5,6 +5,7 @@ import BoosterAvatar from '@/components/BoosterAvatar.vue'
 import { getVipFamily, confirmVipFamily } from '@/api/user'
 import { FAMILY_FIRST_PICK } from '@/constants/vip'
 import { formatPrice } from '@/utils/format'
+import { useLiveRefresh } from '@/composables/useLiveRefresh'
 
 const card = ref(null)
 const family = ref(null)
@@ -29,17 +30,17 @@ const canSave = computed(() => canChoose.value && chosen.value.length >= (first.
   chosen.value.length <= maximum.value && chosen.value.filter((b) => !b.inFamily).length <= family.value.free)
 
 let revision = 0
-async function load() {
+async function load(silent = false) {
   const request = ++revision
   try {
-    const latest = await getVipFamily()
-    if (request !== revision) return
+    const latest = await getVipFamily({ silent })
+    if (request !== revision || (silent && (saving.value || visible.value))) return
     family.value = latest
     failed.value = false
     if (!canChoose.value) visible.value = false
     picked.value = picked.value.filter((id) => latest.candidates.some((b) => b.id === id))
   } catch {
-    if (request !== revision) return
+    if (request !== revision || (silent && family.value)) return
     failed.value = true
     visible.value = false
   }
@@ -67,6 +68,7 @@ function open() {
   visible.value = true
 }
 defineExpose({ open })
+useLiveRefresh(() => !saving.value && !visible.value && load(true))
 
 function toggle(b) {
   if (saving.value) return

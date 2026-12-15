@@ -6,7 +6,9 @@ import UserAvatar from '@/components/UserAvatar.vue'
 import { getOrderCounts } from '@/api/order'
 import { resetMockData } from '@/api/user'
 import { useContact } from '@/composables/useContact'
-import { USE_MOCK } from '@/config'
+import { REAL_BACKEND, USE_MOCK } from '@/config'
+import { useLiveRefresh } from '@/composables/useLiveRefresh'
+import { loginFor } from '@/router/buyer'
 import { useShopStore } from '@/stores/shop'
 import { useUserStore } from '@/stores/user'
 import { formatPrice, maskPhone } from '@/utils/format'
@@ -19,11 +21,23 @@ const profile = computed(() => user.profile)
 const vip = computed(() => profile.value?.vip)
 const counts = ref({ pending: 0, ongoing: 0, refunding: 0 })
 
-async function refresh() {
-  const [, c] = await Promise.all([user.fetch().catch(() => null), getOrderCounts().catch(() => null)])
+async function refresh(silent = false) {
+  if (user.guest) return
+  const [, c] = await Promise.all([user.fetch({ silent }).catch(() => null), getOrderCounts().catch(() => null)])
   if (c) counts.value = c
 }
 onMounted(refresh)
+useLiveRefresh(() => refresh(true))
+
+async function signOut() {
+  try {
+    await showConfirmDialog({ title: '退出登录', message: '退出后需要重新登录才能查看订单。', confirmButtonText: '退出' })
+    await user.signOut()
+    showToast('已退出登录')
+  } catch {
+    // 取消或退出失败时保留当前页面。
+  }
+}
 
 const badge = (n) => (n > 0 ? n : undefined)
 
@@ -56,11 +70,20 @@ const openAdmin = () => window.open('./admin.html', '_blank')
 
 <template>
   <div class="tab-page mine">
-    <div class="head" @click="router.push('/mine/profile')">
-      <UserAvatar :name="profile?.nickname || ''" :color="profile?.avatarColor" :size="60" />
+    <router-link v-if="user.guest" class="head" :to="loginFor()">
+      <UserAvatar name="访客" :size="60" />
       <div class="who">
-        <div class="name">{{ profile?.nickname || '加载中…' }}</div>
-        <div class="meta">
+        <div class="name">登录 / 注册</div>
+        <div class="meta">登录后下单、查看进度和会员等级</div>
+      </div>
+      <van-icon name="arrow" class="arrow" />
+    </router-link>
+    <div v-else class="head" @click="router.push('/mine/profile')">
+      <UserAvatar :name="profile?.nickname || user.account?.nickname || ''" :src="profile?.avatar" :color="profile?.avatarColor" :size="60" />
+      <div class="who">
+        <div class="name">{{ profile?.nickname || user.account?.nickname || '加载中…' }}</div>
+        <div v-if="REAL_BACKEND" class="meta">账号 {{ user.account?.username }} · ID {{ user.account?.id }}</div>
+        <div v-else class="meta">
           ID {{ profile?.id }} · {{ profile?.phone ? maskPhone(profile.phone) : '未绑定手机' }}
         </div>
         <div v-if="profile?.bio" class="bio">{{ profile.bio }}</div>
@@ -97,8 +120,10 @@ const openAdmin = () => window.open('./admin.html', '_blank')
     </div>
 
     <van-cell-group inset class="menu">
-      <van-cell title="个人信息" icon="contact-o" is-link to="/mine/profile" />
+      <van-cell v-if="!user.guest" title="个人信息" icon="contact-o" is-link to="/mine/profile" />
+      <van-cell v-if="user.account" title="账号安全" icon="shield-o" value="密码与恢复码" is-link to="/mine/security" />
       <van-cell title="联系客服" icon="service-o" is-link @click="showContact" />
+      <van-cell v-if="user.account" title="退出登录" icon="revoke" clickable @click="signOut" />
     </van-cell-group>
 
     <van-cell-group v-if="USE_MOCK" inset class="menu">
@@ -106,7 +131,7 @@ const openAdmin = () => window.open('./admin.html', '_blank')
       <van-cell title="重置演示数据" icon="replay" is-link @click="onReset" />
     </van-cell-group>
 
-    <p class="foot">演示版 v0.2 · 数据只保存在本机浏览器</p>
+    <p v-if="!REAL_BACKEND" class="foot">演示版 v0.2 · 数据只保存在本机浏览器</p>
   </div>
 </template>
 

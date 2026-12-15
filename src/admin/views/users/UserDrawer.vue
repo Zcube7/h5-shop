@@ -2,6 +2,7 @@
 // 用户详情抽屉：挂在布局里只放一份，任何页面调 admin.openUser(id) 打开
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { dispatchableStaff } from '../../utils/serviceFields'
 import { FAMILY_SIZES } from '@/constants/vip'
 import { maskPhone } from '@/utils/format'
 import { ordersApi, staffApi, usersApi } from '../../api'
@@ -54,7 +55,7 @@ const editableIds = computed({
     perks.value.familyIds = [...fixedIds.value, ...ids.filter((id) => !fixedIds.value.includes(id))]
   },
 })
-const boosters = computed(() => staff.value.filter((s) => s.role === 'booster' && s.status === 'active' && !fixedIds.value.includes(s.id)))
+const boosters = computed(() => dispatchableStaff(staff.value).filter((s) => s.role === 'booster' && s.status === 'active' && !fixedIds.value.includes(s.id)))
 const unavailable = computed(() => editableIds.value.filter((id) => !boosters.value.some((s) => s.id === id)))
 const familyChanged = computed(() => perks.value?.familyIds.join() !== savedPerks.value?.familyIds.join())
 const perksDirty = computed(() => !!perks.value && (perks.value.birthday !== savedPerks.value.birthday || familyChanged.value))
@@ -346,7 +347,7 @@ const initial = (name) => Array.from(name || '?')[0]
                   collapse-tags-tooltip
                   :max-collapse-tags="2"
                   :multiple-limit="editableLimit"
-                  placeholder="按昵称或账号搜索已启用的打手"
+                  placeholder="按昵称或账号搜索可选打手"
                 >
                   <el-option v-for="s in boosters" :key="s.id" :label="`${s.name}（${s.username}）`" :value="s.id" />
                   <el-option

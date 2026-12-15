@@ -1,3 +1,5 @@
+import { REAL_BACKEND } from '../config.js'
+
 // 金额一律用整数「分」存储，只在展示时换算成元
 export function formatPrice(cents) {
   const n = Number(cents) || 0
@@ -18,6 +20,11 @@ const pad = (n) => String(n).padStart(2, '0')
 export function formatTime(ts) {
   if (!ts) return ''
   const d = new Date(ts)
+  if (REAL_BACKEND) {
+    // 商城与客服后台统一按北京时间显示，避免依赖买家设备的时区。
+    d.setUTCHours(d.getUTCHours() + 8)
+    return d.toISOString().slice(0, 19).replace('T', ' ')
+  }
   return (
     `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
     `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`

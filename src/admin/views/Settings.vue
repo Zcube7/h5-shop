@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { USE_MOCK } from '@/config'
+import { REAL_BACKEND, USE_MOCK } from '@/config'
 import { DEFAULT_VIP_THRESHOLDS, VIP_NAMES } from '@/constants/vip'
 import { settingsApi } from '../api'
 import MeterBar from '../components/MeterBar.vue'
@@ -144,7 +144,7 @@ async function resetDemo() {
 
       <div class="panel">
         <h3 class="panel-title">交易规则</h3>
-        <el-form-item label="虚拟商品付款时限">
+        <el-form-item v-if="!REAL_BACKEND" label="虚拟商品付款时限">
           <el-input-number v-model="form.payTimeoutMin" :min="5" :max="120" :step="5" step-strictly controls-position="right" />
           <span class="unit">分钟</span>
           <div class="hint">仅适用于新建的普通虚拟商品订单。超时自动取消并释放卡密。陪玩服务由客服线下收款，不受此限制。</div>
@@ -159,7 +159,7 @@ async function resetDemo() {
           <span class="unit">天内可申请</span>
           <div class="hint">此期限从订单完成时开始计算。</div>
         </el-form-item>
-        <el-form-item label="库存告急阈值">
+        <el-form-item v-if="!REAL_BACKEND" label="库存告急阈值">
           <el-input-number v-model="form.lowStock" :min="0" :max="999" controls-position="right" />
           <span class="unit">条</span>
           <div class="hint">在售卡密商品的可售数不超过这个数，就会出现在概览的「库存告急」里</div>

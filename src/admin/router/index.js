@@ -1,10 +1,12 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
+import { REAL_BACKEND } from '@/config'
 import { canVisit, homeOf } from '../roles'
 import { useAuthStore } from '../stores/auth'
 
 // meta.menu = 左侧菜单里高亮哪一项（也决定哪些角色能进，见 roles.js）
 const routes = [
   { path: '/login', name: 'login', component: () => import('../views/Login.vue'), meta: { title: '登录', public: true } },
+  ...(REAL_BACKEND ? [{ path: '/password', name: 'password', component: () => import('../views/Password.vue'), meta: { title: '修改密码' } }] : []),
   {
     path: '/',
     // 布局也按需加载：api/request.js 要引用路由（401 跳登录），静态引用布局会形成循环依赖，热更新时报错
@@ -16,12 +18,12 @@ const routes = [
       { path: 'b/work', name: 'booster-work', component: () => import('../views/work/BoosterWork.vue'), meta: { title: '我的接单', menu: '/b/work' } },
       { path: 'b/hall/:orderId?', name: 'booster-hall', component: () => import('../views/work/GrabHall.vue'), meta: { title: '抢单大厅', menu: '/b/hall' } },
       { path: 'orders', name: 'orders', component: () => import('../views/orders/OrderList.vue'), meta: { title: '订单', menu: '/orders' } },
-      { path: 'staff', name: 'staff', component: () => import('../views/staff/StaffList.vue'), meta: { title: '打手管理', menu: '/staff' } },
+      { path: 'staff', name: 'staff', component: () => import('../views/staff/StaffList.vue'), meta: { title: REAL_BACKEND ? '员工与打手' : '打手管理', menu: '/staff' } },
       { path: 'families', name: 'families', component: () => import('../views/users/FamilyList.vue'), meta: { title: 'VIP 小家庭', menu: '/families' } },
       { path: 'goods', name: 'goods', component: () => import('../views/goods/GoodsList.vue'), meta: { title: '商品', menu: '/goods' } },
       { path: 'goods/new', name: 'goods-new', component: () => import('../views/goods/GoodsEdit.vue'), meta: { title: '新增商品', menu: '/goods' } },
       { path: 'goods/:id/edit', name: 'goods-edit', component: () => import('../views/goods/GoodsEdit.vue'), meta: { title: '编辑商品', menu: '/goods' } },
-      { path: 'goods/:id/cards', name: 'goods-cards', component: () => import('../views/goods/GoodsCards.vue'), meta: { title: '卡密库存', menu: '/goods', adminOnly: true } },
+      ...(!REAL_BACKEND ? [{ path: 'goods/:id/cards', name: 'goods-cards', component: () => import('../views/goods/GoodsCards.vue'), meta: { title: '卡密库存', menu: '/goods', adminOnly: true } }] : []),
       { path: 'users', name: 'users', component: () => import('../views/users/UserList.vue'), meta: { title: '用户', menu: '/users' } },
       { path: 'categories', name: 'categories', component: () => import('../views/Categories.vue'), meta: { title: '分类', menu: '/categories' } },
       { path: 'banners', name: 'banners', component: () => import('../views/Banners.vue'), meta: { title: 'Banner', menu: '/banners' } },
@@ -40,10 +42,14 @@ const router = createRouter({
 // 没登录只能看登录页；进了没权限的页面回到这个角色的首页。令牌过期由接口返回 401 时再跳（见 api/request.js）
 router.beforeEach((to) => {
   const auth = useAuthStore()
-  if (!to.meta.public && !auth.token) return { name: 'login', query: to.fullPath !== '/' ? { redirect: to.fullPath } : {} }
+  if (!to.meta.public && !auth.loggedIn) return { name: 'login', query: to.fullPath !== '/' ? { redirect: to.fullPath } : {} }
+  if (auth.mustChangePassword && to.name !== 'password') {
+    const redirect = to.name === 'login' ? to.query.redirect : to.fullPath
+    return { name: 'password', query: { redirect }, replace: true }
+  }
   // 从播报进入时，不能用当前客服或管理员身份代替打手报名。
   if (to.name === 'booster-hall' && auth.role !== 'booster') return { name: 'login', query: { redirect: to.fullPath } }
-  if (to.name === 'login' && auth.token) {
+  if (to.name === 'login' && auth.loggedIn) {
     if (auth.role !== 'booster' && typeof to.query.redirect === 'string' && /^\/b\/hall(?:[/?]|$)/.test(to.query.redirect)) return true
     return { path: homeOf(auth.role) }
   }

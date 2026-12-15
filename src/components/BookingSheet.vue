@@ -1,9 +1,9 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { showImagePreview } from 'vant'
 import { createOrder } from '@/api/order'
-import { USE_MOCK } from '@/config'
+import { REAL_BACKEND, USE_MOCK } from '@/config'
 import { servicePrice, discountText } from '@/constants/vip'
 import { formatOptionLabel, formatPrice } from '@/utils/format'
 import { demoFormValues } from '@/utils/demoForm'
@@ -30,6 +30,14 @@ const visibleBoosters = computed(() => searching.value
 const qty = ref(1)
 const values = ref([])
 const remark = ref('')
+const booking = reactive({ contactType: 'qq', contact: '', gameId: '', teamCode: '' })
+let lastAttempt = null
+watch(show, (visible) => {
+  if (visible || !REAL_BACKEND) return
+  lastAttempt = null
+  booking.contact = booking.gameId = booking.teamCode = remark.value = ''
+  values.value = []
+})
 const busy = ref(false)
 const error = ref('')
 const item = computed(() => props.goods.options.find((o) => o.id === selection.value))
@@ -80,6 +88,8 @@ function toggleBooster(id) {
 }
 
 function open() {
+  Object.assign(booking, { contactType: 'qq', contact: '', gameId: '', teamCode: '' })
+  lastAttempt = null
   values.value = props.goods.form.map(() => '')
   remark.value = ''
   boosterIds.value = props.goods.boosters.some((b) => b.id === props.preferredId) ? [props.preferredId] : []
@@ -97,7 +107,7 @@ function bookingTerms(goods) {
 }
 watch(() => props.goods, (updated, previous) => {
   if (!show.value || busy.value) return
-  if (!updated.onSale || !updated.options.length) {
+  if (!updated.onSale || !updated.options.length || !updated.vip) {
     show.value = false
     return
   }
@@ -123,6 +133,16 @@ async function submit() {
   if (busy.value || !item.value || item.value.blocked) return
   if (step.value === 1) return changeStep(2)
   const data = props.goods
+  if (REAL_BACKEND) {
+    for (const [key, label] of [['contact', '联系方式'], ['gameId', '游戏 ID'], ['teamCode', '组队码']]) {
+      const length = [...booking[key].trim()].length
+      if (!length || length > 50) {
+        error.value = label + '需填写 1 至 50 个字符'
+        scrollEl.value?.querySelector('.' + key + ' input')?.focus()
+        return
+      }
+    }
+  }
   const missing = data.form.findIndex((f, i) => f.required && !values.value[i]?.trim())
   if (missing >= 0) {
     error.value = '请填写' + data.form[missing].label
@@ -132,11 +152,22 @@ async function submit() {
   busy.value = true
   error.value = ''
   try {
-    const order = await createOrder({
+    const payload = {
       goodsId: data.id, quantity: qty.value, optionId: item.value.id,
       preferredBoosterIds: [...boosterIds.value], expectedAmount: amount.value,
       form: values.value.map((v) => v.trim()), remark: remark.value.trim(),
-    })
+      ...(REAL_BACKEND && {
+        contactType: booking.contactType, contact: booking.contact.trim(),
+        gameId: booking.gameId.trim(), teamCode: booking.teamCode.trim(),
+      }),
+    }
+    // 网络中断后原样重试沿用请求编号。只在本次弹窗的内存中保存。
+    if (REAL_BACKEND) {
+      const signature = JSON.stringify(payload)
+      if (lastAttempt?.signature !== signature) lastAttempt = { signature, key: crypto.randomUUID() }
+    }
+    const order = await createOrder(payload, { idempotencyKey: lastAttempt?.key })
+    lastAttempt = null
     show.value = false
     await router.push('/order/' + order.id)
   } catch (e) {
@@ -162,7 +193,7 @@ async function submit() {
         </div>
         <button type="button" aria-label="关闭" :disabled="busy" @click="show = false"><van-icon name="cross" /></button>
       </header>
-      <div class="member">
+      <div v-if="goods.vip" class="member">
         <van-icon name="vip-card-o" size="18" />
         <strong>{{ goods.vip.name }}{{ goods.vip.level ? '' : '用户' }}</strong>
         <span v-if="quote?.benefit">{{ quote.benefit }} {{ discountText(quote.rate) }}</span>
@@ -236,10 +267,24 @@ async function submit() {
           <p v-if="!goods.boosters.length" class="hint">暂无可接单打手，可不指定，由客服后续安排。</p>
           <p v-else-if="goods.boosters.length === 1" class="hint">当前仅 1 人可接单，也可不指定，由客服安排。</p>
           <p v-else class="hint">{{ full ? '已选满，点已选打手可取消后换人。' : '可同时选择两名打手。' }}最终安排以客服派单为准。</p>
-          <h3 v-if="goods.form.length">下单资料
+          <h3 v-if="REAL_BACKEND || goods.form.length">下单资料
             <button v-if="USE_MOCK" class="demo" type="button" @click="values = demoFormValues(goods.form)">填入演示资料</button>
           </h3>
           <p v-if="goods.form.length && USE_MOCK" class="hint">本地演示，请勿填写真实账号、密码或联系方式。</p>
+          <div v-if="REAL_BACKEND" class="booking-info" @input="error = ''">
+            <div class="contact-options" role="group" aria-label="联系方式">
+              <span>联系方式</span>
+              <button v-for="kind in ['qq', 'wechat']" :key="kind" type="button" :aria-pressed="booking.contactType === kind"
+                :disabled="busy" @click="booking.contactType = kind">{{ kind === 'qq' ? 'QQ' : '微信' }}</button>
+            </div>
+            <van-field v-model="booking.contact" class="contact" :label="booking.contactType === 'qq' ? 'QQ 号' : '微信号'" required
+              maxlength="50" autocomplete="off" :disabled="busy" placeholder="仅供客服联系你" />
+            <van-field v-model="booking.gameId" class="gameId" label="游戏 ID" required maxlength="50"
+              autocomplete="off" :disabled="busy" placeholder="填写游戏内 ID" />
+            <van-field v-model="booking.teamCode" class="teamCode" label="组队码" required maxlength="50"
+              autocomplete="off" :disabled="busy" placeholder="可在订单详情更新" />
+            <p class="hint">联系方式仅你、客服和管理员可见。服务进行中，接单打手可查看游戏 ID 和组队码。请勿填写密码或验证码。</p>
+          </div>
           <van-field v-for="(field, i) in goods.form" :key="field.label" v-model="values[i]" :label="field.label" class="order-field"
             :type="field.label.includes('密码') ? 'password' : 'text'" autocomplete="off" :required="field.required"
             :disabled="busy" maxlength="50" :placeholder="(field.required ? '请填写' : '选填') + (field.visible === 'staff' ? '，仅客服可见' : '')" @update:model-value="error = ''" />
@@ -339,6 +384,10 @@ button.choice:disabled { color: #84888b; background: #f6f6f6; cursor: default; }
 .summary { margin-top: 14px; padding: 12px; background: #f5f7f8; border-radius: 8px; overflow-wrap: anywhere; }
 .summary b { white-space: nowrap; }
 button.demo { float: right; color: #c93e12; font-size: 13px; }
+.contact-options { display: flex; align-items: center; gap: 8px; padding: 6px 8px; }
+.contact-options span { width: var(--van-field-label-width); }
+.contact-options button:not(.van-button) { flex: 1; min-height: 34px; padding: 5px; border-radius: 8px; color: #495652; background: #f4f5f6; }
+.contact-options button:not(.van-button)[aria-pressed=true] { background: #fff2e7; color: #b73e0f; box-shadow: inset 0 0 0 1px #f27643; }
 footer { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid #eceff0; }
 footer p.hint, footer p[role="alert"], .quantity { margin: 0 0 10px; }
 footer p[role="alert"] { color: var(--price); font-size: 13px; }

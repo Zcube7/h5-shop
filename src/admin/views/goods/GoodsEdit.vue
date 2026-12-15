@@ -5,6 +5,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Plus } from '@element-plus/icons-vue'
 import ImagePicker from '../../components/ImagePicker.vue'
 import PriceOptions from './PriceOptions.vue'
+import { REAL_BACKEND } from '@/config'
+import { businessFields } from '../../utils/serviceFields'
 import { VIP_NAMES } from '@/constants/vip'
 import { FORM_VISIBLE_TEXT, SERVICE_UNITS } from '@/constants/order'
 import { centsToYuan, yuanToCents } from '@/utils/money'
@@ -31,11 +33,11 @@ const MODES = [
   { value: 'fixed', label: '固定内容', desc: '所有买家拿到同一份内容（比如网盘链接 + 提取码），不限库存' },
   { value: 'manual', label: '人工发货', desc: '付款后订单进入「待发货」，由你在订单里填写交付内容' },
 ]
-const serviceFields = () => [
+const serviceFields = () => businessFields([
   { label: '游戏区服', required: true, visible: 'booster' },
   { label: '游戏昵称', required: true, visible: 'booster' },
   { label: 'QQ / 微信', required: true, visible: 'staff' },
-]
+])
 const orderTypes = ref([])
 let originalOptions = []
 
@@ -142,6 +144,7 @@ onMounted(async () => {
 })
 
 function fill(g) {
+  const fields = businessFields(g.deliver.form || [])
   originalOptions = g.options || []
   amounts.price = g.price == null ? '' : centsToYuan(g.price)
   amounts.originPrice = g.originPrice ? centsToYuan(g.originPrice) : ''
@@ -153,7 +156,7 @@ function fill(g) {
     userLimit: g.userLimit || 0,
     vipDiscount: g.vipDiscount !== false,
     vipType: g.vipType || 'other',
-    collectFields: g.deliver.mode !== 'service' || !!g.deliver.form?.length,
+    collectFields: g.deliver.mode !== 'service' || !!fields.length,
     title: g.title,
     subtitle: g.subtitle,
     categoryId: g.categoryId,
@@ -168,15 +171,15 @@ function fill(g) {
     descText: g.description.join('\n'),
     noticeText: g.notice.join('\n'),
     deliver: {
-      mode: g.deliver.mode,
-      fields: [...g.deliver.fields],
-      content: g.deliver.content.length ? g.deliver.content.map((f) => ({ ...f })) : [{ label: '下载链接', value: '' }],
+      mode: REAL_BACKEND ? 'service' : g.deliver.mode,
+      fields: [...(g.deliver.fields || [])],
+      content: g.deliver.content?.length ? g.deliver.content.map((f) => ({ ...f })) : [{ label: '下载链接', value: '' }],
       tip: g.deliver.tip,
       unit: g.deliver.unit || '小时',
       min: g.deliver.min || 1,
       orderType: g.deliver.orderType || orderTypes.value[0]?.id || '',
       // 保留原人工发货商品的资料要求，切换方式时不要带入陪玩字段。
-      form: g.deliver.mode === 'service' && g.deliver.form?.length ? g.deliver.form : serviceFields(),
+      form: g.deliver.mode === 'service' && fields.length ? fields : serviceFields(),
       manualForm: g.deliver.mode === 'manual' ? g.deliver.form || [] : [],
     },
   })
@@ -227,7 +230,7 @@ function payload() {
     notice: lines(form.noticeText),
     deliver:
       d.mode === 'service'
-        ? { mode: 'service', unit: d.unit, min: d.min, orderType: d.orderType, form: form.collectFields ? d.form : [], fields: [], content: [], tip: d.tip }
+        ? { mode: 'service', unit: d.unit, min: d.min, orderType: d.orderType, form: form.collectFields ? businessFields(d.form) : [], fields: [], content: [], tip: d.tip }
         : {
             mode: d.mode,
             fields: d.mode === 'fixed' ? [] : d.fields,
@@ -385,8 +388,8 @@ const viewInShop = () => window.open(`./index.html#/goods/${id.value}`, '_blank'
       </div>
 
       <div class="panel">
-        <h3 class="panel-title">交付方式</h3>
-        <el-form-item label="方式">
+        <h3 class="panel-title">{{ REAL_BACKEND ? '服务设置' : '交付方式' }}</h3>
+        <el-form-item v-if="!REAL_BACKEND" label="方式">
           <el-radio-group v-model="form.deliver.mode" class="modes" @change="onModeChange">
             <el-radio v-for="m in MODES" :key="m.value" :value="m.value" border>
               <b>{{ m.label }}</b>
@@ -442,7 +445,8 @@ const viewInShop = () => window.open(`./index.html#/goods/${id.value}`, '_blank'
             <el-input v-model="form.deliver.tip" maxlength="30" show-word-limit placeholder="比如：派单后一般 10 分钟内开黑" style="max-width: 420px" />
           </el-form-item>
           <el-form-item label="下单信息">
-            <el-switch v-model="form.collectFields" active-text="需要买家填写资料" />
+            <el-switch v-model="form.collectFields" :active-text="REAL_BACKEND ? '需要买家填写额外资料' : '需要买家填写资料'" />
+            <div v-if="REAL_BACKEND" class="hint block">下单页统一收集 QQ 或微信、游戏 ID 和组队码。</div>
             <div v-if="form.collectFields" class="hint block">
               <el-tag v-for="f in form.deliver.form" :key="f.label" class="form-tag" effect="plain" :type="f.visible === 'booster' ? 'success' : f.visible === 'serving' ? 'warning' : 'info'">
                 {{ f.label }}{{ f.required ? '' : '（选填）' }} · {{ FORM_VISIBLE_TEXT[f.visible] }}

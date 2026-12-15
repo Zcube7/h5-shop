@@ -5,10 +5,12 @@ import { showToast } from 'vant'
 import PayPanel from '@/components/PayPanel.vue'
 import OrderStatus from '@/components/OrderStatus.vue'
 import ServiceProgress from '@/components/ServiceProgress.vue'
+import TeamInfo from '@/components/TeamInfo.vue'
 import { getOrder } from '@/api/order'
 import { deliverTag } from '@/constants/order'
 import { discountText, VIP_NAMES } from '@/constants/vip'
-import { USE_MOCK } from '@/config'
+import { REAL_BACKEND, USE_MOCK } from '@/config'
+import { useLiveRefresh } from '@/composables/useLiveRefresh'
 import { useContact } from '@/composables/useContact'
 import { canOrderAction, useOrderActions } from '@/composables/useOrderActions'
 import { copyText } from '@/utils/clipboard'
@@ -34,6 +36,7 @@ const rejected = computed(() => !!order.value?.refundRejectReason && !['refundin
 
 let revision = 0
 function setOrder(o) {
+  if (o.version != null && o.version < order.value?.version) return
   revision++
   order.value = o
   remain.value = can('pay') ? Math.max(0, o.expireAt - Date.now()) : 0
@@ -51,7 +54,7 @@ async function load(silent = false) {
     const updated = await getOrder(route.params.id, { silent })
     if (request === revision) setOrder(updated)
   } catch (e) {
-    if (request === revision && e?.code === 404) order.value = null
+    if (request === revision && [401, 403, 404].includes(e?.code)) order.value = null
   } finally {
     loading.value = false
   }
@@ -67,6 +70,7 @@ onMounted(async () => {
   }
 })
 onUnmounted(() => window.removeEventListener('storage', onStorage))
+useLiveRefresh(() => load(true))
 
 function onPaid(o) {
   setOrder(o)
@@ -98,6 +102,7 @@ async function run(fn) {
       </div>
 
       <ServiceProgress v-if="service" :order="order" />
+      <TeamInfo v-if="REAL_BACKEND && service" :order="order" @updated="setOrder" @refresh="load()" />
 
       <div v-if="order.deliverables.length" class="card deliver" :class="{ revoked }">
         <h3 class="card-title">
@@ -147,7 +152,7 @@ async function run(fn) {
         </van-cell>
       </van-cell-group>
 
-      <van-cell-group inset class="info-cells kv-cells">
+      <van-cell-group inset class="info-cells kv-cells" :title="REAL_BACKEND ? '订单信息 · 北京时间' : undefined">
         <van-cell title="订单编号" :value="order.id" is-link arrow-direction="" @click="copyText(order.id, '订单号已复制')">
           <template #right-icon><van-icon name="description-o" class="copy-icon" /></template>
         </van-cell>

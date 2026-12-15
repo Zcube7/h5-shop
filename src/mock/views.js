@@ -4,8 +4,9 @@ import { ORDER_STATUS as S, SERVICE_STATUSES } from '../constants/order.js'
 import { preferredBoostersOf } from '../utils/orderBoosters.js'
 import { partnerOf } from './partners.js'
 import { hallStaffView } from './hall.js'
-import { canCancel, canRefund, canRelease, REPORT_BUYER_TEXT } from './orders.js'
+import { canCancel, canEditTeamCode, canRefund, canRelease, REPORT_BUYER_TEXT } from './orders.js'
 import { acceptedBoosterIds, assignedBoosterIds } from './dispatch.js'
+import { realFormField } from './seed.js'
 import { lockedFamily } from './vipFamily.js'
 import { publicImage } from './placeholder.js'
 import { boosterSplit, EMPTY_SUMMARY, isIncomeOrder, splitAmount, summarizeByUser, vipLevelOf } from './stats.js'
@@ -23,8 +24,13 @@ export function imageResolver(images) {
 const isService = (o) => o.goods?.deliverMode === 'service'
 
 // 账号类字段只在打手服务中返回原文。下单回执、买家和客服界面都只需知道有没有填写。
-function maskedForm(order) {
-  return (order.form || []).map(({ label, value, visible, cleared }) => ({
+function orderForm(order, c) {
+  const fields = order.form || []
+  return c.real ? fields.filter(realFormField) : fields
+}
+
+function maskedForm(order, c) {
+  return orderForm(order, c).map(({ label, value, visible, cleared }) => ({
     label,
     visible,
     value: cleared ? '' : visible === 'serving' && value ? '••••••' : value,
@@ -63,6 +69,14 @@ export function boosterActions(o, boosterId) {
 
 const who = (st) => (st ? { id: st.id, name: st.name } : null)
 
+// 买家本人及客服、管理员的详情专用，列表与派单台只带版本号。
+function bookingDetails(o) {
+  return {
+    contactType: o.contactType, contact: o.contact, gameId: o.gameId, teamCode: o.teamCode,
+    canEditTeamCode: canEditTeamCode(o),
+  }
+}
+
 // 买家与客服读取下单时的意向快照，不随实际派单或员工更名而变化。
 function preferredView(order) {
   const preferredBoosters = preferredBoostersOf(order)
@@ -76,11 +90,13 @@ function preferredView(order) {
 export function staffOrderView(o, c, detail = false) {
   const boosterIds = assignedBoosterIds(o)
   const accepted = acceptedBoosterIds(o)
+  const { contactType, contact, gameId, teamCode, ...common } = o
   const v = {
-    ...o,
+    ...common,
+    ...(c.real && detail && bookingDetails(o)),
     ...hallStaffView(o, c.staffById),
     ...preferredView(o),
-    form: maskedForm(o),
+    form: maskedForm(o, c),
     goods: { ...o.goods, image: c.orderImage(o) },
     buyer: c.buyer(o.userId),
     canRefund: canRefund(o, c.settings, c.now),
@@ -128,7 +144,7 @@ function assignmentReports(o) {
 
 /**
  * 打手看的订单：看不到买家是谁、买家留言、处理记录、仅客服的字段；
- * 账号密码只在客服开始服务后、订单进行中时给。
+ * 正式店铺只在订单进行中向当班打手展示游戏 ID 和组队码。
  */
 export function boosterOrderView(o, c, detail = false) {
   const serving = o.status === S.SERVING
@@ -137,19 +153,22 @@ export function boosterOrderView(o, c, detail = false) {
   const otherId = team.find((id) => id !== c.me.id)
   const cs = c.staffById.get(o.csId)
   const reports = assignmentReports(o)
+  const form = orderForm(o, c)
   const last = reports[reports.length - 1]
   return {
     id: o.id,
+    ...(c.real && { version: o.version }),
+    ...(c.real && serving && team.includes(c.me.id) && { gameId: o.gameId, teamCode: o.teamCode }),
     status: o.status,
     stage: boosterStage(o),
     paused: o.status === S.REFUNDING,
     goods: { id: o.goods.id, title: o.goods.title, image: c.orderImage(o), categoryId: o.goods.categoryId, unit: o.goods.unit || '',
       optionGroup: o.goods.optionGroup, optionLabel: o.goods.optionLabel },
     quantity: o.quantity,
-    form: (o.form || [])
+    form: form
       .filter((f) => f.visible === 'booster' || (f.visible === 'serving' && serving))
       .map((f) => ({ label: f.label, value: f.value, visible: f.visible })),
-    hasSecret: (o.form || []).some((f) => f.visible === 'serving'),
+    hasSecret: form.some((f) => f.visible === 'serving'),
     dispatchNote: o.dispatchNote,
     orderTypeName: o.orderTypeName,
     ratio: o.ratio,
@@ -212,8 +231,12 @@ const BUYER_KEYS = [
 export function buyerOrderView(o, c, detail = false) {
   const v = preferredView(o)
   for (const k of BUYER_KEYS) v[k] = o[k]
+  if (c.real) {
+    v.version = o.version
+    if (detail) Object.assign(v, bookingDetails(o))
+  }
   v.goods = { ...o.goods, image: c.orderImage(o) }
-  v.form = maskedForm(o)
+  v.form = maskedForm(o, c)
   v.canCancel = canCancel(o)
   v.canRefund = canRefund(o, c.settings, c.now)
   // 升级前已报单、仍在等待审核的订单由管理员接手，历史审核记录保留原操作人。
@@ -260,6 +283,7 @@ export function viewContext(ctx, me = null) {
   let partner
   return {
     settings,
+    real: ctx.real,
     now: ctx.now(),
     orderImage(o) {
       if (o.goods.image || !o.demo) return publicImage(o.goods.image)

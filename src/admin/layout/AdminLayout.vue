@@ -1,8 +1,9 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { ArrowDown, Shop, Switch } from '@element-plus/icons-vue'
-import { USE_MOCK } from '@/config'
+import { REAL_BACKEND, USE_MOCK } from '@/config'
 import { ROLE_TEXT, SWITCH_ACCOUNTS } from '@/constants/staff'
 import OrderDrawer from '../views/orders/OrderDrawer.vue'
 import UserDrawer from '../views/users/UserDrawer.vue'
@@ -21,13 +22,23 @@ const menu = computed(() => menuOf(auth.role))
 const badge = (m) => (m.todo === 'work' ? admin.workCount : m.todo === 'orders' ? admin.ordersCount : 0)
 function badgeTitle(m) {
   const { dispatching, awaitingStart, confirming, delivering, refunding } = admin.todo
-  if (m.todo !== 'work') return `待发货 ${delivering}，售后申请 ${refunding}`
+  if (m.todo !== 'work') return REAL_BACKEND ? `售后申请 ${refunding}` : `待发货 ${delivering}，售后申请 ${refunding}`
   const work = `待派单 ${dispatching}，待开始 ${awaitingStart}`
   return admin.canReviewReports ? `${work}，待审核报单 ${confirming}` : work
 }
 
 // 待办数：切回这个标签页时、以及每 15 秒刷新一次（别的标签页可能刚派了单、报了单）
-const onFocus = () => admin.refreshTodo()
+async function onFocus() {
+  if (REAL_BACKEND) {
+    const me = await authApi.me({ silent: true }).catch(() => null)
+    if (!me || !auth.loggedIn) return
+    // 同源 Cookie 可能已在另一个标签页切换账号。重新进入路由守卫，清除旧角色的数据。
+    if (me.id !== auth.id || me.role !== auth.role || me.mustChangePassword) return window.location.reload()
+    auth.set(me)
+    admin.shopName = me.shopName
+  }
+  admin.refreshTodo()
+}
 let timer = 0
 
 onMounted(() => {
@@ -35,7 +46,7 @@ onMounted(() => {
   admin.refreshTodo()
   window.addEventListener('focus', onFocus)
   timer = window.setInterval(() => {
-    if (!document.hidden) admin.refreshTodo()
+    if (!document.hidden) onFocus()
   }, 15_000)
 })
 onBeforeUnmount(() => {
@@ -55,8 +66,17 @@ watch(
 const openShop = () => window.open('./index.html', '_blank')
 
 async function onCommand(cmd) {
+  if (cmd === 'password' && REAL_BACKEND) return router.push({ name: 'password', query: { redirect: route.fullPath } })
   if (cmd === 'logout') {
-    await authApi.logout().catch(() => {})
+    try {
+      await authApi.logout()
+    } catch {
+      if (REAL_BACKEND) {
+        if (auth.loggedIn) ElMessage.error('退出失败，请重试')
+        return
+      }
+    }
+    admin.$reset()
     auth.clear()
     router.replace({ name: 'login' })
   } else if (cmd.startsWith('as:')) {
@@ -66,7 +86,7 @@ async function onCommand(cmd) {
 </script>
 
 <template>
-  <el-container class="layout" :class="{ 'dispatch-layout': route.path === '/work' || auth.role === 'booster' }">
+  <el-container class="layout" :class="{ 'dispatch-layout': REAL_BACKEND || route.path === '/work' || auth.role === 'booster' }">
     <el-aside class="aside">
       <div class="brand">
         <el-icon :size="20"><Shop /></el-icon>
@@ -87,7 +107,7 @@ async function onCommand(cmd) {
         <span class="page-title">{{ route.meta.title }}</span>
         <div class="header-right">
           <el-button v-if="auth.role === 'admin'" link type="primary" @click="openShop">打开商城</el-button>
-          <el-dropdown v-if="USE_MOCK" trigger="click" @command="onCommand">
+          <el-dropdown v-if="USE_MOCK && !REAL_BACKEND" trigger="click" @command="onCommand">
             <span class="switch-btn"><el-icon><Switch /></el-icon>切换角色</span>
             <template #dropdown>
               <el-dropdown-menu>
@@ -101,11 +121,12 @@ async function onCommand(cmd) {
           <el-dropdown trigger="click" @command="onCommand">
             <span class="who">
               <el-tag size="small" effect="plain" :type="auth.role === 'admin' ? 'danger' : auth.role === 'cs' ? 'primary' : 'success'">{{ ROLE_TEXT[auth.role] }}</el-tag>
-              {{ auth.name }}
+              <span class="name ellipsis" :title="auth.name">{{ auth.name }}</span>
               <el-icon><ArrowDown /></el-icon>
             </span>
             <template #dropdown>
               <el-dropdown-menu>
+                <el-dropdown-item v-if="REAL_BACKEND" command="password">修改密码</el-dropdown-item>
                 <el-dropdown-item command="logout">退出登录</el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -192,6 +213,7 @@ async function onCommand(cmd) {
 .main {
   padding: 20px;
 }
+.name { max-width: min(28vw, 180px); }
 .switch-btn {
   display: flex;
   gap: 4px;

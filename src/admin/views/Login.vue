@@ -1,12 +1,13 @@
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Lock, Shop, User } from '@element-plus/icons-vue'
-import { USE_MOCK } from '@/config'
+import { REAL_BACKEND, USE_MOCK } from '@/config'
 import { ROLE_TEXT, SWITCH_ACCOUNTS } from '@/constants/staff'
 import { authApi } from '../api'
 import { homeOf } from '../roles'
 import { useAuthStore } from '../stores/auth'
+import { useAdminStore } from '../stores/admin'
 import { loginAs } from '../utils/demo'
 
 const route = useRoute()
@@ -16,23 +17,55 @@ const redirect = computed(() => typeof route.query.redirect === 'string' && /^\/
 const hallLink = computed(() => redirect.value.startsWith('/b/hall'))
 
 // 假数据模式下预填演示账号
-const form = reactive({ username: USE_MOCK && !hallLink.value ? 'admin' : '', password: USE_MOCK && !hallLink.value ? 'admin123' : '' })
+const demo = USE_MOCK && !REAL_BACKEND
+const setupRequired = ref(false)
+const checking = ref(REAL_BACKEND && !auth.loggedIn)
+const failed = ref(false)
+const form = reactive({
+  username: demo && !hallLink.value ? 'admin' : '', password: demo && !hallLink.value ? 'admin123' : '',
+  name: '', confirmPassword: '',
+})
 const formRef = ref(null)
 const loading = ref(false)
+const setupRules = {
+  username: [{ required: true, pattern: /^[a-z0-9_]{3,20}$/, message: '账号为 3 至 20 位小写字母、数字或下划线', trigger: 'blur' }],
+  name: [{ required: true, whitespace: true, message: '请输入管理员姓名', trigger: 'blur' }],
+  password: [{ required: true, pattern: /^\S{8,64}$/u, message: '密码需为 8 至 64 位，不能包含空白字符', trigger: 'blur' }],
+  confirmPassword: [{ validator: (_, value, cb) => cb(value && value === form.password ? undefined : new Error('两次密码输入不一致')), trigger: 'blur' }],
+}
 const rules = {
   username: [{ required: true, message: '请输入账号', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
 }
 
+async function checkSetup() {
+  checking.value = true
+  failed.value = false
+  try {
+    setupRequired.value = (await authApi.setupStatus()).required
+  } catch {
+    failed.value = true
+  } finally {
+    checking.value = false
+  }
+}
+onMounted(() => { if (checking.value) checkSetup() })
+
 async function submit() {
-  if (!(await formRef.value.validate().catch(() => false))) return
+  if (loading.value || checking.value || failed.value) return
   loading.value = true
   try {
-    const r = await authApi.login(form.username, form.password)
+    if (!(await formRef.value.validate().catch(() => false))) return
+    const r = setupRequired.value ? await authApi.setup(form) : await authApi.login(form.username, form.password)
+    useAdminStore().$reset()
     auth.set(r)
-    router.replace(hallLink.value && r.role !== 'booster' ? homeOf(r.role) : redirect.value || homeOf(r.role))
-  } catch {
-    /* request 已提示 */
+    const target = hallLink.value && r.role !== 'booster' ? homeOf(r.role) : redirect.value || homeOf(r.role)
+    router.replace(auth.mustChangePassword ? { name: 'password', query: { redirect: target } } : target)
+  } catch (err) {
+    if (setupRequired.value && err?.code === 409) {
+      form.password = form.confirmPassword = ''
+      await checkSetup()
+    }
   } finally {
     loading.value = false
   }
@@ -59,30 +92,37 @@ const ROLE_TAG = { admin: 'danger', cs: 'primary', booster: 'success' }
     <div class="box">
       <div class="brand">
         <el-icon :size="26"><Shop /></el-icon>
-        <span>{{ hallLink ? '登录打手账号' : '小店管理后台' }}</span>
+        <span>{{ setupRequired ? '创建首位管理员' : hallLink ? '登录打手账号' : '小店管理后台' }}</span>
       </div>
-      <p v-if="hallLink && auth.token && auth.role !== 'booster'" class="switch-note">
+      <p v-if="hallLink && auth.loggedIn && auth.role !== 'booster'" class="switch-note">
         当前是{{ ROLE_TEXT[auth.role] }}账号，报名需使用打手账号。
         <router-link :to="homeOf(auth.role)">返回工作台</router-link>
       </p>
-      <el-form ref="formRef" :model="form" :rules="rules" size="large" @submit.prevent="submit">
+      <div v-if="checking" class="switch-note">正在检查店铺初始化状态…</div>
+      <el-button v-else-if="failed" class="btn" @click="checkSetup">重新检查初始化状态</el-button>
+      <el-form v-else ref="formRef" :model="form" :rules="setupRequired ? setupRules : rules" size="large" @submit.prevent="submit">
+        <el-form-item v-if="setupRequired" prop="name">
+          <el-input v-model.trim="form.name" maxlength="8" placeholder="管理员姓名" autocomplete="name" />
+        </el-form-item>
         <el-form-item prop="username">
-          <el-input v-model="form.username" placeholder="账号" :prefix-icon="User" autocomplete="username" />
+          <el-input v-model.trim="form.username" :placeholder="setupRequired ? '管理员账号（小写字母、数字或下划线）' : '账号'" :prefix-icon="User" autocomplete="username" />
         </el-form-item>
         <el-form-item prop="password">
           <el-input
             v-model="form.password"
             type="password"
-            placeholder="密码"
+            :placeholder="setupRequired ? '设置密码（8 至 64 位）' : '密码'"
             :prefix-icon="Lock"
             show-password
-            autocomplete="current-password"
-            @keyup.enter="submit"
+            :autocomplete="setupRequired ? 'new-password' : 'current-password'"
           />
         </el-form-item>
-        <el-button type="primary" size="large" class="btn" :loading="loading" native-type="submit">登录</el-button>
+        <el-form-item v-if="setupRequired" prop="confirmPassword">
+          <el-input v-model="form.confirmPassword" type="password" show-password placeholder="再次输入密码" :prefix-icon="Lock" autocomplete="new-password" />
+        </el-form-item>
+        <el-button type="primary" size="large" class="btn" :loading="loading" native-type="submit">{{ setupRequired ? '创建管理员并登录' : '登录' }}</el-button>
       </el-form>
-      <div v-if="USE_MOCK" class="demo">
+      <div v-if="demo" class="demo">
         <div class="demo-title">演示账号，点一下直接进入</div>
         <div class="demo-grid">
           <button v-for="a in SWITCH_ACCOUNTS.filter((a) => !hallLink || a.role === 'booster')" :key="a.username" type="button" class="demo-btn" :disabled="!!quick" @click="enter(a.username)">

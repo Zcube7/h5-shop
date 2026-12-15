@@ -1,8 +1,16 @@
 import { get, post } from './request'
 
 /** form 与商品的下单字段一一对应，选填项留空也要保留位置。 */
-export const createOrder = ({ goodsId, quantity, remark, form = [], optionId, preferredBoosterIds, preferredBoosterId, expectedAmount, deferPayment }) =>
-  post('/orders/create', { goodsId, quantity, remark, form, optionId, preferredBoosterIds, preferredBoosterId, expectedAmount, deferPayment })
+export const createOrder = ({
+  goodsId, quantity, remark, form = [], optionId, preferredBoosterIds, preferredBoosterId, expectedAmount, deferPayment,
+  contactType, contact, gameId, teamCode,
+}, opts) => post('/orders/create', {
+  goodsId, quantity, remark, form, optionId, preferredBoosterIds, preferredBoosterId, expectedAmount, deferPayment,
+  ...(contactType && { contactType, contact, gameId, teamCode }),
+}, opts)
+
+export const updateTeamCode = (orderId, teamCode, version) =>
+  post('/orders/team-code', { orderId, teamCode, version })
 
 /** 仅普通虚拟商品使用模拟收银台，陪玩服务直接提交给客服派单。 */
 export const payOrder = (orderId) => post('/orders/pay', { orderId })

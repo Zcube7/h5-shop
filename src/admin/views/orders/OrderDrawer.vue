@@ -4,6 +4,8 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Delete, Plus } from '@element-plus/icons-vue'
 import { DELIVER_MODE_TEXT, FORM_VISIBLE_TEXT, SERVICE_STATUSES, STATUS_META } from '@/constants/order'
+import { REAL_BACKEND } from '@/config'
+import { businessFields } from '../../utils/serviceFields'
 import { formatOrderOption } from '@/utils/format'
 import { preferredBoosterNames } from '@/utils/orderBoosters'
 import { goodsApi, ordersApi, settingsApi, workApi } from '../../api'
@@ -12,6 +14,7 @@ import ReservationAction from '../work/ReservationAction.vue'
 import StatusTag from '../../components/StatusTag.vue'
 import UserCell from '../../components/UserCell.vue'
 import VipTag from '../../components/VipTag.vue'
+import { useAuthStore } from '../../stores/auth'
 import { useAdminStore } from '../../stores/admin'
 import { copy } from '../../utils/clipboard'
 import { dateTime, yuan } from '../../utils/fmt'
@@ -26,6 +29,10 @@ const ALIAS = {
 }
 
 const admin = useAdminStore()
+const auth = useAuthStore()
+const staffDetails = computed(() => REAL_BACKEND && ['admin', 'cs'].includes(auth.role))
+const canEditTeamCode = computed(() => staffDetails.value && order.value?.canEditTeamCode &&
+  ['dispatching', 'assigned', 'awaitingStart', 'serving'].includes(order.value.status))
 const order = ref(null)
 const loading = ref(false)
 const busy = ref(false)
@@ -65,13 +72,16 @@ watch(
     const onStorage = (event) => {
       if (['h5shop:orders', 'h5shop:users', 'h5shop:staff', 'h5shop:settings'].includes(event.key) && !busy.value && !savingRemark.value) load(id, true)
     }
+    const refresh = () => { if (!loading.value && !busy.value && !savingRemark.value) load(id, true) }
     window.addEventListener('storage', onStorage)
+    if (REAL_BACKEND) window.addEventListener('focus', refresh)
     // 其他浏览器的报名、接单和开始服务不会触发本页的 storage 事件。
     const timer = window.setInterval(() => {
       if (!document.hidden && !loading.value && !busy.value && !savingRemark.value && SERVICE_STATUSES.includes(order.value?.status)) load(id, true)
     }, 15_000)
     onCleanup(() => {
       window.removeEventListener('storage', onStorage)
+      window.removeEventListener('focus', refresh)
       window.clearInterval(timer)
     })
   },
@@ -79,7 +89,7 @@ watch(
 )
 
 function has(action) {
-  if (!order.value) return false
+  if (!order.value || (REAL_BACKEND && ['refund', 'deliver'].includes(action))) return false
   if ((action === 'confirm' || action === 'rejectReport') && (!admin.canReviewReports || order.value.status !== 'confirming')) return false
   return (ALIAS[action] || [action]).some((key) => order.value.actions?.includes(key))
 }
@@ -148,13 +158,13 @@ async function run(fn, okText) {
   const id = order.value.id
   busy.value = true
   try {
-    order.value = await fn()
+    const updated = await fn()
+    onServiceUpdated(updated)
     ElMessage.success(okText)
-    admin.changed()
     return true
   } catch (err) {
     if (err?.code === 409) {
-      load(id)
+      if (admin.orderId === id) load(id, true)
       admin.changed()
     }
     return false
@@ -177,6 +187,25 @@ async function ask(kind, title, message, opts = {}) {
   }
 }
 
+async function editTeamCode() {
+  if (!canEditTeamCode.value || busy.value) return
+  const o = order.value
+  const r = await ask('prompt', '修改组队码', '请与买家核对组队码。打手只能在服务进行中查看。', {
+    inputValue: o.teamCode || '',
+    inputPlaceholder: '1 到 50 个字符',
+    inputValidator: (v) => {
+      const code = (v || '').trim()
+      if (!code || [...code].length > 50) return '请输入 1 到 50 个字符的组队码'
+      if (code === o.teamCode) return '请输入新的组队码'
+      return true
+    },
+    confirmButtonText: '保存',
+  })
+  if (r && admin.orderId === o.id && canEditTeamCode.value) {
+    run(() => ordersApi.teamCode(o.id, r.value, o.version), '组队码已更新')
+  }
+}
+
 async function cancelOrder() {
   const o = order.value
   const card = o.goods.deliverMode === 'card' ? '，锁定的卡密放回库存' : ''
@@ -188,7 +217,7 @@ async function cancelOrder() {
     inputPlaceholder: '比如：买家要求取消',
     inputValidator: optionalReason,
   })
-  if (r) run(() => ordersApi.cancel(o.id, r.value), '订单已取消')
+  if (r) run(() => ordersApi.cancel(o.id, r.value, o.version), '订单已取消')
 }
 
 async function refund() {
@@ -199,7 +228,7 @@ async function refund() {
     inputPlaceholder: isService.value ? '例如，无法按约定时间安排服务' : '比如：商品暂时无法发货',
     inputValidator: optionalReason,
   })
-  if (r) run(() => ordersApi.refund(o.id, r.value), '已登记退款，请在线下处理款项')
+  if (r) run(() => ordersApi.refund(o.id, r.value, o.version), '已登记退款，请在线下处理款项')
 }
 
 async function approve() {
@@ -208,7 +237,7 @@ async function approve() {
     confirmButtonText: '同意售后',
     type: 'warning',
   })
-  if (r) run(() => ordersApi.review(o.id, true), '已同意售后，涉及退款请在线下办理')
+  if (r) run(() => ordersApi.review(o.id, true, undefined, o.version), '已同意售后，涉及退款请在线下办理')
 }
 
 async function reject() {
@@ -219,7 +248,7 @@ async function reject() {
     inputPlaceholder: isService.value ? '请说明服务完成情况和拒绝售后的原因' : '比如：兑换码已使用，无法退款',
     inputValidator: (v) => (!textLen(v) ? '请填写拒绝原因' : optionalReason(v)),
   })
-  if (r) run(() => ordersApi.review(o.id, false, r.value), '已拒绝售后申请')
+  if (r) run(() => ordersApi.review(o.id, false, r.value, o.version), '已拒绝售后申请')
 }
 
 // ---------- 陪玩服务：派单、撤回、确认、驳回、改分成 ----------
@@ -244,37 +273,38 @@ async function withdraw() {
     inputPlaceholder: '比如：买家要求换人',
     inputValidator: (v) => (serving && !textLen(v) ? '请填写原因' : textLen(v) <= 100 || '最多 100 个字'),
   })
-  if (r) run(() => workApi.withdraw(o.id, r.value), '已撤回，订单回到待派单')
+  if (r) run(() => workApi.withdraw(o.id, r.value, o.version), '已撤回，订单回到待派单')
 }
 
 async function confirmDone() {
   if (!has('confirm')) return
   const o = order.value
   const income = pair.value ? o.boosters.map((b) => `${b.name} ${yuan(b.split)}`).join('、') : `打手 ${yuan(o.split)}`
-  const clearTip = o.form.some((f) => f.visible === 'serving') ? '游戏账号和密码会自动清除。' : ''
+  const clearTip = !REAL_BACKEND && o.form?.some((f) => f.visible === 'serving') ? '游戏账号和密码会自动清除。' : ''
   const r = await ask('confirm', '确认完成', `确认后本单将计入本月收入（${income}）。${clearTip}`, { confirmButtonText: '确认完成' })
-  if (r && order.value?.id === o.id && has('confirm')) run(() => workApi.confirm(o.id), '审核通过，订单已完成')
+  if (r && order.value?.id === o.id && has('confirm')) run(() => workApi.confirm(o.id, o.version), '审核通过，订单已完成')
 }
 
 async function rejectReport() {
   if (!has('rejectReport')) return
-  const id = order.value.id
+  const { id, version } = order.value
   const message = pair.value ? '两人将继续服务，任意一人可重新报单。两名打手都能看到驳回原因。' : '订单回到「进行中」，打手可查看原因并重新报单。'
   const r = await ask('prompt', '驳回报单', message, {
     confirmButtonText: '驳回',
     inputPlaceholder: '比如：截图看不到战绩，请补一张结算截图',
     inputValidator: (v) => (!textLen(v) ? '请填写驳回原因' : textLen(v) <= 100 || '最多 100 个字'),
   })
-  if (r && order.value?.id === id && has('rejectReport')) run(() => workApi.rejectReport(id, r.value), '报单已驳回')
+  if (r && order.value?.id === id && has('rejectReport')) run(() => workApi.rejectReport(id, r.value, version), '报单已驳回')
 }
 
-const sp = reactive({ open: false, types: [], type: '', ratio: 0 })
+const sp = reactive({ open: false, types: [], type: '', ratio: 0, version: undefined })
 async function openSplit() {
   const s = await settingsApi.get().catch(() => null)
   if (!s) return
   sp.types = s.orderTypes
   sp.type = sp.types.some((t) => t.id === order.value.orderType) ? order.value.orderType : sp.types[0]?.id
   sp.ratio = order.value.ratio
+  sp.version = order.value.version
   sp.open = true
 }
 function onSplitType(id) {
@@ -282,7 +312,11 @@ function onSplitType(id) {
   if (t) sp.ratio = t.ratio
 }
 async function submitSplit() {
-  if (await run(() => workApi.split(order.value.id, sp.type, sp.ratio), '分成已修改')) sp.open = false
+  if (order.value.version !== sp.version) {
+    sp.open = false
+    return ElMessage.warning('订单已更新，请重新核对分成')
+  }
+  if (await run(() => workApi.split(order.value.id, sp.type, sp.ratio, sp.version), '分成已修改')) sp.open = false
 }
 const splitPreview = computed(() => (order.value ? Math.round((order.value.amount * (Number(sp.ratio) || 0)) / 100) : 0))
 
@@ -313,7 +347,7 @@ const newGroup = () => ({ fields: dlg.groups[0]?.fields.map((f) => ({ label: f.l
 
 async function submitDeliver() {
   const payload = dlg.fromStock ? { fromStock: true } : { groups: dlg.groups }
-  if (await run(() => ordersApi.deliver(order.value.id, payload), '已发货')) dlg.open = false
+  if (await run(() => ordersApi.deliver(order.value.id, payload, order.value.version), '已发货')) dlg.open = false
 }
 
 // ---------- 备注 ----------
@@ -322,12 +356,12 @@ const remarkDirty = computed(() => !!order.value && remark.value.trim() !== (ord
 async function saveRemark() {
   savingRemark.value = true
   try {
-    order.value = await ordersApi.remark(order.value.id, remark.value)
-    remark.value = order.value.adminRemark
+    const updated = await ordersApi.remark(order.value.id, remark.value, order.value.version)
+    onServiceUpdated(updated)
+    if (updated.id === admin.orderId) remark.value = updated.adminRemark
     ElMessage.success('备注已保存')
-    admin.changed()
-  } catch {
-    /* 已提示 */
+  } catch (err) {
+    if (err?.code === 409 && admin.orderId) load(admin.orderId, true)
   } finally {
     savingRemark.value = false
   }
@@ -415,7 +449,24 @@ async function openBuyer() {
           <section class="drawer-section">
             <h4>下单信息</h4>
             <div class="kv"><span class="k">意向打手</span><span class="v">{{ preferredBoosterNames(order) || '不指定' }}</span></div>
-            <div v-for="f in order.form" :key="f.label" class="kv">
+            <template v-if="staffDetails">
+              <div class="kv">
+                <span class="k">{{ order.contactType === 'qq' ? 'QQ' : order.contactType === 'wechat' ? '微信' : '联系方式' }}</span>
+                <span class="v">{{ order.contact || '—' }}</span>
+                <el-button v-if="order.contact" link :icon="CopyDocument" title="复制联系方式" @click="copy(order.contact)" />
+                <el-tag size="small" effect="plain" type="info">仅客服和管理员</el-tag>
+              </div>
+              <div class="kv">
+                <span class="k">游戏 ID</span><span class="v">{{ order.gameId || '—' }}</span>
+                <el-button v-if="order.gameId" link :icon="CopyDocument" title="复制游戏 ID" @click="copy(order.gameId)" />
+              </div>
+              <div class="kv">
+                <span class="k">组队码</span><span class="v">{{ order.teamCode || '—' }}</span>
+                <el-button v-if="order.teamCode" link :icon="CopyDocument" title="复制组队码" @click="copy(order.teamCode)" />
+                <el-button v-if="canEditTeamCode" link type="primary" :disabled="busy || savingRemark" @click="editTeamCode">修改组队码</el-button>
+              </div>
+            </template>
+            <div v-for="f in businessFields(order.form)" :key="f.label" class="kv">
               <span class="k">{{ f.label }}</span>
               <span class="v" :class="{ secret: f.visible === 'serving' }">{{ f.cleared ? '（订单结束，已清除）' : f.value || '—' }}</span>
               <el-tag size="small" :type="f.visible === 'booster' ? 'success' : f.visible === 'serving' ? 'warning' : 'info'" effect="plain">{{ FORM_VISIBLE_TEXT[f.visible] }}</el-tag>
@@ -466,7 +517,7 @@ async function openBuyer() {
           </section>
         </template>
 
-        <section v-if="!isService || order.deliverables.length" class="drawer-section">
+        <section v-if="!REAL_BACKEND && (!isService || order.deliverables.length)" class="drawer-section">
           <h4>
             交付内容
             <el-tag v-if="revoked && order.deliverables.length" size="small" type="info" effect="plain">已失效</el-tag>

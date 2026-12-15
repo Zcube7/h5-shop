@@ -1,9 +1,13 @@
 // 首次打开或重置时生成三角洲行动的服务目录，员工在 demo.js 中初始化。
 // 新商品用独立编号，避免历史订单里的商品快照指向另一件商品。
+import { ERR } from '../api/errors.js'
 import { SHOP_CATEGORIES } from '../constants/catalog.js'
 import { buildPosters } from './posters.js'
 import { DEFAULT_VIP_THRESHOLDS } from '../constants/vip.js'
-import { ALNUM, DAY, DIGITS, LOWER, makeRandStr } from './util.js'
+import { ALNUM, DAY, DIGITS, fail, LOWER, makeRandStr } from './util.js'
+import { realFormField } from '../utils/serviceForm.js'
+
+export { realFormField }
 
 export function mulberry32(seed) {
   let a = seed >>> 0
@@ -87,6 +91,16 @@ export const SERVICE_NOTICE = [
   '按所选时长或局数提供服务，不保证胜率、段位或物资收益。',
   '演示订单不会真实扣款。请使用演示资料，不要填写真实账号、密码或联系方式。',
 ]
+
+/** 只用于正式目录初始化和商品保存，演示目录与旧版迁移仍使用原模板。 */
+export function normalizeRealGoods(g) {
+  if (g.deliver?.mode !== 'service') fail(ERR.BAD_REQUEST, '本店只支持陪玩服务')
+  g.offlineService = true
+  g.deliver.form = (g.deliver.form || []).filter(realFormField)
+  g.notice = (g.notice || []).filter((line) => line !== SERVICE_NOTICE[2])
+  g.description = (g.description || []).filter((line) => !line.startsWith('请使用演示账号。'))
+  return g
+}
 
 // 全面战场的现售服务和旧版时间线模板。新版演示订单最终从当前目录选商品及价位。
 export function buildDemoServices(t) {

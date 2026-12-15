@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { REAL_BACKEND } from '@/config'
 import { authApi, ordersApi, settingsApi } from '../api'
 import { useAuthStore } from './auth'
 
@@ -20,7 +21,7 @@ export const useAdminStore = defineStore('admin', {
     workCount() {
       return this.todo.dispatching + this.todo.awaitingStart + (this.canReviewReports ? this.todo.confirming : 0)
     },
-    ordersCount: (s) => s.todo.delivering + s.todo.refunding,
+    ordersCount: (s) => (REAL_BACKEND ? 0 : s.todo.delivering) + s.todo.refunding,
   },
   actions: {
     async refreshShop() {
@@ -28,7 +29,7 @@ export const useAdminStore = defineStore('admin', {
       if (!me) return
       this.shopName = me.shopName
       useAuthStore().name = me.name
-      if (me.role === 'admin') {
+      if (!REAL_BACKEND && me.role === 'admin') {
         const s = await settingsApi.get().catch(() => null)
         if (s) this.lowStock = s.lowStock
       }

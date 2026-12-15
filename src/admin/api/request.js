@@ -2,6 +2,7 @@
 // 收到 401（没登录 / 登录过期）就清掉登录状态、跳回登录页。
 import { ElMessage } from 'element-plus'
 import { send } from '@/api/transport'
+import { REAL_BACKEND } from '@/config'
 import router from '../router'
 import { useAuthStore } from '../stores/auth'
 
@@ -11,14 +12,14 @@ let redirecting = false
  * @param {'GET'|'POST'} method
  * @param {string} path 不带 /admin 前缀，比如 '/goods/list'
  * @param {object} [data]
- * @param {{silent?: boolean}} [opts] silent=true 时出错不弹提示
+ * @param {{silent?: boolean, restoring?: boolean}} [opts] 首次恢复 Cookie 会话时由路由守卫处理跳转。
  */
-export async function request(method, path, data, { silent = false } = {}) {
+export async function request(method, path, data, { silent = false, restoring = false } = {}) {
   const auth = useAuthStore()
   try {
-    return await send(method, `/admin${path}`, data, { token: auth.token, delay: 100 + Math.random() * 200 })
+    return await send(method, `/admin${path}`, data, REAL_BACKEND ? {} : { token: auth.token, delay: 100 + Math.random() * 200 })
   } catch (err) {
-    if (err?.code === 401 && path !== '/login') {
+    if (err?.code === 401 && path !== '/login' && !restoring) {
       auth.clear()
       const current = router.currentRoute.value
       if (current.name !== 'login' && !redirecting) {

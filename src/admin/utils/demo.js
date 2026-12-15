@@ -1,11 +1,13 @@
 // 演示版：一键切换角色（用演示账号登录后整页刷新，上一个角色的页面状态清干净）
 import { demoAccount } from '@/constants/staff'
+import { REAL_BACKEND } from '@/config'
 import { authApi } from '../api'
 import { homeOf } from '../roles'
 import { useAuthStore } from '../stores/auth'
 
 /** 用演示账号登录，返回这个角色的首页 */
 export async function loginAs(username) {
+  if (REAL_BACKEND) throw new Error('请使用本人账号登录')
   const a = demoAccount(username)
   if (!a) throw new Error('没有这个演示账号')
   const r = await authApi.login(a.username, a.password)
@@ -15,6 +17,7 @@ export async function loginAs(username) {
 
 /** 切换到另一个演示账号并整页刷新 */
 export async function switchTo(username) {
+  if (REAL_BACKEND) return
   const auth = useAuthStore()
   if (auth.token) await authApi.logout().catch(() => {})
   const home = await loginAs(username)
@@ -24,6 +27,7 @@ export async function switchTo(username) {
 
 /** 打开 admin.html?as=kefu1 时直接以这个账号登录（方便把某个角色的页面发给别人看） */
 export async function loginFromQuery() {
+  if (REAL_BACKEND) return
   const url = new URL(window.location.href)
   const as = url.searchParams.get('as')
   if (!as || !demoAccount(as)) return

@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import BoosterAvatar from '@/components/BoosterAvatar.vue'
+import { REAL_BACKEND } from '@/config'
 import { FAMILY_SIZES } from '@/constants/vip'
 import { familiesApi } from '../../api'
 import VipTag from '../../components/VipTag.vue'
@@ -67,11 +68,13 @@ function onStorage(event) {
 onMounted(() => {
   load()
   window.addEventListener('storage', onStorage)
+  if (REAL_BACKEND) window.addEventListener('focus', load)
 })
 onUnmounted(() => {
   revision++
   clearTimeout(timer)
   window.removeEventListener('storage', onStorage)
+  window.removeEventListener('focus', load)
 })
 </script>
 
