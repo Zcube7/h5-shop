@@ -7,9 +7,40 @@
 | 用途 | 商城和后台 | 数据保存位置 |
 | --- | --- | --- |
 | 本机真实版 | [商城](http://127.0.0.1:4197/) · [管理后台](http://127.0.0.1:4197/admin.html) | 项目外的 SQLite 数据库和上传目录，关闭服务后保留 |
+| 邀请内测 | [本机控制台](http://127.0.0.1:4198/_trial) · [内测商城](http://127.0.0.1:4198/) · [内测后台](http://127.0.0.1:4198/admin.html) | 内测专用 SQLite 和上传目录，受邀人通过临时 HTTPS 地址共享 |
 | GitHub Pages 演示 | [商城](https://zcube7.github.io/h5-shop/) · [后台](https://zcube7.github.io/h5-shop/admin.html) · [客服](https://zcube7.github.io/h5-shop/admin.html?as=kefu1) · [打手](https://zcube7.github.io/h5-shop/admin.html?as=dashou1) | 当前浏览器、当前站点的本地存储 |
 | 本机开发演示 | [商城](http://localhost:4194/) · [后台](http://localhost:4194/admin.html) | 当前浏览器、当前站点的本地存储 |
 | 多浏览器联调演示 | [商城](http://127.0.0.1:4196/) · [后台](http://127.0.0.1:4196/admin.html) | 本机多个浏览器共享进程内数据，停服清空 |
+
+## 邀请其他人一起内测
+
+店主使用 **4198 内测后台** 参与派单和审核。同一批受邀人使用控制台生成的外网地址。4197 原店和 GitHub Pages 的账号、订单都与内测分开。
+
+1. 本机已运行内测时，直接打开[内测控制台](http://127.0.0.1:4198/_trial)。确认浏览器显示「已连接」再复制邀请框内的文字。连接中可稍后刷新。
+2. 店主先用 `owner` 登录[本机内测后台](http://127.0.0.1:4198/admin.html) 修改临时密码。客服账号为 `support`。展开员工卡片，将各自账号和临时密码分别私发给本人，**不要分享控制台或整页截图**。进程退出或员工改密后无法从控制台取回原密码。
+3. 外部买家打开邀请中的商城地址，输入本轮邀请码，再用虚拟资料注册。员工打开邀请中的后台地址，完成访问验证、登录和首次改密。打手在「我的接单」开启接单。不同员工请用不同浏览器配置文件或设备。
+4. 同一轮访问最长 24 小时。电脑要保持开机、联网和唤醒。控制台可随时停止穿透，外部访问立即失效，本机内测仍可使用。重新开启后会生成新的地址和邀请码，账号和订单保留。关闭终端或按 Ctrl+C 会停止整个内测服务。
+
+外网流量通过 [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) 转发，适合临时测试。仅使用测试资料和独立密码，勿录入真实联系方式、上传隐私截图或收付款。管理员初始密码和控制按钮仅可在本机控制页查看，电脑使用者应可信。禁止把 4197 或 4198 直接交给穿透工具，启动脚本会单独分配端口并校验邀请凭证。
+
+### 启动或重启内测
+
+先按下节运行本机版，准备好商品。安装 [cloudflared 官方客户端](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/)，可放入 PATH、用 `SHOP_CLOUDFLARED` 指定可执行文件，或在 Windows 放到 `%LOCALAPPDATA%\Zcube7\tools\cloudflared.exe`。在本项目目录运行以下命令。
+
+```powershell
+# 可选，仅全新内测库首次导入时使用，示例中的昵称需要在原店唯一存在
+# $env:SHOP_TRIAL_BOOSTERS = 'player_a=测试甲,player_b=测试乙'
+npm run trial
+```
+
+第一次启动只读导入原店的商品、价位、分类、轮播、相关商品图片、VIP 门槛和分成规则。可按名单复制打手的昵称、等级、专区。原店的账号密码、买家、订单、组队码和报单图不会导入。已有内测库不会重复导入，后续调整只影响各自店铺。没有指定名单时可在内测后台另建打手。
+
+内测数据默认在 `%LOCALAPPDATA%\Zcube7\h5-shop-trial`，单独执行每日自动备份。若店主遗失内测管理员密码，请关闭内测进程后，在**单独的 PowerShell 窗口**执行以下命令，完成后关闭该窗口，从原项目终端重启内测。
+
+```powershell
+$env:SHOP_DATA_DIR = Join-Path $env:LOCALAPPDATA 'Zcube7\h5-shop-trial'
+npm run admin:recover -- owner
+```
 
 ## 第一次运行本机版
 
@@ -116,6 +147,8 @@ npm run start:local
 | `npm run start:local` | 构建真实版并启动本机服务 |
 | `npm run build:local` | 以 `localapi` 模式构建到 `dist-local/` |
 | `npm run serve:local` | 启动本机服务，使用现有 `dist-local/` 和同源 `/api/` |
+| `npm run trial` | 构建共享前端，启动 4198 内测服务及临时邀请隧道 |
+| `npm run serve:trial` | 复用已有 `dist-local/` 启动内测服务及临时邀请隧道 |
 | `npm run dev` | 启动浏览器本地演示，端口 4194 |
 | `npm run dev:shared` | 启动本机多浏览器联调演示，端口 4196 |
 | `npm test` | 运行 Vitest 测试 |
@@ -133,7 +166,7 @@ npm run start:local
 
 静态发布使用 `dist/` 中的商城和后台。发布脚本会包含当前工作区未提交的改动，执行前请核对 `origin` 和待发布内容。GitHub Pages 无法运行 Node 服务或保存共享业务数据。请勿将 `dist-local/`、数据目录或备份发布到 Pages。
 
-真实版当前只支持本机访问。其他手机或电脑无法通过该地址接入。若将来需要跨设备营业，仍需单独安排对外部署、HTTPS、来源配置、访问控制和备份运维。
+4197 原店仍仅限本机访问，临时内测链接不用于正式营业。若将来需要跨设备营业，仍需单独安排对外部署、HTTPS、来源配置、访问控制和备份运维。
 
 ### 代码入口
 

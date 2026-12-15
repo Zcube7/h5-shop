@@ -15,8 +15,9 @@ const mime = {
   '.woff2': 'font/woff2', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml',
 }
 
-function cookies(header) {
-  return Object.fromEntries((header || '').split(/;\s*/).map(s => s.split('=')).filter(([name]) => /^shop_(buyer|staff)$/.test(name)))
+function cookies(header, prefix) {
+  const pairs = (header || '').split(/;\s*/).filter(pair => pair.startsWith(prefix))
+  return Object.fromEntries(pairs.map(pair => pair.slice(prefix.length).split('=')).filter(([name]) => /^shop_(buyer|staff)$/.test(name)))
 }
 
 async function payload(req, path) {
@@ -55,36 +56,44 @@ async function page(req, res, pathname) {
   res.end(req.method === 'HEAD' ? undefined : data)
 }
 
-export async function startServer({ root = dataDir(), port = 4197, autoBackup = true } = {}) {
-  const unlock = acquireLock(root)
-  let db, stopBackup, origin
-  const server = createServer(async (req, res) => {
+// 本机和隧道使用不同的监听端口。每一端只认自己的固定来源，转发头不能提升访问权限。
+export function shopHandler(api, getOrigin, { gate, panel } = {}) {
+  const prefix = gate ? '__Host-' : panel ? 'trial_' : ''
+  return async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
     res.setHeader('Referrer-Policy', 'no-referrer')
     try {
+      const origin = getOrigin()
       if (!['GET', 'POST', 'HEAD'].includes(req.method)) throw new ApiError(405, '不支持的请求方式')
       const site = req.headers['sec-fetch-site']
       const entry = req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && !req.url.startsWith('/api/')
-      if ('http://' + req.headers.host !== origin || (!entry && site && !['same-origin', 'none'].includes(site))
+      if (!origin || (gate ? 'https://' : 'http://') + req.headers.host !== origin
+        || (gate && req.headers['x-forwarded-proto'] !== 'https')
+        || (!entry && site && !['same-origin', 'none'].includes(site))
         || ((req.headers.origin || req.method === 'POST') && req.headers.origin !== origin)) {
-        throw new ApiError(403, '请从本机商城或管理后台访问')
+        throw new ApiError(403, gate ? '请从本轮内测的 HTTPS 地址访问' : '请从本机商城或管理后台访问')
       }
       const url = new URL(req.url, origin)
       if (url.origin !== origin) throw new ApiError(403, '无效地址')
+      if (panel && url.pathname.startsWith('/_trial')) return await panel(req, res, url)
+      if (gate && !await gate.authorize(req, res, url)) return
       if (!url.pathname.startsWith('/api/')) {
         if (req.method === 'POST') throw new ApiError(405, '请求方式错误')
         return await page(req, res, url.pathname)
       }
       const path = url.pathname.slice(4)
       const input = req.method === 'POST' ? await payload(req, path) : Object.fromEntries(url.searchParams)
-      const result = api(req.method, path, input, { cookies: cookies(req.headers.cookie), key: req.headers['idempotency-key'] })
+      const result = api(req.method, path, input, { cookies: cookies(req.headers.cookie, prefix), key: req.headers['idempotency-key'] })
       if (result.file) {
         res.setHeader('Content-Type', result.file.mime)
         return res.end(result.file.data)
       }
-      if (result.cookie) res.setHeader('Set-Cookie', result.cookie)
+      if (result.cookie) {
+        const cookie = gate ? result.cookie.replace('Path=/api;', 'Path=/; Secure;') : result.cookie
+        res.setHeader('Set-Cookie', prefix + cookie)
+      }
       send(res, 0, '', result.data)
     } catch (error) {
       if (error instanceof ApiError) send(res, error.code, error.message)
@@ -93,11 +102,15 @@ export async function startServer({ root = dataDir(), port = 4197, autoBackup = 
         send(res, 500, '操作未成功，请稍后重试')
       }
     }
-  })
-  let api
+  }
+}
+
+export async function startServer({ root = dataDir(), port = 4197, autoBackup = true, panel } = {}) {
+  const unlock = acquireLock(root)
+  let db, stopBackup, origin
   try {
     db = openDatabase(root)
-    api = createApi(db)
+    const server = createServer(shopHandler(createApi(db), () => origin, { panel }))
     if (autoBackup) stopBackup = scheduleBackups(db)
     await new Promise((ok, fail) => {
       server.once('error', fail)

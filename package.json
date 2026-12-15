@@ -9,6 +9,8 @@
     "build:local": "vite build --mode localapi --outDir dist-local",
     "start:local": "npm run build:local && node server/index.mjs",
     "serve:local": "node server/index.mjs",
+    "trial": "npm run build:local && node server/trial.mjs",
+    "serve:trial": "node server/trial.mjs",
     "db:backup": "node server/maintenance.mjs backup",
     "db:verify": "node server/maintenance.mjs verify",
     "db:restore": "node server/maintenance.mjs restore",
