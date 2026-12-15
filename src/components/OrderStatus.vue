@@ -28,11 +28,10 @@ const title = computed(() => {
       <template v-else-if="order.status === 'awaitingStart'">
         {{ order.offlineService ? '线下结算由客服处理，请留意客服的开局安排。' : '请留意负责客服的开局安排。' }}
       </template>
-      <template v-else-if="order.status === 'serving'">服务结束后，打手将提交完成说明。</template>
-      <template v-else-if="order.status === 'confirming'">打手已提交完成说明，管理员确认后可在这里查看结果。</template>
+      <template v-else-if="order.status === 'serving' || order.status === 'confirming'">结单后可在这里查看服务结果。</template>
       <template v-else-if="order.status === 'delivering'">商家正在处理，发货后可在这里查看交付内容。</template>
       <template v-else-if="order.status === 'completed'">
-        <template v-if="service">管理员已确认服务完成，如有疑问请联系客服。</template>
+        <template v-if="service">已结单，如有疑问请联系客服。</template>
         <template v-else>{{ order.goods.deliverMode === 'manual' ? '商家已发货' : '已自动发货' }}，交付内容见下方。</template>
       </template>
       <template v-else-if="order.status === 'refunding'">

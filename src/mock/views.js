@@ -239,12 +239,12 @@ export function buyerOrderView(o, c, detail = false) {
   v.form = maskedForm(o, c)
   v.canCancel = canCancel(o)
   v.canRefund = canRefund(o, c.settings, c.now)
-  // 升级前已报单、仍在等待审核的订单由管理员接手，历史审核记录保留原操作人。
-  const pendingReport = (o.status === S.CONFIRMING || o.refundFrom === S.CONFIRMING)
-    ? o.events?.findLast((e) => e.kind === 'report') : null
-  v.events = (o.events || []).filter((e) => !e.hide).map((e) => ({
-    at: e.at, text: e === pendingReport ? REPORT_BUYER_TEXT.report : e.buyer || e.text,
-  }))
+  // 历史订单也使用当前的买家文案，保留原始审核记录和退回重派的提示。
+  v.events = (o.events || []).filter((e) => !e.hide).map((e) => {
+    const reassign = e.kind === 'reject' && e.buyer === REPORT_BUYER_TEXT.reassign
+    const text = reassign ? e.buyer : REPORT_BUYER_TEXT[e.kind] || e.buyer || e.text
+    return { at: e.at, text }
+  })
   if (isService(o)) {
     const reports = o.reports || []
     const last = reports[reports.length - 1]

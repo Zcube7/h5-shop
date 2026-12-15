@@ -72,10 +72,10 @@ describe('服务单流程', () => {
 
     env.d1('POST', '/admin/booster/report', { orderId: id, text: '打完了', images: [PNG] })
     expectErr(() => env.d1('POST', '/admin/booster/report', { orderId: id, text: '再报' }), ERR.STATE)
-    expect(env.shop('GET', '/orders/detail', { id }).events.at(-1).text).toBe('服务已完成，等待管理员核对')
+    expect(env.shop('GET', '/orders/detail', { id }).events.at(-1).text).toBe('正在结单')
     const rejected = env.admin('POST', '/admin/orders/reject-report', { orderId: id, reason: '缺截图' })
     expect(rejected.events.at(-1)).toMatchObject({ kind: 'reject', byId: env.staffOf('admin').id })
-    expect(env.shop('GET', '/orders/detail', { id }).events.at(-1).text).toBe('管理员要求打手继续服务')
+    expect(env.shop('GET', '/orders/detail', { id }).events.at(-1).text).toBe('打手继续服务')
     b = env.d1('GET', '/admin/booster/order', { id })
     expect(b.lastReject.reason).toBe('缺截图')
     env.d1('POST', '/admin/booster/report', { orderId: id, text: '补好了' })
@@ -88,7 +88,14 @@ describe('服务单流程', () => {
     expect(done.reports[0].images).toHaveLength(1)
     expect(done.form.find((f) => f.label === '游戏密码').value).toBe('')
 
+    // 旧记录保留原有审核信息，用户重新查看时应统一显示为结单。
+    const orders = env.read('orders')
+    const events = orders.find(o => o.id === id).events
+    const oldText = { report: '服务已完成，等待管理员核对', reject: '管理员要求打手继续服务', confirm: '管理员已确认服务完成' }
+    for (const event of events) if (oldText[event.kind]) event.buyer = oldText[event.kind]
+    env.write('orders', orders)
     const buyer = env.shop('GET', '/orders/detail', { id })
+    expect(buyer.events.slice(-4).map(e => e.text)).toEqual(['正在结单', '打手继续服务', '正在结单', '已结单'])
     expect(buyer.report.text).toBe('补好了')
     expect(buyer).not.toHaveProperty('boosterId')
     expect(buyer.cs.name).toBe('小美')

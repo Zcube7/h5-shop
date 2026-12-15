@@ -144,6 +144,7 @@ describe('双人派单', () => {
     expect(staffOrder().status).toBe('confirming')
     env.admin('POST', '/admin/orders/reject-report', { orderId, reason: '需要继续服务' })
     expect(staffOrder()).toMatchObject({ status: 'dispatching', boosterIds: [] })
+    expect(env.shop('GET', '/orders/detail', { id: orderId }).events.at(-1).text).toBe('正在为你重新安排打手')
     expect(first.board().me.active).toBe(0)
   })
 

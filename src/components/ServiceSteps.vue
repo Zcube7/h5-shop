@@ -4,7 +4,7 @@ import { SERVICE_STATUSES } from '@/constants/order'
 
 // 详情页预览整个流程。下单后只按当前状态标记步骤，改派、驳回时也能回到上一步。
 const props = defineProps({ status: { type: String, default: '' } })
-const steps = ['客服派单', '打手接单', '等待开始', '打手服务', '管理员核对']
+const steps = ['客服派单', '打手接单', '等待开始', '打手服务', '结单']
 const current = computed(() => (props.status === 'completed' ? steps.length : SERVICE_STATUSES.indexOf(props.status)))
 </script>
 

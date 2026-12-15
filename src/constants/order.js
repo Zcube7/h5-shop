@@ -34,7 +34,7 @@ export const STATUS_META = {
   assigned: { text: '待接单', buyer: '安排中', title: '打手已安排，等待接单', color: '#ed6a0c' },
   awaitingStart: { text: '待开始', title: '打手已接单，等待客服开始服务', color: '#b45309' },
   serving: { text: '进行中', buyer: '服务中', title: '打手服务中', color: '#1989fa' },
-  confirming: { text: '待确认', buyer: '核对中', title: '服务已完成，管理员核对中', color: '#7232dd' },
+  confirming: { text: '待确认', buyer: '结单中', title: '正在为你结单', color: '#7232dd' },
   delivering: { text: '待发货', title: '等待商家发货', color: '#ff976a' },
   completed: { text: '已完成', title: '交易完成', color: '#07c160' },
   refunding: { text: '退款中', title: '退款审核中', color: '#1989fa' },

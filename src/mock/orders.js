@@ -15,9 +15,10 @@ import { ALNUM, DAY, DIGITS, fail, inRange, isImageData, isStoredImage, MINUTE, 
 export const PAY_TIMEOUT_MS = 15 * MINUTE
 
 export const REPORT_BUYER_TEXT = {
-  report: '服务已完成，等待管理员核对',
-  reject: '管理员要求打手继续服务',
-  confirm: '管理员已确认服务完成',
+  report: '正在结单',
+  reject: '打手继续服务',
+  reassign: '正在为你重新安排打手',
+  confirm: '已结单',
 }
 
 // 允许的状态跳转（各操作还会先检查自己要求的起始状态，这张表是第二道保险）
@@ -42,7 +43,7 @@ const STATE_MSG = {
   [S.ASSIGNED]: '订单已派给打手，正在等待接单',
   [S.AWAITING_START]: '打手已接单，等待客服开始服务',
   [S.SERVING]: '打手正在服务中',
-  [S.CONFIRMING]: '订单正在等待管理员核对报单',
+  [S.CONFIRMING]: '订单正在结单',
   [S.DELIVERING]: '订单正在等待发货',
   [S.COMPLETED]: '订单已完成',
   [S.REFUNDING]: '订单正在退款审核中',
@@ -785,7 +786,7 @@ export function createOrderService(ctx) {
       // 待确认期间可停用打手。驳回后原组合无法继续服务时，释放另一人的接单名额。
       if (!teamActive(o, data.staff)) {
         backToQueue(o, t)
-        addEvent(o, t, `驳回报单：${r}。原打手已停用，退回待派单`, { by: me, kind: 'reject', buyer: '正在为你重新安排打手' })
+        addEvent(o, t, `驳回报单：${r}。原打手已停用，退回待派单`, { by: me, kind: 'reject', buyer: REPORT_BUYER_TEXT.reassign })
         return
       }
       o.stateAt = t
