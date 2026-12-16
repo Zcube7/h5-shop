@@ -131,7 +131,8 @@ export function createApi(db) {
         const isOrder = write && /^\/(?:orders\/|admin\/orders\/|admin\/booster\/(?:hall\/|accept|decline|give-up|report))/.test(path)
         const result = isOrder ? mutateOrder(path, data, meta, actor, key, run) : run()
         if (record) {
-          const label = path === '/admin/booster/partner/respond' ? (data.accept ? 'partner.accept' : 'partner.reject') : action
+          const label = path === '/admin/booster/partner/respond' ? (data.accept ? 'partner.accept' : 'partner.reject')
+            : path === '/admin/staff/export' && data.withNote === '1' ? 'staff.export-note' : action
           const target = path === '/admin/audit/unlock' ? result.target : targetId || result?.id || null
           db.audit(via ? via + ':' + label : label, target)
         }

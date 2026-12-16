@@ -1,25 +1,38 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, Plus, Search } from '@element-plus/icons-vue'
+import { ArrowDown, ChatLineSquare, Download, Plus, Search } from '@element-plus/icons-vue'
 import BoosterAvatar from '@/components/BoosterAvatar.vue'
 import BoosterEditor from './BoosterEditor.vue'
 import StaffAccount from './StaffAccount.vue'
 import { REAL_BACKEND } from '@/config'
-import { boosterRankOrder, ROLE_TEXT } from '@/constants/staff'
+import { BOOSTER_RANKS, boosterRankOrder, ROLE_TEXT } from '@/constants/staff'
 import { staffApi } from '../../api'
 import { useAdminStore } from '../../stores/admin'
 import { useAuthStore } from '../../stores/auth'
+import { saveText } from '../../utils/file'
 import { ago, yuan } from '../../utils/fmt'
 
 const auth = useAuthStore()
 const admin = useAdminStore()
 const isAdmin = computed(() => auth.role === 'admin')
 
+const router = useRouter()
 const rows = ref([])
 const loading = ref(false)
-const role = ref('all')
-const keyword = ref('')
+// 筛选在服务端完成，导出用同一套条件。角色、状态、KOOK 只给管理员；打手专项条件管理员和客服都能用。
+const f = reactive({ role: 'all', status: '', kook: '', game: '', online: '', rank: '', vacancy: false, keyword: '' })
+const games = ref([])
+const exporting = ref(false)
+const showBoosterFilters = computed(() => !isAdmin.value || f.role === 'all' || f.role === 'booster')
+const filtering = computed(() => !!(f.status || f.kook || f.game || f.online || f.rank || f.vacancy || f.keyword.trim()))
+function params() {
+  const out = { keyword: f.keyword.trim() }
+  if (isAdmin.value) Object.assign(out, { role: f.role === 'all' ? '' : f.role, status: f.status, kook: REAL_BACKEND ? f.kook : '' })
+  if (showBoosterFilters.value) Object.assign(out, { game: f.game, online: f.online, rank: f.rank, vacancy: f.vacancy ? '1' : '' })
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== ''))
+}
 const editing = ref(null)
 const account = ref(null)
 const isSelf = (row) => auth.id ? row.id === auth.id : row.username === auth.username
@@ -29,7 +42,7 @@ async function load() {
   const id = ++revision
   loading.value = true
   try {
-    const data = await staffApi.list()
+    const data = await staffApi.list(params())
     if (id === revision) rows.value = data
   } catch {
     // 已提示，保留上次成功加载的列表。
@@ -40,8 +53,19 @@ async function load() {
 function refresh(e) {
   if (e.key === 'h5shop:staff' || e.key === 'h5shop:orders') load()
 }
+// 关键字输入停顿后再查；其他条件改了立即查。
+let typing = 0
+watch(() => f.keyword, () => {
+  window.clearTimeout(typing)
+  typing = window.setTimeout(load, 300)
+})
+watch(() => [f.role, f.status, f.kook, f.game, f.online, f.rank, f.vacancy], load)
+function resetFilters() {
+  Object.assign(f, { status: '', kook: '', game: '', online: '', rank: '', vacancy: false, keyword: '' })
+}
 onMounted(() => {
   load()
+  staffApi.games().then((list) => { games.value = list }).catch(() => {})
   window.addEventListener('storage', refresh)
   if (REAL_BACKEND) window.addEventListener('focus', load)
 })
@@ -51,8 +75,8 @@ onUnmounted(() => {
 })
 
 function saved(record) {
-  if (role.value !== 'all') role.value = record?.role || 'booster'
-  keyword.value = ''
+  if (f.role !== 'all') f.role = record?.role || 'booster'
+  if (f.keyword) f.keyword = ''
   load()
   admin.changed()
   if (REAL_BACKEND && record && isSelf(record)) admin.refreshShop()
@@ -101,14 +125,54 @@ async function bindKook(row) {
 }
 
 const ORDER = { admin: 0, cs: 1, booster: 2 }
-const shown = computed(() => {
-  const term = keyword.value.trim().toLowerCase()
-  return rows.value
-    .filter((r) => (role.value === 'all' || r.role === role.value) &&
-      (r.name.toLowerCase().includes(term) || (REAL_BACKEND && isAdmin.value && r.username?.toLowerCase().includes(term))))
-    .sort((a, b) => ORDER[a.role] - ORDER[b.role] || boosterRankOrder(a.rank) - boosterRankOrder(b.rank) ||
-      a.id.localeCompare(b.id, 'en', { numeric: true }))
+const shown = computed(() =>
+  [...rows.value].sort((a, b) => ORDER[a.role] - ORDER[b.role] || boosterRankOrder(a.rank) - boosterRankOrder(b.rank) ||
+    a.id.localeCompare(b.id, 'en', { numeric: true })),
+)
+const emptyText = computed(() => {
+  if (filtering.value) return '没有符合条件的员工'
+  if (f.role === 'admin') return '暂无管理员'
+  if (f.role === 'cs') return '暂无客服，点击「新增客服」创建账号'
+  return '暂无打手，点击「新增打手」添加资料'
 })
+
+// 工号与内部备注：只有管理员能看到和修改
+const note = reactive({ open: false, row: null, employeeNo: '', internalNote: '', saving: false })
+function editNote(row) {
+  Object.assign(note, { open: true, row, employeeNo: row.employeeNo || '', internalNote: row.internalNote || '' })
+}
+async function saveNote() {
+  if (note.saving) return
+  note.saving = true
+  try {
+    await staffApi.setNote(note.row.id, note.employeeNo, note.internalNote)
+    ElMessage.success('已保存工号与备注')
+    note.open = false
+    load()
+  } catch {
+    // 请求层已提示，弹窗保留填写内容。
+  } finally {
+    note.saving = false
+  }
+}
+
+// 打手看他接的单，客服和管理员看他最后派出的单。
+function relatedOrders(row) {
+  router.push({ path: '/orders', query: row.role === 'booster' ? { boosterId: row.id } : { csId: row.id } })
+}
+
+async function exportCsv(withNote) {
+  exporting.value = true
+  try {
+    const { filename, text, count } = await staffApi.exportCsv({ ...params(), ...(withNote ? { withNote: '1' } : {}) })
+    saveText(filename, text)
+    ElMessage.success(`已导出 ${count} 名员工${withNote ? '（含内部备注）' : ''}`)
+  } catch {
+    /* 已提示 */
+  } finally {
+    exporting.value = false
+  }
+}
 const ROLE_PILL = { admin: 'brand', cs: 'accent', booster: 'good' }
 
 // 操作列只露出最常用的一个按钮，其余放进「更多」。每项调用的仍是原来的函数，二次确认不变。
@@ -118,8 +182,11 @@ function primaryOf(row) {
   return null
 }
 function moreOf(row) {
-  if (!isAdmin.value) return []
-  const items = []
+  if (!isAdmin.value) return [{ key: 'orders', text: '查看相关订单', run: () => relatedOrders(row) }]
+  const items = [
+    { key: 'note', text: '工号与备注', run: () => editNote(row) },
+    { key: 'orders', text: '查看相关订单', run: () => relatedOrders(row) },
+  ]
   if (REAL_BACKEND && row.role === 'booster') items.push({ key: 'account', text: '编辑账号', run: () => { account.value = { record: row } } })
   if (REAL_BACKEND && row.status === 'active') items.push({ key: 'kook', text: row.kookId ? '改 KOOK' : '绑定 KOOK', run: () => bindKook(row) })
   if (!isSelf(row) && row.status === 'active' && (REAL_BACKEND || (row.role === 'booster' && !row.hasLogin))) {
@@ -160,22 +227,59 @@ async function toggle(r) {
 <template>
   <div class="panel">
     <div class="toolbar">
-      <el-radio-group v-if="isAdmin" v-model="role">
+      <el-radio-group v-if="isAdmin" v-model="f.role">
         <el-radio-button value="all">全部</el-radio-button>
         <el-radio-button v-if="REAL_BACKEND" value="admin">管理员</el-radio-button>
         <el-radio-button value="cs">客服</el-radio-button>
         <el-radio-button value="booster">打手</el-radio-button>
       </el-radio-group>
-      <el-input v-model="keyword" clearable :placeholder="REAL_BACKEND && isAdmin ? '搜索姓名或账号' : '搜索昵称'" :prefix-icon="Search" style="width: 200px" />
+      <el-input v-model="f.keyword" clearable :placeholder="isAdmin ? '搜索姓名、账号或工号' : '搜索昵称'" :prefix-icon="Search" style="width: 200px" />
       <span class="spacer" />
+      <el-dropdown v-if="isAdmin" trigger="click" @command="(cmd) => exportCsv(cmd === 'note')">
+        <el-button :icon="Download" :loading="exporting">导出 CSV<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="plain">按当前筛选导出</el-dropdown-item>
+            <el-dropdown-item command="note">导出并包含内部备注</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
       <template v-if="REAL_BACKEND && isAdmin">
         <el-button :icon="Plus" @click="account = { record: { role: 'admin' } }">新增管理员</el-button>
         <el-button type="primary" plain :icon="Plus" @click="account = { record: { role: 'cs' } }">新增客服</el-button>
       </template>
       <el-button type="primary" :icon="Plus" @click="editing = {}">新增打手</el-button>
     </div>
+    <div class="filters">
+      <template v-if="isAdmin">
+        <el-select v-model="f.status" placeholder="在职状态" clearable style="width: 112px">
+          <el-option label="在职" value="active" />
+          <el-option label="已停用" value="disabled" />
+        </el-select>
+        <el-select v-if="REAL_BACKEND" v-model="f.kook" placeholder="KOOK 绑定" clearable style="width: 120px">
+          <el-option label="已绑定 KOOK" value="bound" />
+          <el-option label="未绑定 KOOK" value="unbound" />
+        </el-select>
+      </template>
+      <template v-if="showBoosterFilters">
+        <el-select v-model="f.game" placeholder="擅长专区" clearable filterable style="width: 150px">
+          <el-option v-for="g in games" :key="g.id" :label="g.name" :value="g.id" />
+        </el-select>
+        <el-select v-model="f.online" placeholder="接单状态" clearable style="width: 112px">
+          <el-option label="接单中" value="on" />
+          <el-option label="休息" value="off" />
+        </el-select>
+        <el-select v-model="f.rank" placeholder="等级" clearable style="width: 100px">
+          <el-option v-for="r in BOOSTER_RANKS" :key="r" :label="r" :value="r" />
+        </el-select>
+        <el-checkbox v-model="f.vacancy" title="在职、已开通登录、手上单数小于接单上限">只看有空位</el-checkbox>
+      </template>
+      <el-button v-if="filtering" link type="primary" @click="resetFilters">清空筛选</el-button>
+      <span class="spacer" />
+      <span class="muted small">共 {{ rows.length }} 人</span>
+    </div>
 
-    <el-table v-loading="loading" :data="shown" row-key="id" :empty-text="keyword ? '没有匹配的员工' : role === 'admin' ? '暂无管理员' : role === 'cs' ? '暂无客服，点击「新增客服」创建账号' : '暂无打手，点击「新增打手」添加资料'">
+    <el-table v-loading="loading" :data="shown" row-key="id" :empty-text="emptyText">
       <el-table-column :label="isAdmin ? '员工与打手' : '打手资料'" min-width="182">
         <template #default="{ row }">
           <div class="who">
@@ -185,6 +289,10 @@ async function toggle(r) {
             <div v-else class="initial" :class="'role-' + row.role" aria-hidden="true">{{ Array.from(row.name || '?')[0] }}</div>
             <div class="person">
               <b>{{ row.name }}</b>
+              <el-tooltip v-if="isAdmin && row.internalNote" :content="'内部备注：' + row.internalNote" placement="top">
+                <el-icon class="note-icon" aria-label="有内部备注"><ChatLineSquare /></el-icon>
+              </el-tooltip>
+              <div v-if="row.employeeNo" class="small mono employee-no">工号 {{ row.employeeNo }}</div>
               <div v-if="row.role === 'booster'" class="small meta">
                 {{ [row.gender === 'male' ? '男神' : row.gender === 'female' ? '女神' : '', row.rank].filter(Boolean).join(' · ') }}
               </div>
@@ -259,12 +367,47 @@ async function toggle(r) {
     </el-table>
     <BoosterEditor v-if="editing" :record="editing" @close="editing = null" @saved="saved" />
     <StaffAccount v-if="REAL_BACKEND && isAdmin && account" v-bind="account" @close="account = null" @saved="saved" />
+    <el-dialog v-model="note.open" title="工号与内部备注" width="min(460px, 94vw)" append-to-body>
+      <el-form v-if="note.row" label-width="76px" @submit.prevent="saveNote">
+        <el-form-item label="员工">{{ note.row.name }}<span class="muted small">（{{ ROLE_TEXT[note.row.role] }}）</span></el-form-item>
+        <el-form-item label="工号">
+          <el-input v-model="note.employeeNo" maxlength="16" placeholder="选填，如 KF-001" />
+          <div class="muted small">1～16 位字母、数字或短横线，保存时转成大写；留空表示不设工号。</div>
+        </el-form-item>
+        <el-form-item label="内部备注">
+          <el-input v-model="note.internalNote" type="textarea" :rows="3" maxlength="200" show-word-limit placeholder="只有管理员能看到" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="note.open = false">取消</el-button>
+        <el-button type="primary" :loading="note.saving" @click="saveNote">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
 .toolbar {
   gap: 12px;
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin: -4px 0 14px;
+}
+.filters .spacer {
+  flex: 1;
+}
+.note-icon {
+  margin-left: 6px;
+  vertical-align: -2px;
+  color: var(--warn);
+  cursor: help;
+}
+.employee-no {
+  color: var(--text-2);
 }
 .who {
   display: flex;

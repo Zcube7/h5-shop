@@ -142,6 +142,8 @@ npm run start:local
 | `backups/<id>/` | 备份数据库、对应上传文件及校验清单 `manifest.json` |
 | `kook.token` | 可选。KOOK 机器人令牌，只由服务端读取，不进入数据库和备份 |
 
+**数据库结构升级**：当前版本为 v4（人员分层：员工账号、打手档案与专区、买家资料都是真正的列）。服务启动或离线找回管理员时，若发现数据库低于 v4，会先生成并校验一份 `upgrade-` 开头的备份，再自动升级；备份失败就停止启动，原库不动。如需退回旧版程序，请用旧版程序恢复这份升级前备份。表结构、查询视图和常用查询见 [docs/data-model.md](docs/data-model.md)。
+
 服务启动时检查当天的备份，运行期间按北京时间每天零点自动备份。自动备份保留近 30 个自然日，手动备份和恢复前的安全备份单独保存。建议将已校验的完整备份目录另存一份。数据目录和备份含业务资料，不要放入 Git 仓库或静态网站。
 
 | 命令 | 用途 |
@@ -162,7 +164,7 @@ npm run start:local
 - 管理员在「店铺设置 → KOOK 通知」填写频道 ID，在「员工与打手」里绑定员工的 KOOK 账号。
 - 卡片不含买家联系方式、游戏 ID、组队码、表单和备注。
 
-完整步骤和排错见 [docs/kook-setup.md](docs/kook-setup.md)。找人帮忙测试时，按 [docs/kook-test-cases.md](docs/kook-test-cases.md) 逐条走一遍。这一版会把数据库升级到 v3，升级前先执行 `npm run db:backup`。
+完整步骤和排错见 [docs/kook-setup.md](docs/kook-setup.md)。找人帮忙测试时，按 [docs/kook-test-cases.md](docs/kook-test-cases.md) 逐条走一遍。KOOK 绑定记在员工账号上（v3 起），升级时会随员工资料一起迁移。
 
 ## 开发、演示和发布
 

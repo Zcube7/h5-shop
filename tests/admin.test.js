@@ -327,7 +327,7 @@ describe('用户', () => {
   it('导出 CSV', () => {
     const csv = env.admin('GET', '/admin/users/export', { vip: 3 })
     const lines = csv.text.slice(1).split('\r\n')
-    expect(lines[0].startsWith('用户ID,昵称,手机,邮箱,VIP,累计消费')).toBe(true)
+    expect(lines[0].startsWith('用户ID,昵称,手机,邮箱,生日,VIP,累计消费')).toBe(true)
     expect(lines.length - 1).toBe(env.admin('GET', '/admin/users/list', { vip: 3 }).total)
   })
 })

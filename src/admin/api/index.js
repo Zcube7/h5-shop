@@ -59,7 +59,12 @@ export const boosterApi = {
 
 export const staffApi = {
   /** 管理员拿到全部员工 + 近 30 天业绩；客服只拿到启用的打手 */
-  list: () => get('/staff/list'),
+  /** 筛选（可选）：{ role, status, kook: bound|unbound, game, online: on|off, vacancy: 1, rank, keyword } */
+  list: (q) => get('/staff/list', q),
+  /** 仅管理员：按当前筛选导出；withNote = '1' 时包含内部备注 */
+  exportCsv: (q) => get('/staff/export', q),
+  /** 仅管理员：工号和内部备注 */
+  setNote: (id, employeeNo, internalNote) => post('/staff/note', { id, employeeNo, internalNote }),
   games: () => get('/games'),
   save: (data) => post('/staff/save', data),
   saveBooster: (profile) => post('/staff/booster', profile),
@@ -111,9 +116,12 @@ export const bannersApi = {
 }
 
 export const ordersApi = {
-  /** { status, keyword, buyer, userId, from, to, page, size } */
+  /** { status, keyword, buyer, userId, csId, boosterId, from, to, page, size } */
   list: (q) => get('/orders/list', q),
-  counts: () => get('/orders/counts', undefined, { silent: true }),
+  /** 与列表相同的筛选条件（状态除外） */
+  counts: (q) => get('/orders/counts', q, { silent: true }),
+  /** 「派单人」「打手」下拉选项 */
+  filterOptions: () => get('/orders/filter-options'),
   detail: (id) => get('/orders/detail', { id }),
   teamCode: (orderId, teamCode, version) => post('/orders/team-code', { orderId, teamCode, version }),
   export: (q) => get('/orders/export', q),
@@ -131,7 +139,7 @@ export const familiesApi = {
 
 export const usersApi = {
   overview: () => get('/users/overview'),
-  /** { keyword, vip, active, status, joinedFrom, joinedTo, orderBy, order, page, size } */
+  /** { keyword, vip, active, status, joinedFrom, joinedTo, birthday: this|next|01~12, hasPhone: yes|no, orderBy, order, page, size } */
   list: (q) => get('/users/list', q),
   detail: (id) => get('/users/detail', { id }),
   perks: (id) => get('/users/perks', { id }),

@@ -1,0 +1,149 @@
+# 人员数据结构（数据库 v4）
+
+本店数据保存在数据目录下的 `shop.sqlite`（SQLite）。v4 起，人员数据分两层存放，每个字段都是真正的列，可以直接用 SQL 按条件查询。
+
+| 层 | 角色 | 表 |
+| --- | --- | --- |
+| 员工账号 | 管理员、客服、打手 | `staff`；打手另有 `booster_profiles`（档案）和 `booster_games`（擅长专区） |
+| 买家 | 商城用户 | `users`；VIP 小家庭成员在 `vip_family` |
+
+三类员工共用一张账号表，因为他们用同一套后台登录，管理员可以改员工角色。买家自己注册、单独登录，和员工完全分开。
+
+所有关联都用稳定的编号（`staff.id`、`users.id`）。工号可以修改、可以清空，只用于展示和检索。
+
+## 表结构
+
+### `staff` 员工账号
+
+| 列 | 说明 |
+| --- | --- |
+| `id` | 员工编号，如 `s1001` |
+| `username` | 登录账号，唯一，不区分大小写 |
+| `name` | 姓名或昵称 |
+| `role` | `admin` 管理员、`cs` 客服、`booster` 打手 |
+| `status` | `active` 在职、`disabled` 已停用 |
+| `employee_no` | 工号，可空，大写，唯一 |
+| `contact` | 联系方式（客服给买家看的） |
+| `kook_id` | 绑定的 KOOK 用户 ID，可空，唯一 |
+| `internal_note` | 内部备注，只有管理员能看到 |
+| `password_hash` | 登录密码哈希；未开通登录的打手为空 |
+| `must_change_password` | 1 = 下次登录必须改密 |
+| `created_at`、`last_login_at` | 毫秒时间戳 |
+| `booster_archive` | 打手转岗后保留的原展示资料，转回打手时恢复。只由程序使用 |
+| `extra` | 其他未拆成列的字段（JSON） |
+
+### `booster_profiles` 打手档案
+
+只有角色是打手的员工才有这一行，数据库触发器会拦截其他情况。
+
+| 列 | 说明 |
+| --- | --- |
+| `staff_id` | 对应 `staff.id` |
+| `online` | 1 = 接单中，0 = 休息 |
+| `max_active` | 同时接单上限（1～20） |
+| `rank` | 等级：魔王、PRO、顶级、技术S、技术A、娱乐 |
+| `gender` | `male`、`female` 或空 |
+| `bio`、`avatar` | 文字介绍、头像 |
+
+### `booster_games` 打手擅长专区
+
+每行一个专区，`position` 是打手选择的顺序。`category_id` 对应 `categories.id`。
+
+### `users` 买家
+
+| 列 | 说明 |
+| --- | --- |
+| `id` | 用户编号，如 `20001` |
+| `username`、`nickname` | 登录名、昵称 |
+| `phone`、`email`、`bio` | 未填写时为空字符串 |
+| `birthday` | 核实过的生日，`MM-DD`，未填为空（NULL） |
+| `status` | `active` 正常、`disabled` 限制下单 |
+| `admin_remark` | 后台备注 |
+| `joined_at` | 注册时间（毫秒） |
+| `family_locked_at`、`family_locked_count` | VIP 小家庭首次确认的时间和人数 |
+| `password_hash`、`recovery_hash` | 密码和恢复码哈希，不要导出 |
+
+### 订单里的人员
+
+| 列或表 | 说明 |
+| --- | --- |
+| `orders.cs_id` | 最后一次派单的人。管理员代为派单时是管理员；退回待派单后仍保留上次派单人 |
+| `order_assignments` | 派单记录。`ended_at` 为空的是当前派单，改派、撤回后旧记录会写上结束时间 |
+| `order_events` | 处理记录。`doc->>'byId'` 是操作人，`doc->>'kind'` 是操作类型（dispatch、redispatch、accept、confirm 等） |
+
+## 查询视图
+
+视图只读，不含内部备注、转岗归档、密码和恢复码，适合日常查数。
+
+| 视图 | 内容 |
+| --- | --- |
+| `v_staff` | 全部员工，含中文角色名、是否已开通登录、北京时间的创建和最近登录时间，以及打手的接单状态和等级 |
+| `v_boosters` | 打手：专区名称（按选择顺序，用顿号连接）、手上单数 `active_orders` |
+| `v_buyers` | 买家：基本资料、北京时间的注册时间、订单数、小家庭人数 |
+
+## 统计口径
+
+| 数字 | 规则 |
+| --- | --- |
+| 手上单数 | 当前派单（`ended_at` 为空）且订单处于待接单、待开始、进行中、待确认。售后中的单只有在售后前处于这几种状态时才计入 |
+| 有空位 | 在职、已开通登录、手上单数小于接单上限 |
+| 派单次数 | 按处理记录的操作人和发生时间统计，派单和改派各算一次。甲派单、乙改派：甲乙各一次，订单的派单人是乙 |
+| 订单页"打手"筛选 | 当前或最终派单名单，双人单命中其中任一人即可。被改派走的人只在派单记录里能查到 |
+| 生日"本月 / 下月" | 按北京时间判断，12 月的下月是 1 月，支持 02-29 |
+
+VIP 等级和累计消费按订单实时计算（陪玩服务首次开始时计入、扣除退费），以后台显示为准，不在视图里重复计算。
+
+## 怎样查询
+
+推荐用免费的 [DB Browser for SQLite](https://sqlitebrowser.org/)。打开时选**只读**方式（`Open Database Read Only`），避免误改正在使用的数据。也可以先执行 `npm run db:backup`，打开备份目录里的 `shop.sqlite` 来查。
+
+命令行（Mac 自带 sqlite3）：
+
+```bash
+sqlite3 -readonly ~/Zcube7/h5-shop/shop.sqlite
+```
+
+### 常用查询
+
+在职且有空位的某专区打手（把 `机密` 换成专区名称）：
+
+```sql
+SELECT name, rank, active_orders, max_active, games
+FROM v_boosters
+WHERE status = 'active' AND has_login AND active_orders < max_active AND games LIKE '%机密%'
+ORDER BY active_orders;
+```
+
+某员工本月的派单次数（北京时间本月 1 日 0 点起，左闭右开）：
+
+```sql
+SELECT count(*) AS dispatch_count, count(DISTINCT order_id) AS orders
+FROM order_events
+WHERE doc->>'byId' = 's1002'
+  AND doc->>'kind' IN ('dispatch', 'redispatch')
+  AND doc->>'at' >= (strftime('%s', datetime('now', '+8 hours', 'start of month', '-8 hours')) * 1000)
+  AND doc->>'at' <  (strftime('%s', datetime('now', '+8 hours', 'start of month', '+1 month', '-8 hours')) * 1000);
+```
+
+各客服（含代为派单的管理员）作为最后派单人的订单数：
+
+```sql
+SELECT s.name, count(*) AS orders
+FROM orders o JOIN staff s ON s.id = o.cs_id
+GROUP BY s.id ORDER BY orders DESC;
+```
+
+本月过生日的买家（北京时间）：
+
+```sql
+SELECT id, nickname, birthday, phone
+FROM v_buyers
+WHERE substr(birthday, 1, 2) = strftime('%m', 'now', '+8 hours')
+ORDER BY birthday;
+```
+
+按工号找员工：
+
+```sql
+SELECT id, name, role_text, status FROM v_staff WHERE employee_no = 'KF-001';
+```

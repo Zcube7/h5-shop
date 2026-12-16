@@ -9,7 +9,8 @@ import { fixedFamilyIds } from './vipFamily.js'
 import { dispatchPartners, dropPartnerLinks } from './partners.js'
 import { clearApplications } from './hall.js'
 import { EMPTY_PERF, staffPerformance, summarizeByUser, vipLevelOf } from './stats.js'
-import { ALNUM, DAY, fail, inRange, nextId, textLen, toInt, trimStr } from './util.js'
+import { formatPrice, formatTime } from '../utils/format.js'
+import { ALNUM, DAY, fail, inRange, nextId, textLen, toCsv, toInt, trimStr } from './util.js'
 
 export const SESSION_MS = 7 * DAY
 const SESSIONS_PER_STAFF = 10
@@ -40,6 +41,8 @@ export function makeStaff(fields, password, randStr) {
     name: '',
     role: ROLE.BOOSTER,
     status: 'active', // active | disabled
+    employeeNo: '', // 工号：可改可清空，只用于展示和检索，关联一律用 id
+    internalNote: '', // 内部备注：只有管理员能看到和修改
     contact: '', // 客服：买家看到的联系方式
     games: [], // 打手擅长的玩法（末级分类编号）
     maxActive: 3, // 打手：同时接单上限
@@ -53,10 +56,20 @@ export function makeStaff(fields, password, randStr) {
   }
 }
 
-/** 给前端的员工信息：去掉盐和哈希 */
+// 对外可见的员工字段（白名单）。盐、哈希、内部备注、打手资料和归档都不在其中，新增字段要显式加进来。
+const PUBLIC_FIELDS = ['id', 'username', 'name', 'role', 'status', 'contact', 'kookId', 'games', 'maxActive', 'online',
+  'createdAt', 'lastLoginAt', 'mustChangePassword']
 export function staffPublic(st) {
-  const { salt, passwordHash, profile, ...rest } = st
-  return rest
+  const out = { employeeNo: st.employeeNo || '' }
+  for (const key of PUBLIC_FIELDS) if (st[key] !== undefined) out[key] = st[key]
+  return out
+}
+
+/** 工号：去掉首尾空白后统一大写，保留前导零；空串表示不设工号。 */
+export function readEmployeeNo(value) {
+  const no = trimStr(value).toUpperCase()
+  if (no && !/^[A-Z0-9-]{1,16}$/.test(no)) fail(ERR.BAD_REQUEST, '工号用 1 ~ 16 位字母、数字或短横线')
+  return no
 }
 
 // 始终用同一个员工编号关联选人、预约、派单和会员小窝。
@@ -136,6 +149,32 @@ export function staffRoutes(ctx, svc) {
   const activeAdmins = (list) => list.filter((s) => s.role === 'admin' && s.status === 'active')
 
   const meView = (st) => ({ ...staffPublic(st), roleText: ROLE_TEXT[st.role], shopName: ctx.settings().shopName, serverNow: now() })
+
+  // 员工筛选：列表和导出共用。客服只能看到在职打手，且只能用打手相关的条件。
+  function staffRows(d = {}, me) {
+    const perf = staffPerformance(ctx.load('orders'), now() - 30 * DAY)
+    const isAdmin = me.role === ROLE.ADMIN
+    const visible = ctx.load('staff').filter((st) => isAdmin || (st.role === ROLE.BOOSTER && st.status === 'active'))
+    const kw = trimStr(d.keyword).toLowerCase()
+    const rows = visible.filter((st) => {
+      const booster = st.role === ROLE.BOOSTER
+      const active = (perf.get(st.id) || EMPTY_PERF).active
+      if (isAdmin && d.role && st.role !== d.role) return false
+      if (isAdmin && d.status && st.status !== d.status) return false
+      if (isAdmin && ctx.real && d.kook && (d.kook === 'bound') !== !!st.kookId) return false
+      if (d.game && !(booster && st.games.includes(d.game))) return false
+      if (d.online && !(booster && st.online === (d.online === 'on'))) return false
+      if (d.rank && !(booster && boosterProfile(st).rank === d.rank)) return false
+      // 有空位：在职、能登录接单、手上单数小于上限。
+      if (d.vacancy === '1' && !(booster && st.status === 'active' && (!ctx.real || st.passwordHash) && active < st.maxActive)) return false
+      if (kw) {
+        const fields = isAdmin ? [st.name, st.username, st.employeeNo] : [st.name]
+        if (!fields.some((v) => String(v || '').toLowerCase().includes(kw))) return false
+      }
+      return true
+    })
+    return { rows, perf, partners: dispatchPartners(ctx, visible), isAdmin }
+  }
 
   function setPassword(st, password) {
     st.salt = ctx.randStr(16, ALNUM)
@@ -245,15 +284,10 @@ export function staffRoutes(ctx, svc) {
     },
 
     // 客服只能读取已启用打手的展示资料和接单信息。
-    'GET /admin/staff/list': ({ role }, meta) => {
-      const perf = staffPerformance(ctx.load('orders'), now() - 30 * DAY)
+    'GET /admin/staff/list': (d, meta) => {
       const games = new Map(gameCategories(ctx).map((c) => [c.id, c.name]))
-      const isAdmin = meta.me.role === ROLE.ADMIN
-      const staff = ctx.load('staff').filter((st) => isAdmin
-        ? !role || st.role === role
-        : st.role === ROLE.BOOSTER && st.status === 'active')
-      const partners = dispatchPartners(ctx, staff)
-      return staff.map((st) => {
+      const { rows, perf, partners, isAdmin } = staffRows(d, meta.me)
+      return rows.map((st) => {
         const p = perf.get(st.id) || EMPTY_PERF
         const gameNames = st.games.map((id) => games.get(id)).filter(Boolean)
         const partner = partners.get(st.id) || null
@@ -266,10 +300,43 @@ export function staffRoutes(ctx, svc) {
         }
         const profile = st.role === ROLE.BOOSTER ? { ...boosterProfile(st), partner } : {}
         return {
-          ...staffPublic(st), ...profile, hasLogin: !!st.passwordHash,
+          ...staffPublic(st), ...profile, hasLogin: !!st.passwordHash, internalNote: st.internalNote || '',
           gameNames, active: p.active, perf30: { ...p },
         }
       })
+    },
+
+    // 导出与列表用同一套筛选。默认不含内部备注，勾选后才导出（日志记录是否含备注，不记内容）。
+    'GET /admin/staff/export': (d, meta) => {
+      const games = new Map(gameCategories(ctx).map((c) => [c.id, c.name]))
+      const { rows, perf } = staffRows(d, meta.me)
+      const withNote = d.withNote === '1'
+      const header = ['工号', '姓名', '登录账号', '角色', '状态', 'KOOK', '擅长专区', '等级', '接单状态', '手上/上限',
+        '近30天完成', '近30天收入', '近30天派单', '最近登录', ...(withNote ? ['内部备注'] : [])]
+      const list = rows.map((st) => {
+        const p = perf.get(st.id) || EMPTY_PERF
+        const booster = st.role === ROLE.BOOSTER
+        return [
+          st.employeeNo || '', st.name, st.username, ROLE_TEXT[st.role], st.status === 'active' ? '在职' : '已停用',
+          st.kookId ? '已绑定' : '未绑定', booster ? st.games.map((id) => games.get(id)).filter(Boolean).join('、') : '',
+          booster ? boosterProfile(st).rank : '', booster ? (st.online ? '接单中' : '休息') : '',
+          booster ? `${p.active}/${st.maxActive}` : '', booster ? p.done : '', booster ? formatPrice(p.income) : '',
+          p.dispatches, st.lastLoginAt ? formatTime(st.lastLoginAt) : '', ...(withNote ? [st.internalNote || ''] : []),
+        ]
+      })
+      return { filename: '员工.csv', text: toCsv(header, list), count: list.length }
+    },
+
+    'POST /admin/staff/note': ({ id, employeeNo, internalNote }) => {
+      const list = ctx.load('staff')
+      const st = findStaff(list, id)
+      const no = readEmployeeNo(employeeNo)
+      if (no && list.some((s) => s.id !== st.id && (s.employeeNo || '').toUpperCase() === no)) fail(ERR.STATE, '这个工号已经有人用了')
+      const note = trimStr(internalNote)
+      if (textLen(note) > 200) fail(ERR.BAD_REQUEST, '内部备注最多 200 个字')
+      Object.assign(st, { employeeNo: no, internalNote: note })
+      ctx.save('staff', list)
+      return { id: st.id, employeeNo: no, internalNote: note }
     },
 
     // 客服与管理员共用此入口。与能设置账号、角色、密码的员工接口分开授权。

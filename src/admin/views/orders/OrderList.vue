@@ -26,7 +26,7 @@ const admin = useAdminStore()
 const isTodo = (key) => TODO_TABS.has(key) || (key === 'confirming' && admin.canReviewReports)
 
 // 筛选条件放在模块里：切到别的页面再回来，筛选和页码还在
-const saved = { status: 'all', keyword: '', buyer: '', range: null, page: 1, size: 20 }
+const saved = { status: 'all', keyword: '', buyer: '', csId: '', boosterId: '', range: null, page: 1, size: 20 }
 const q = reactive(saved)
 
 const rows = ref([])
@@ -34,6 +34,9 @@ const total = ref(0)
 const counts = ref({})
 const loading = ref(false)
 const exporting = ref(false)
+// 「派单人」「打手」下拉：订单里出现过的人（含代为派单的管理员、已转岗或停用的员工）
+const options = ref({ dispatchers: [], boosters: [] })
+const withCurrent = (list, id) => (!id || list.some((o) => o.id === id) ? list : [...list, { id, name: id }])
 
 const shortcuts = [
   { text: '今天', value: () => [today(), today()] },
@@ -49,7 +52,14 @@ function today(daysAgo = 0) {
 /** 当前筛选条件（日期选到天，结束日包含当天） */
 function filters() {
   const [from, to] = q.range || []
-  return { status: q.status, keyword: q.keyword, buyer: q.buyer, from: dayStart(from), to: to ? dayStart(to) + DAY - 1 : '' }
+  return {
+    status: q.status, keyword: q.keyword, buyer: q.buyer, csId: q.csId, boosterId: q.boosterId,
+    from: dayStart(from), to: to ? dayStart(to) + DAY - 1 : '',
+  }
+}
+
+async function loadOptions() {
+  options.value = await ordersApi.filterOptions().catch(() => options.value)
 }
 
 let revision = 0
@@ -57,7 +67,8 @@ async function load() {
   const request = ++revision
   loading.value = true
   try {
-    const [res, c] = await Promise.all([ordersApi.list({ ...filters(), page: q.page, size: q.size }), ordersApi.counts()])
+    // 页签数量跟随当前筛选（状态除外）
+    const [res, c] = await Promise.all([ordersApi.list({ ...filters(), page: q.page, size: q.size }), ordersApi.counts({ ...filters(), status: '' })])
     if (request !== revision) return
     rows.value = res.list
     total.value = res.total
@@ -75,20 +86,26 @@ function search() {
 }
 
 function reset() {
-  Object.assign(q, { keyword: '', buyer: '', range: null })
+  Object.assign(q, { keyword: '', buyer: '', csId: '', boosterId: '', range: null })
   search()
 }
 
-// 从概览的待办跳过来：/orders?status=delivering
+// 从概览的待办或员工页跳过来：/orders?status=delivering、/orders?csId=s2、/orders?boosterId=s4。
+// 带参数进来时其他筛选清空，只按链接条件查，然后把地址还原。
+function applyQuery(query) {
+  const { status, csId, boosterId } = query
+  if (!status && !csId && !boosterId) return false
+  Object.assign(q, {
+    status: status && tabs.some((t) => t.key === status) ? String(status) : 'all',
+    csId: csId ? String(csId) : '', boosterId: boosterId ? String(boosterId) : '',
+    keyword: '', buyer: '', range: null, page: 1,
+  })
+  router.replace({ query: {} })
+  return true
+}
 watch(
-  () => route.query.status,
-  (s) => {
-    if (!s) return
-    q.status = tabs.some((t) => t.key === s) ? String(s) : 'all'
-    Object.assign(q, { keyword: '', buyer: '', range: null })
-    router.replace({ query: {} })
-    search()
-  },
+  () => route.query,
+  (query) => { if (applyQuery(query)) load() },
 )
 
 function onStorage(event) {
@@ -104,11 +121,8 @@ onMounted(() => {
     timer = window.setInterval(refresh, 15_000)
   }
   window.addEventListener('storage', onStorage)
-  if (route.query.status) {
-    q.status = tabs.some((t) => t.key === route.query.status) ? String(route.query.status) : 'all'
-    Object.assign(q, { keyword: '', buyer: '', range: null, page: 1 })
-    router.replace({ query: {} })
-  }
+  applyQuery(route.query)
+  loadOptions()
   load()
 })
 onBeforeUnmount(() => {
@@ -156,6 +170,12 @@ async function copyId(id) {
     <div class="toolbar">
       <el-input v-model="q.keyword" placeholder="订单号 / 商品名" clearable :prefix-icon="Search" style="width: 200px" @keyup.enter="search" @clear="search" />
       <el-input v-model="q.buyer" placeholder="买家 ID / 昵称" clearable style="width: 160px" @keyup.enter="search" @clear="search" />
+      <el-select v-model="q.csId" placeholder="派单人" clearable filterable style="width: 130px" title="最后一次派单的人" @change="search">
+        <el-option v-for="o in withCurrent(options.dispatchers, q.csId)" :key="o.id" :label="o.name" :value="o.id" />
+      </el-select>
+      <el-select v-model="q.boosterId" placeholder="打手" clearable filterable style="width: 130px" title="当前或最终派单名单里的打手" @change="search">
+        <el-option v-for="o in withCurrent(options.boosters, q.boosterId)" :key="o.id" :label="o.name" :value="o.id" />
+      </el-select>
       <el-date-picker
         v-model="q.range"
         type="daterange"

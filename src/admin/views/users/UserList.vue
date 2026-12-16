@@ -19,6 +19,12 @@ const ACTIVITY = [
   { value: 'never', label: '从未购买' },
 ]
 const ACTIVITY_TEXT = Object.fromEntries(ACTIVITY.map((a) => [a.value, a.label]))
+// 生日月份：本月、下月按北京时间计算，也可指定月份
+const BIRTHDAY = [
+  { value: 'this', label: '本月过生日' },
+  { value: 'next', label: '下月过生日' },
+  ...Array.from({ length: 12 }, (_, i) => ({ value: String(i + 1).padStart(2, '0'), label: `${i + 1} 月生日` })),
+]
 
 const admin = useAdminStore()
 
@@ -40,7 +46,7 @@ function tierRange(level) {
 const levels = computed(() => [...(ov.value?.levels || [])].reverse())
 
 // ---------- 用户列表 ----------
-const saved = { keyword: '', vip: '', active: '', status: '', range: null, orderBy: 'spent', order: 'desc', page: 1, size: 20 }
+const saved = { keyword: '', vip: '', active: '', status: '', birthday: '', hasPhone: '', range: null, orderBy: 'spent', order: 'desc', page: 1, size: 20 }
 const q = reactive(saved)
 const rows = ref([])
 const total = ref(0)
@@ -55,6 +61,8 @@ function filters() {
     vip: q.vip,
     active: q.active,
     status: q.status,
+    birthday: q.birthday,
+    hasPhone: q.hasPhone,
     joinedFrom: dayStart(from),
     joinedTo: to ? dayStart(to) + DAY - 1 : '',
     orderBy: q.orderBy,
@@ -81,7 +89,7 @@ function search() {
 }
 
 function reset() {
-  Object.assign(q, { keyword: '', vip: '', active: '', status: '', range: null })
+  Object.assign(q, { keyword: '', vip: '', active: '', status: '', birthday: '', hasPhone: '', range: null })
   search()
 }
 
@@ -204,6 +212,15 @@ watch(
           <el-option label="正常" value="active" />
           <el-option label="已限制下单" value="disabled" />
         </el-select>
+        <el-select v-model="q.birthday" placeholder="生日" style="width: 120px" @change="search">
+          <el-option label="全部生日" value="" />
+          <el-option v-for="b in BIRTHDAY" :key="b.value" :label="b.label" :value="b.value" />
+        </el-select>
+        <el-select v-model="q.hasPhone" placeholder="手机号" style="width: 120px" @change="search">
+          <el-option label="全部手机号" value="" />
+          <el-option label="已填手机号" value="yes" />
+          <el-option label="未填手机号" value="no" />
+        </el-select>
         <el-date-picker
           v-model="q.range"
           type="daterange"
@@ -232,7 +249,7 @@ watch(
           <template #default="{ row }">
             <UserCell :user="row" :size="30">
               <template #tag><span v-if="row.isMe" class="pill accent">商城当前用户</span></template>
-              <template #sub>ID {{ row.id }}<template v-if="row.phone"> · {{ row.phone }}</template></template>
+              <template #sub>ID {{ row.id }}<template v-if="row.phone"> · {{ row.phone }}</template><template v-if="row.birthday"> · 生日 {{ row.birthday }}</template></template>
             </UserCell>
           </template>
         </el-table-column>

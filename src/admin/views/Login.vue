@@ -93,7 +93,7 @@ const ROLE_PILL = { admin: 'brand', cs: 'accent', booster: 'good' }
 <template>
   <div class="login">
     <div class="box">
-      <div class="brand">
+      <div class="login-title">
         <img class="logo" :src="BRAND.logo" alt="" />
         <span>{{ setupRequired ? '创建首位管理员' : hallLink ? '登录打手账号' : SHOP_NAME + '管理后台' }}</span>
       </div>
@@ -162,7 +162,7 @@ const ROLE_PILL = { admin: 'brand', cs: 'accent', booster: 'good' }
   border-radius: 16px;
   box-shadow: 0 20px 50px rgba(15, 23, 42, 0.08);
 }
-.brand {
+.login-title {
   display: flex;
   flex-direction: column;
   gap: 12px;

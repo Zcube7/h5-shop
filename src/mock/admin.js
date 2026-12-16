@@ -26,6 +26,7 @@ export const ADMIN_ROUTE_ROLES = {
   'POST /admin/goods/status': STAFF,
   'GET /admin/orders/list': STAFF,
   'GET /admin/orders/counts': STAFF,
+  'GET /admin/orders/filter-options': STAFF,
   'GET /admin/orders/detail': STAFF,
   'GET /admin/orders/export': STAFF,
   'POST /admin/orders/cancel': STAFF,
@@ -42,6 +43,17 @@ const CARD_SEPARATORS = { '----': '----', tab: '\t', comma: ',', space: ' ' }
 const MAX_DATA_URL = 2_000_000 // 单张上传图片（压缩后的 data URL）最多约 2MB 字符
 
 const ids = (v) => (Array.isArray(v) ? v.map(String) : [])
+
+// 生日筛选：this 本月、next 下月、01～12 指定月。按北京时间判断月份，12 月的下月是 1 月。
+const BEIJING = 8 * 3_600_000
+export function birthdayMonth(value, now) {
+  if (!value) return ''
+  if (/^(0[1-9]|1[0-2])$/.test(value)) return value
+  const current = new Date(now + BEIJING).getUTCMonth() + 1
+  if (value === 'this') return String(current).padStart(2, '0')
+  if (value === 'next') return String((current % 12) + 1).padStart(2, '0')
+  return ''
+}
 const csvFile = (name, header, rows) => ({ filename: name, text: toCsv(header, rows), count: rows.length })
 const yuan = (cents) => formatPrice(cents)
 
@@ -446,6 +458,7 @@ export function adminRoutes(ctx, svc) {
     const vip = d.vip === '' || d.vip === undefined || d.vip === null ? null : toInt(d.vip)
     const joinedFrom = toInt(d.joinedFrom) || 0
     const joinedTo = toInt(d.joinedTo) || Infinity
+    const month = birthdayMonth(d.birthday, t)
     const rows = users
       .map((u) => {
         const s = sums.get(u.id) || EMPTY_SUMMARY
@@ -464,7 +477,10 @@ export function adminRoutes(ctx, svc) {
           (!d.active || r.activity === d.active) &&
           (!d.status || r.user.status === d.status) &&
           r.user.joinedAt >= joinedFrom &&
-          r.user.joinedAt <= joinedTo,
+          r.user.joinedAt <= joinedTo &&
+          (!month || (r.user.birthday || '').slice(0, 2) === month) &&
+          (d.hasPhone !== 'yes' || trimStr(r.user.phone) !== '') &&
+          (d.hasPhone !== 'no' || trimStr(r.user.phone) === ''),
       )
     const keyOf = {
       spent: (r) => r.sum.spent,
@@ -811,9 +827,10 @@ export function adminRoutes(ctx, svc) {
       return { ...res, list: res.list.map((o) => staffOrderView(o, c)) }
     },
 
-    'GET /admin/orders/counts': () => {
+    // 页签数量跟随当前筛选条件（状态除外）；不带条件时就是全店数量。
+    'GET /admin/orders/counts': (d = {}) => {
       const counts = { all: 0, ...Object.fromEntries(Object.values(ORDER_STATUS).map((k) => [k, 0])) }
-      for (const o of ctx.load('orders')) {
+      for (const o of filterOrders(ctx.load('orders'), ctx.load('users'), { ...d, status: 'all' })) {
         counts.all += 1
         if (o.status in counts) counts[o.status] += 1
       }
@@ -821,6 +838,19 @@ export function adminRoutes(ctx, svc) {
     },
 
     'GET /admin/orders/detail': ({ id }, meta) => orderDetail(id, meta.me),
+
+    // 订单页「派单人」「打手」下拉选项：订单里出现过的人，含代为派单的管理员、已转岗或停用的员工。只给编号和姓名。
+    'GET /admin/orders/filter-options': () => {
+      const names = new Map(ctx.load('staff').map((s) => [s.id, s.name]))
+      const dispatchers = new Set()
+      const boosters = new Set()
+      for (const o of ctx.load('orders')) {
+        if (o.csId) dispatchers.add(o.csId)
+        for (const id of assignedBoosterIds(o)) boosters.add(id)
+      }
+      const options = (set) => [...set].map((id) => ({ id, name: names.get(id) || id })).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+      return { dispatchers: options(dispatchers), boosters: options(boosters) }
+    },
 
     // 账号密码（仅服务中可见的字段）不导出
     'GET /admin/orders/export': (d) => {
@@ -885,6 +915,7 @@ export function adminRoutes(ctx, svc) {
           avatarColor: r.user.avatarColor,
           ...(ctx.real && { avatar: r.user.avatar || '' }),
           phone: maskPhone(r.user.phone),
+          birthday: r.user.birthday || '',
           status: r.user.status,
           joinedAt: r.user.joinedAt,
           vipLevel: r.vipLevel,
@@ -931,6 +962,7 @@ export function adminRoutes(ctx, svc) {
         r.user.nickname,
         r.user.phone,
         r.user.email,
+        r.user.birthday || '',
         VIP_NAMES[r.vipLevel],
         yuan(r.sum.spent),
         r.sum.spendCount,
@@ -942,7 +974,7 @@ export function adminRoutes(ctx, svc) {
         r.user.status === 'disabled' ? '禁止下单' : '正常',
         r.user.adminRemark,
       ])
-      return csvFile('用户.csv', ['用户ID', '昵称', '手机', '邮箱', 'VIP', '累计消费', '有效订单', '客单价', '退款次数', '首次下单', '最近下单', '注册时间', '状态', '后台备注'], rows)
+      return csvFile('用户.csv', ['用户ID', '昵称', '手机', '邮箱', '生日', 'VIP', '累计消费', '有效订单', '客单价', '退款次数', '首次下单', '最近下单', '注册时间', '状态', '后台备注'], rows)
     },
 
     'POST /admin/users/status': ({ id, status }) => {
