@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { renderCard } from '../server/kook-cards.mjs'
+import { createGateway } from '../server/kook-gateway.mjs'
 import { localShop } from './local-helpers.js'
 
 const CS_CHANNEL = '9001'
@@ -204,7 +205,58 @@ describe('KOOK 派单机器人', () => {
     expect(log.list.find((e) => e.label === 'KOOK · 打手接单')).toMatchObject({ username: 'player_a', outcome: 200 })
   })
 
-  it('未绑定、需要改密或已停用的账号不能操作，未知卡片和其他频道的点击被忽略', async () => {
+  it('每种卡片的最新一轮跟随订单状态，改派前的旧卡片保持原样且不显示新人选', async () => {
+    const t = await setup()
+    // 卡片最后一次的内容：有更新取最后一次更新，否则取发出时的内容（假 KOOK 的 msg_id 是第几次调用）。
+    const latest = (msgId) => {
+      const update = t.kook.calls.filter((c) => c.path === '/message/update' && c.body.msg_id === msgId).at(-1)
+      return (update || t.kook.calls[Number(msgId.slice(2)) - 1]).body.content
+    }
+    const sections = (content) => JSON.parse(content)[0].modules.filter((m) => m.type === 'section').map((m) => m.text.content)
+    const updates = (msgId) => t.kook.calls.filter((c) => c.path === '/message/update' && c.body.msg_id === msgId).length
+
+    const o = await t.order()
+    await t.cs.post('/admin/orders/release', { orderId: o.id, size: 1, expectedAmount: o.amount })
+    let detail = await t.cs.get('/admin/orders/detail', { id: o.id })
+    await t.cs.post('/admin/orders/dispatch', { orderId: o.id, version: detail.version, boosterIds: [t.a.id] })
+    await t.settled()
+    detail = await t.cs.get('/admin/orders/detail', { id: o.id })
+    await t.cs.post('/admin/orders/dispatch', { orderId: o.id, version: detail.version, boosterIds: [t.b.id] })
+    await t.settled()
+    const [cs, hall, first, second] = t.cards(o.id)
+    expect([cs.kind, hall.kind, first.kind, second.kind]).toEqual(['created', 'released', 'dispatched', 'dispatched'])
+
+    // 改派后旧卡片只说明已改派，不出现新打手的名字。
+    const old = latest(first.msg_id)
+    expect(old).toContain('已改派')
+    expect(old).not.toContain('小江')
+    expect(old).not.toContain('accept:')
+    expect(latest(second.msg_id)).toContain('(met)1002(met)')
+
+    // 拒单退回后，派单卡片不留空白段落；报名重新开放，报名卡片恢复按钮。
+    const firstUpdates = updates(first.msg_id)
+    expect((await t.click(second.msg_id, '1002', `decline:${o.id}:1`)).reply).toMatch(/已拒单/)
+    await t.settled()
+    const back = latest(second.msg_id)
+    expect(back).toContain('已退回待派单')
+    expect(sections(back).every((text) => text.trim())).toBe(true)
+    expect(latest(hall.msg_id)).toContain('apply:' + o.id)
+    expect(t.cards(o.id).find((c) => c.msg_id === hall.msg_id).closed).toBe(0)
+
+    // 取消后客服卡片和报名卡片都显示已取消，旧派单卡片不再改动。
+    const secondUpdates = updates(second.msg_id)
+    await t.cs.post('/admin/orders/cancel', { orderId: o.id, reason: '买家不需要了' })
+    await t.settled()
+    expect(latest(cs.msg_id)).toContain('已取消')
+    expect(latest(cs.msg_id)).not.toContain('release:')
+    expect(latest(hall.msg_id)).toContain('订单已取消')
+    expect(latest(hall.msg_id)).not.toContain('apply:')
+    expect(updates(first.msg_id)).toBe(firstUpdates)
+    expect(updates(second.msg_id)).toBe(secondUpdates)
+    expect(t.sql().prepare("SELECT count(*) AS n FROM kook_outbox WHERE status='failed'").get().n).toBe(0)
+  })
+
+  it('未绑定、需要改密或已停用的账号不能操作，未知卡片被忽略，关闭通知或换频道后按钮停用并提示', async () => {
     const t = await setup()
     const o = await t.order()
     await t.cs.post('/admin/orders/release', { orderId: o.id, size: 2, expectedAmount: o.amount })
@@ -225,11 +277,13 @@ describe('KOOK 派单机器人', () => {
     const ws = await t.socket()
     const before = t.kook.calls.length
     ws.emit({ s: 0, sn: 50, d: { type: 255, msg_id: 'evt-unknown', extra: { type: 'message_btn_click', body: { msg_id: 'not-a-card', user_id: '1001', value: `apply:${o.id}` } } } })
-    // 频道改了以后，旧频道的卡片不能再操作。
-    await t.admin.post('/admin/settings', { kook: { boosterChannelId: '9999' } })
-    ws.emit({ s: 0, sn: 51, d: { type: 255, msg_id: 'evt-moved', extra: { type: 'message_btn_click', body: { msg_id: released.msg_id, user_id: '1001', value: `apply:${o.id}` } } } })
     await wait(50)
     expect(t.kook.calls.slice(before).filter((c) => c.path === '/message/create')).toEqual([])
+    // 关闭通知或更换频道后，旧卡片按钮停用，并告诉点击的人去网页处理。
+    await t.admin.post('/admin/settings', { kook: { enabled: false } })
+    expect((await t.click(released.msg_id, '1001', `apply:${o.id}`)).reply).toMatch(/已关闭 KOOK 通知/)
+    await t.admin.post('/admin/settings', { kook: { enabled: true, boosterChannelId: '9999' } })
+    expect((await t.click(released.msg_id, '1001', `apply:${o.id}`)).reply).toMatch(/不再使用/)
     expect((await t.a.get('/admin/booster/hall', { orderId: o.id })).orders[0].mine).toBe('')
   })
 
@@ -278,6 +332,36 @@ describe('KOOK 派单机器人', () => {
     const next = await until(() => t.kook.sockets.length === 2 && t.kook.sockets[1], '重连', 4000)
     expect(next.url).toBe('wss://gateway.test/ws')
   }, 10000)
+
+  it('断线重连是新会话，心跳序号从头计，不沿用旧连接的 sn', async () => {
+    const kook = fakeKook()
+    const pings = []
+    // 只让重连等待立即执行；HELLO、PONG 超时不触发；心跳由测试手动发出。
+    const timers = {
+      setTimeout: (fn, ms) => (ms === 2000 ? setTimeout(fn, 0) : null),
+      clearTimeout,
+      setInterval: (fn) => pings.push(fn),
+      clearInterval() {},
+    }
+    const quiet = { info() {}, warn() {}, error() {} }
+    const gateway = createGateway({ token: 'test-token-0123456789', fetch: kook.fetch, WebSocket: kook.WebSocket, onClick() {}, timers, log: quiet })
+    try {
+      const first = await until(() => kook.sockets[0], '首次连接')
+      first.emit({ s: 1, d: { code: 0 } })
+      first.emit({ s: 0, sn: 42, d: { type: 9 } })
+      pings.at(-1)()
+      expect(first.sent.at(-1)).toEqual({ s: 2, sn: 42 })
+
+      first.close()
+      const second = await until(() => kook.sockets[1], '重新连接')
+      second.emit({ s: 1, d: { code: 0 } })
+      second.emit({ s: 0, sn: 1, d: { type: 9 } })
+      pings.at(-1)()
+      expect(second.sent.at(-1)).toEqual({ s: 2, sn: 1 })
+    } finally {
+      gateway.close()
+    }
+  })
 })
 
 describe('KOOK 卡片内容', () => {

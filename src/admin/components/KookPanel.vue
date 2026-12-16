@@ -99,7 +99,7 @@ async function retry() {
     <el-form label-width="130px" class="form">
       <el-form-item label="开启通知">
         <el-switch v-model="form.enabled" />
-        <div class="hint">关闭后不再排队新消息，已发出的卡片按钮仍按当时规则校验。</div>
+        <div class="hint">关闭后不再发送新卡片，已发出卡片上的按钮也会停用，点击时提示员工打开网页处理。</div>
       </el-form-item>
       <el-form-item label="客服频道 ID">
         <el-input v-model="form.csChannelId" placeholder="新预约卡片发到这里" maxlength="20" style="width: 260px" />

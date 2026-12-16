@@ -90,7 +90,9 @@ function releasedCard(o, card, { staffById, origin, kook }) {
 
 /** 打手频道：派单或改派。@ 被派的打手，可直接接单或按固定原因拒单。 */
 function dispatchedCard(o, card, { staffById, origin }) {
-  const live = o.status === 'assigned' && card.ref === o.dispatchedAt
+  // 只有本轮的卡片显示人选。改派或退回后订单里已是新人选或为空，旧卡片不再显示名字。
+  const current = card.ref === o.dispatchedAt
+  const live = o.status === 'assigned' && current
   const ids = assignedBoosterIds(o)
   const accepted = acceptedBoosterIds(o)
   const team = ids.map((id) => ({ id, name: staffById.get(id)?.name || '打手' }))
@@ -105,7 +107,7 @@ function dispatchedCard(o, card, { staffById, origin }) {
     live,
     cards: pack(live ? 'warning' : 'secondary', [
       header('派单 · ' + s.title),
-      section((live ? team.map((b) => mention(b, staffById)) : team.map((b) => md(b.name))).join(' ')),
+      current && team.length > 0 && section((live ? team.map((b) => mention(b, staffById)) : team.map((b) => md(b.name))).join(' ')),
       section([md(s.option), md(s.line), '订单号 ' + md(o.id)].join('\n')),
       context(state),
       live && actions(button('接单', 'success', `accept:${o.id}`), link('我的接单', pageLink(origin, '/b/work'))),

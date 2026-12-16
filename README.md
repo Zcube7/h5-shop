@@ -162,7 +162,7 @@ npm run start:local
 - 管理员在「店铺设置 → KOOK 通知」填写频道 ID，在「员工与打手」里绑定员工的 KOOK 账号。
 - 卡片不含买家联系方式、游戏 ID、组队码、表单和备注。
 
-完整步骤和排错见 [docs/kook-setup.md](docs/kook-setup.md)。这一版会把数据库升级到 v3，升级前先执行 `npm run db:backup`。
+完整步骤和排错见 [docs/kook-setup.md](docs/kook-setup.md)。找人帮忙测试时，按 [docs/kook-test-cases.md](docs/kook-test-cases.md) 逐条走一遍。这一版会把数据库升级到 v3，升级前先执行 `npm run db:backup`。
 
 ## 开发、演示和发布
 

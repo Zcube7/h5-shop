@@ -56,6 +56,8 @@ export function createGateway({ token, fetch, WebSocket, onClick, onStatus = () 
       const u = new URL(url)
       log.info('KOOK 连接', u.host + u.pathname, [...u.searchParams.keys()].filter((k) => k !== 'token').map((k) => k + '=' + u.searchParams.get(k)).join('&'))
     }
+    // 每次都是新会话（不做断点续传），序号从头计。沿用旧序号会让心跳带上错误的 sn，新事件的序号也记不上。
+    sn = 0
     const socket = new WebSocket(url)
     // Node 自带的 WebSocket 默认把二进制帧交成 Blob，改成 ArrayBuffer 才能同步解析。
     socket.binaryType = 'arraybuffer'

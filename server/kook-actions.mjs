@@ -95,10 +95,12 @@ export function createClickHandler({ db, api, reply, testCards, now = Date.now, 
     // 只接受本店记录过的卡片，并且卡片仍在当前配置的频道里。
     const card = sql.prepare('SELECT order_id,kind,channel_id FROM kook_cards WHERE msg_id=?').get(msgId)
     if (!card || card.order_id !== orderId || !CARD_ACTIONS[card.kind]?.includes(action)) return ignore('不是本店记录的卡片或按钮')
-    if (!k.enabled || card.channel_id !== channelOf(card.kind, k)) return ignore('通知已关闭或卡片不在当前频道')
     const channel = card.channel_id
 
     if (limited(userId)) return reply(channel, userId, '操作太频繁，请稍后再试')
+    // 通知关闭或频道已更换时卡片按钮停用。告诉点击的人，免得只看到 KOOK 的“操作成功”。
+    if (!k.enabled) return reply(channel, userId, '店铺已关闭 KOOK 通知，卡片按钮暂不可用，请打开网页处理')
+    if (channel !== channelOf(card.kind, k)) return reply(channel, userId, '这张卡片所在的频道已不再使用，请打开网页处理')
     const spec = ACTIONS[action]
     try {
       const me = subject(userId)()

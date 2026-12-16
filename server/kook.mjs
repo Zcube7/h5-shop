@@ -72,6 +72,9 @@ export function createKookBot({
   const staffById = () => new Map(db.load('staff').map((s) => [s.id, s]))
   const env_ = () => ({ staffById: staffById(), origin: publicOrigin() || null, kook: settings() })
   const call = token ? kookClient({ token, fetch, now }) : null
+  // 按钮还能用的卡片，以及每种卡片的最新一轮，都跟随订单状态更新，例如开放报名后订单又被取消。
+  // 更早轮次的卡片（改派前的派单、退回后重新开放前的报名）失效后保持原样。
+  const following = (card, o) => !card.closed || card.ref === refOf(card.kind, o)
 
   // —— 入队：在订单写入的同一事务里执行，只做本地写入 ——
   function enqueue(old, o, t) {
@@ -82,8 +85,8 @@ export function createKookBot({
     if (!old && o.status === 'dispatching' && k.csChannelId) add('created')
     if (o.releasedAt != null && o.releasedAt !== old?.releasedAt && k.boosterChannelId) add('released')
     if (o.dispatchedAt != null && o.dispatchedAt !== old?.dispatchedAt && o.status === 'assigned' && k.boosterChannelId) add('dispatched')
-    // 已有卡片的订单每次变化都排一次刷新。发送时按最新状态生成，内容没变就不调用 KOOK。
-    if (old && sql.prepare('SELECT 1 FROM kook_cards WHERE order_id=? AND closed=0').get(o.id)) add('refresh')
+    // 订单还有要跟随的卡片时，每次变化都排一次刷新。发送时按最新状态生成，内容没变就不调用 KOOK。
+    if (old && sql.prepare('SELECT kind,ref,closed FROM kook_cards WHERE order_id=?').all(o.id).some((c) => following(c, o))) add('refresh')
   }
 
   function settle(row, status, error = '') {
@@ -108,7 +111,7 @@ export function createKookBot({
   }
 
   async function refresh(o) {
-    const cards = sql.prepare('SELECT * FROM kook_cards WHERE order_id=? AND closed=0').all(o.id)
+    const cards = sql.prepare('SELECT * FROM kook_cards WHERE order_id=?').all(o.id).filter((card) => following(card, o))
     const e = env_()
     for (const card of cards) {
       const view = renderCard(card.kind, o, card, e)
