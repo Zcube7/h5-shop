@@ -283,7 +283,8 @@ export function restore(root, id) {
 
 async function main([command, id, ...extra]) {
   const root = dataDir()
-  if (extra.length) throw new Error('命令参数过多')
+  const apply = command === 'import-kook' && extra.length === 1 && extra[0] === '--apply'
+  if (extra.length && !apply) throw new Error('命令参数过多')
   if (command === 'backup' && !id) console.log('备份完成', backup(root))
   else if (command === 'verify') console.log('校验通过', id || '当前数据库', '上传文件数', verify(root, id))
   else if (command === 'restore' && id) {
@@ -299,7 +300,28 @@ async function main([command, id, ...extra]) {
       try { return recoverAdmin(db, id) } finally { db.close() }
     }, true)
     console.log('管理员临时密码（登录后请立即修改）', password)
-  } else throw new Error('用法：node server/maintenance.mjs backup | verify [id] | restore <id> | recover <username>')
+  } else if (command === 'import-kook' && id) {
+    // 默认只预览；加 --apply 才写入，写入前先拍一份手动备份。和 recover 一样要求先停服。
+    const { readSheet } = await import('./xlsx.mjs')
+    const { applyImport, formatPlan, parseMembers, planImport } = await import('./kook-import.mjs')
+    const members = parseMembers(readSheet(resolve(id)))
+    withMaintenance(root, dir => {
+      regular(join(dir, database))
+      upgradeSnapshot(dir)
+      const db = openDatabase(dir)
+      try {
+        const plan = planImport(db, members)
+        console.log(formatPlan(plan))
+        if (!apply) {
+          console.log('\n仅预览，未写入。确认无误后加 --apply 执行导入。')
+          return
+        }
+        const backupId = snapshot(dir, 'manual')
+        const result = applyImport(db, plan)
+        console.log(`\n导入完成：新增员工 ${result.staff}，新增顾客 ${result.customers}，更新顾客 ${result.updated}。导入前备份 ${backupId}`)
+      } finally { db.close() }
+    }, true)
+  } else throw new Error('用法：node server/maintenance.mjs backup | verify [id] | restore <id> | recover <username> | import-kook <xlsx> [--apply]')
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

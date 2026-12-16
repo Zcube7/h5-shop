@@ -15,6 +15,7 @@
     "db:verify": "node server/maintenance.mjs verify",
     "db:restore": "node server/maintenance.mjs restore",
     "admin:recover": "node server/maintenance.mjs recover",
+    "kook:import": "node server/maintenance.mjs import-kook",
     "build": "vite build",
     "preview": "vite preview --port 4195",
     "test": "vitest run",

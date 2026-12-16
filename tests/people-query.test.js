@@ -1,5 +1,6 @@
 // 工号、内部备注与后台按角色查询：字段隔离、校验、筛选、导出和生日月份。
 import { beforeEach, describe, expect, it } from 'vitest'
+import { boosterRankOrder } from '../src/constants/staff.js'
 import { assignedBoosterIds } from '../src/mock/dispatch.js'
 import { expectErr, setup } from './helpers.js'
 
@@ -42,6 +43,16 @@ describe('工号与内部备注', () => {
     expect(JSON.stringify(env.as('dashou1')('POST', '/admin/me/status', { online: true }))).not.toContain('仅管理员可见')
     const adminRow = env.admin('GET', '/admin/staff/list').find((r) => r.id === dashou1.id)
     expect(adminRow).toMatchObject({ employeeNo: 'DS-001', internalNote: '仅管理员可见' })
+  })
+})
+
+describe('明星等级', () => {
+  it('可以设为明星，排序最前，筛选可用；无效等级仍被拒绝', () => {
+    const dashou6 = env.staffOf('dashou6')
+    env.admin('POST', '/admin/staff/booster', { id: dashou6.id, rank: '明星' })
+    expect(boosterRankOrder('明星')).toBeLessThan(boosterRankOrder('魔王'))
+    expect(env.admin('GET', '/admin/staff/list', { rank: '明星' }).map((r) => r.id)).toEqual([dashou6.id])
+    expectErr(() => env.admin('POST', '/admin/staff/booster', { id: dashou6.id, rank: '天王' }), 400)
   })
 })
 
