@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hashPassword } from '../server/auth.mjs'
+import { SCHEMA_VERSION } from '../server/database.mjs'
 import { DEFAULT_SETTINGS } from '../src/mock/seed.js'
 import { localShop } from './local-helpers.js'
 
@@ -242,7 +243,7 @@ describe('从 V1 数据库升级', () => {
     const rows = 'SELECT id,at,actor,action,target,outcome FROM audit_logs WHERE at<? ORDER BY id'
     const old = shop.db.sql.prepare(rows).all(at + 2)
     expect(old).toHaveLength(2)
-    expect(shop.db.sql.prepare('PRAGMA user_version').get().user_version).toBe(4)
+    expect(shop.db.sql.prepare('PRAGMA user_version').get().user_version).toBe(SCHEMA_VERSION)
     const admin = shop.client()
     await admin.post('/admin/login', { username: 'auditadmin', password })
     const log = await admin.get(audit)

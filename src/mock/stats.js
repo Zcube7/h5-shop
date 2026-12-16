@@ -115,21 +115,25 @@ export function teamSummary(orders, staff, now) {
   }
 }
 
-/** 累计消费对应的 VIP 等级：0 = 普通，1~3 = VIP1~3 */
-export function vipLevelOf(spent, thresholds) {
+/**
+ * 累计消费对应的 VIP 等级：0 = 普通，1~6 = VIP1~6。
+ * floor = 保底等级（顾客名册关联后的 KOOK 等级），取消费等级和保底中较高的。
+ */
+export function vipLevelOf(spent, thresholds, floor = 0) {
   let level = 0
   thresholds.forEach((min, i) => {
     if (spent >= min) level = i + 1
   })
-  return level
+  return Math.max(level, Math.min(Number(floor) || 0, thresholds.length))
 }
 
-/** VIP 等级 + 离下一级还差多少（分） */
-export function vipProgress(spent, thresholds) {
-  const level = vipLevelOf(spent, thresholds)
+/** VIP 等级 + 离下一级还差多少（分）。有保底时等级取较高者，升级所需仍按消费金额计算。 */
+export function vipProgress(spent, thresholds, floor = 0) {
+  const level = vipLevelOf(spent, thresholds, floor)
   const next = level < thresholds.length ? level + 1 : null
   return {
     level,
+    floor: Math.min(Number(floor) || 0, thresholds.length),
     name: VIP_NAMES[level],
     spent,
     nextLevel: next,
@@ -185,7 +189,7 @@ export function usersOverview(users, orders, thresholds, now) {
   let new30 = 0
   for (const u of users) {
     const s = sums.get(u.id) || EMPTY_SUMMARY
-    const lv = vipLevelOf(s.spent, thresholds)
+    const lv = vipLevelOf(s.spent, thresholds, u.vipFloor)
     levelOf.set(u.id, lv)
     levels[lv].users += 1
     levels[lv].spent += s.spent

@@ -34,7 +34,7 @@ const staffMap = (ctx) => new Map(ctx.load('staff').map((s) => [s.id, s]))
 export function buyerFamily(ctx, user) {
   const thresholds = ctx.settings().vipThresholds
   const spent = summarizeByUser(ctx.load('orders')).get(user.id)?.spent || 0
-  const level = vipLevelOf(spent, thresholds)
+  const level = vipLevelOf(spent, thresholds, user.vipFloor)
   const limit = FAMILY_SIZES[level]
   const eligible = user.status === 'active' && limit >= FAMILY_FIRST_PICK
   const fixed = new Set(fixedFamilyIds(user))
@@ -98,7 +98,7 @@ export function familyList(ctx, { keyword, page, size }) {
   const sums = summarizeByUser(ctx.load('orders'))
   const thresholds = ctx.settings().vipThresholds
   result.list = result.list.map((u) => ({
-    id: u.id, nickname: u.nickname, vipLevel: vipLevelOf(sums.get(u.id)?.spent || 0, thresholds),
+    id: u.id, nickname: u.nickname, vipLevel: vipLevelOf(sums.get(u.id)?.spent || 0, thresholds, u.vipFloor),
     ...lockedFamily(u, staff, true),
   }))
   return result

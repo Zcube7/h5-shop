@@ -25,6 +25,7 @@ const routes = [
       { path: 'goods/:id/edit', name: 'goods-edit', component: () => import('../views/goods/GoodsEdit.vue'), meta: { title: '编辑商品', menu: '/goods' } },
       ...(!REAL_BACKEND ? [{ path: 'goods/:id/cards', name: 'goods-cards', component: () => import('../views/goods/GoodsCards.vue'), meta: { title: '卡密库存', menu: '/goods', adminOnly: true } }] : []),
       { path: 'users', name: 'users', component: () => import('../views/users/UserList.vue'), meta: { title: '用户', menu: '/users' } },
+      { path: 'customers', name: 'customers', component: () => import('../views/users/CustomerRoster.vue'), meta: { title: '顾客名册', menu: '/customers', desc: 'KOOK 等渠道的顾客；关联买家后，KOOK 等级作为商城 VIP 保底' } },
       { path: 'categories', name: 'categories', component: () => import('../views/Categories.vue'), meta: { title: '分类', menu: '/categories' } },
       { path: 'banners', name: 'banners', component: () => import('../views/Banners.vue'), meta: { title: 'Banner', menu: '/banners' } },
       ...(REAL_BACKEND ? [{ path: 'audit', name: 'audit', component: () => import('../views/Audit.vue'), meta: { title: '登录与操作日志', menu: '/audit', adminOnly: true } }] : []),

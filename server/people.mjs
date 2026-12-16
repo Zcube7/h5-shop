@@ -81,6 +81,7 @@ export function userFromRow(r) {
     joinedAt: r.joined_at,
     status: r.status,
     adminRemark: r.admin_remark,
+    vipFloor: r.vip_floor ?? 0,
     ...(r.family_locked_at != null && { familyLockedAt: r.family_locked_at }),
     ...(r.family_locked_count != null && { familyLockedCount: r.family_locked_count }),
   }
@@ -89,23 +90,53 @@ export function userFromRow(r) {
 function userColumns(user) {
   const {
     id, username, nickname, avatarColor, avatar, phone, email, bio, birthday, status, adminRemark, joinedAt,
-    familyLockedAt, familyLockedCount, familyIds, ...extra
+    familyLockedAt, familyLockedCount, familyIds, vipFloor, ...extra
   } = user
   return [username, nickname ?? '', avatarColor ?? '', avatar ?? '', phone ?? '', email ?? '', bio ?? '',
     blank(birthday) ? null : birthday, status ?? 'active', adminRemark ?? '', joinedAt ?? 0,
-    familyLockedAt ?? null, familyLockedCount ?? null, json(extra)]
+    familyLockedAt ?? null, familyLockedCount ?? null, vipFloor ?? 0, json(extra)]
 }
 
 /** 买家注册：账号、资料和两种哈希一起写入。 */
 export function insertUser(sql, user, passwordHash, recoveryHash) {
   sql.prepare(`INSERT INTO users(id, username, nickname, avatar_color, avatar, phone, email, bio, birthday, status, admin_remark,
-      joined_at, family_locked_at, family_locked_count, extra, password_hash, recovery_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      joined_at, family_locked_at, family_locked_count, vip_floor, extra, password_hash, recovery_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(user.id, ...userColumns(user), passwordHash, recoveryHash)
 }
 
 /** 后台或业务层改资料：只改资料列，不碰密码和恢复码。返回是否找到该买家。 */
 export function updateUser(sql, user) {
   return sql.prepare(`UPDATE users SET username = ?, nickname = ?, avatar_color = ?, avatar = ?, phone = ?, email = ?, bio = ?,
-      birthday = ?, status = ?, admin_remark = ?, joined_at = ?, family_locked_at = ?, family_locked_count = ?, extra = ?
-    WHERE id = ?`).run(...userColumns(user), user.id).changes > 0
+      birthday = ?, status = ?, admin_remark = ?, joined_at = ?, family_locked_at = ?, family_locked_count = ?, vip_floor = ?,
+      extra = ? WHERE id = ?`).run(...userColumns(user), user.id).changes > 0
+}
+
+// 顾客名册（v5）。业务层记录：{ id, kookName, kookTag, vipFloor, userId, note, source, createdAt, updatedAt }
+export function customerFromRow(r) {
+  return {
+    id: r.id, kookName: r.kook_name, kookTag: r.kook_tag, vipFloor: r.vip_floor, userId: r.user_id ?? '',
+    note: r.note, source: r.source, createdAt: r.created_at, updatedAt: r.updated_at,
+  }
+}
+
+/** 整份名册写回：名单外的删除，其余按编号新增或更新。先清掉要换人的关联，避免同一买家短暂关联两条。 */
+export function writeCustomers(sql, list) {
+  const keep = new Set(list.map(c => c.id))
+  for (const { id } of sql.prepare('SELECT id FROM customer_roster').all()) {
+    if (!keep.has(id)) sql.prepare('DELETE FROM customer_roster WHERE id = ?').run(id)
+  }
+  const current = new Map(sql.prepare('SELECT id, user_id FROM customer_roster').all().map(r => [r.id, r.user_id ?? '']))
+  for (const c of list) {
+    if (current.has(c.id) && current.get(c.id) !== (c.userId || '')) {
+      sql.prepare('UPDATE customer_roster SET user_id = NULL WHERE id = ?').run(c.id)
+    }
+  }
+  const put = sql.prepare(`INSERT INTO customer_roster(id, kook_name, kook_tag, vip_floor, user_id, note, source, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kook_name = excluded.kook_name, kook_tag = excluded.kook_tag,
+      vip_floor = excluded.vip_floor, user_id = excluded.user_id, note = excluded.note, source = excluded.source,
+      created_at = excluded.created_at, updated_at = excluded.updated_at`)
+  for (const c of list) {
+    put.run(c.id, c.kookName, c.kookTag ?? '', c.vipFloor ?? 0, c.userId || null, c.note ?? '', c.source ?? '',
+      c.createdAt ?? 0, c.updatedAt ?? c.createdAt ?? 0)
+  }
 }

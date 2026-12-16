@@ -271,7 +271,7 @@ export function staffRoutes(ctx, svc) {
       // 降级或成员停用后，仍可单独更新生日，不得借更新档案改写玩家已确认的成员。
       const unchanged = fixed.length && ids.length === user.familyIds.length && ids.every((member, i) => member === user.familyIds[i])
       const spent = summarizeByUser(ctx.load('orders')).get(id)?.spent || 0
-      const level = vipLevelOf(spent, ctx.settings().vipThresholds)
+      const level = vipLevelOf(spent, ctx.settings().vipThresholds, user.vipFloor)
       const limit = FAMILY_SIZES[level] || 0
       if (!unchanged && ids.length > Math.max(fixed.length, limit)) {
         fail(ERR.BAD_REQUEST, limit ? `${VIP_NAMES[level]} 的小窝最多可选 ${limit} 名打手` : '普通用户暂不能添加小窝打手')

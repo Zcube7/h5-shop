@@ -7,6 +7,7 @@ import { ADMIN_ROUTE_ROLES, adminRoutes } from './admin.js'
 import { createDb, defaultStorage } from './db.js'
 import { buildInitialData } from './demo.js'
 import { ensureData } from './migrate.js'
+import { customerRoutes } from './customers.js'
 import { createOrderService } from './orders.js'
 import { PARTNER_ROUTE_ROLES, partnerRoutes } from './partners.js'
 import { clearApplications, hallRoutes, HALL_ROUTE_ROLES } from './hall.js'
@@ -42,7 +43,7 @@ export function createMockServer({ storage = defaultStorage(), now = () => Date.
   const svc = createOrderService(ctx)
   const routes = {
     ...shopRoutes(ctx, svc), ...adminRoutes(ctx, svc), ...staffRoutes(ctx, svc), ...workRoutes(ctx, svc),
-    ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx),
+    ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx), ...customerRoutes(ctx),
   }
 
   return {

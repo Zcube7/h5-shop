@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto'
 import { ApiError } from '../src/api/errors.js'
 import { adminRoutes } from '../src/mock/admin.js'
+import { customerRoutes } from '../src/mock/customers.js'
 import { clearApplications, hallRoutes } from '../src/mock/hall.js'
 import { createOrderService } from '../src/mock/orders.js'
 import { partnerRoutes } from '../src/mock/partners.js'
@@ -32,7 +33,7 @@ export function createApi(db) {
   const auth = createAuth(db, ctx, employees['GET /admin/me'])
   const routes = {
     ...shopRoutes(ctx, svc), ...adminRoutes(ctx, svc), ...employees, ...workRoutes(ctx, svc),
-    ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx), ...auth.routes, ...auditRoutes(db), ...kookRoutes(db),
+    ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx), ...customerRoutes(ctx), ...auth.routes, ...auditRoutes(db), ...kookRoutes(db),
   }
 
   function canReadReport(cookies, id, url) {

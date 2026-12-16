@@ -267,7 +267,7 @@ export function buyerInfo(users, sums, thresholds, staffById) {
       nickname: u?.nickname || '已注销用户',
       avatarColor: u?.avatarColor || '#909399',
       status: u?.status || 'active',
-      vipLevel: vipLevelOf(spent, thresholds),
+      vipLevel: vipLevelOf(spent, thresholds, u?.vipFloor),
       ...(u?.familyLockedAt != null && { vipFamily: lockedFamily(u, staffById) }),
     }
   }

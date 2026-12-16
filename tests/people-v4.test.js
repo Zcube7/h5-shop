@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { openDatabase } from '../server/database.mjs'
+import { openDatabase, SCHEMA_VERSION } from '../server/database.mjs'
 import { backup, restore } from '../server/maintenance.mjs'
 import { startServer } from '../server/index.mjs'
 import { trialStaff } from '../server/trial-data.mjs'
@@ -33,7 +33,7 @@ describe('v3 → v4 升级结果', () => {
 
   it('员工、档案、专区和买家拆成真正的列，外键完好，版本为 4', () => {
     const { sql } = db
-    expect(sql.prepare('PRAGMA user_version').get().user_version).toBe(4)
+    expect(sql.prepare('PRAGMA user_version').get().user_version).toBe(SCHEMA_VERSION)
     expect(sql.prepare('PRAGMA foreign_keys').get().foreign_keys).toBe(1)
     expect(sql.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     const staff = sql.prepare('SELECT id, role, status, employee_no, kook_id, password_hash, booster_archive, extra FROM staff ORDER BY rowid').all()
@@ -165,7 +165,7 @@ describe('升级失败与重复启动', () => {
     const again = openDatabase(root)
     try {
       expect(JSON.stringify(again.load('staff'))).toBe(snapshot)
-      expect(again.sql.prepare('PRAGMA user_version').get().user_version).toBe(4)
+      expect(again.sql.prepare('PRAGMA user_version').get().user_version).toBe(SCHEMA_VERSION)
     } finally { again.close() }
   })
 
@@ -187,7 +187,7 @@ describe('升级前自动备份', () => {
     await server.close()
     expect(upgrades()).toHaveLength(1)
     expect(versionOf(join(root, 'backups', upgrades()[0], 'shop.sqlite'))).toBe(3)
-    expect(versionOf(dbFile())).toBe(4)
+    expect(versionOf(dbFile())).toBe(SCHEMA_VERSION)
     server = await startServer({ root, port: 0, autoBackup: false, kook: { env: {} } })
     await server.close()
     expect(upgrades()).toHaveLength(1)
@@ -204,7 +204,7 @@ describe('升级前自动备份', () => {
     const server = await startServer({ root, port: 0, autoBackup: false, kook: { env: {} } })
     await server.close()
     expect(upgrades()).toHaveLength(0)
-    expect(versionOf(dbFile())).toBe(4)
+    expect(versionOf(dbFile())).toBe(SCHEMA_VERSION)
   })
 
   it('离线找回管理员首次打开 v3 时同样先备份', () => {
@@ -215,7 +215,7 @@ describe('升级前自动备份', () => {
     expect(run.status, run.stderr).toBe(0)
     expect(upgrades()).toHaveLength(1)
     expect(versionOf(join(root, 'backups', upgrades()[0], 'shop.sqlite'))).toBe(3)
-    expect(versionOf(dbFile())).toBe(4)
+    expect(versionOf(dbFile())).toBe(SCHEMA_VERSION)
   })
 
   it('从 v3 备份恢复会在暂存副本上升级，源备份不变', () => {
@@ -223,7 +223,7 @@ describe('升级前自动备份', () => {
     const id = backup(root)
     openDatabase(root).close()
     restore(root, id)
-    expect(versionOf(dbFile())).toBe(4)
+    expect(versionOf(dbFile())).toBe(SCHEMA_VERSION)
     expect(versionOf(join(root, 'backups', id, 'shop.sqlite'))).toBe(3)
     const db = openDatabase(root)
     try {

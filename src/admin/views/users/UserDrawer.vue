@@ -3,7 +3,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { dispatchableStaff } from '../../utils/serviceFields'
-import { FAMILY_SIZES } from '@/constants/vip'
+import { FAMILY_SIZES, VIP_NAMES } from '@/constants/vip'
 import { maskPhone } from '@/utils/format'
 import { ordersApi, staffApi, usersApi } from '../../api'
 import ChartCard from '../../components/ChartCard.vue'
@@ -304,6 +304,9 @@ const initial = (name) => Array.from(name || '?')[0]
               <span class="muted">{{ vipBar.text }}</span>
             </div>
             <MeterBar :ratio="vipBar.ratio" />
+            <div v-if="user.roster" class="vip-floor">
+              顾客名册「{{ user.roster.kookName }}」保底 {{ user.roster.vipFloor ? VIP_NAMES[user.roster.vipFloor] : '普通' }}<template v-if="user.vip.floor > 0 && user.vip.level === user.vip.floor">，当前等级由保底决定</template>
+            </div>
             <div class="vip-ends muted">
               <span>{{ vipBar.left }}</span>
               <span>{{ vipBar.right }}</span>
@@ -580,6 +583,11 @@ const initial = (name) => Array.from(name || '?')[0]
 }
 .vip-head b {
   font-size: 16px;
+}
+.vip-floor {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--brand-ink);
 }
 .vip-ends {
   display: flex;

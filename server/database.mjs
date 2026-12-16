@@ -8,7 +8,7 @@ import { mediaRepository } from './media.mjs'
 import { orderRepository } from './orders.mjs'
 import { appendAudit } from './audit.mjs'
 import { migratePeople } from './people-v4.mjs'
-import { STAFF_SELECT, staffFromRow, updateUser, userFromRow, writeStaff } from './people.mjs'
+import { customerFromRow, STAFF_SELECT, staffFromRow, updateUser, userFromRow, writeCustomers, writeStaff } from './people.mjs'
 import { DAY } from '../src/mock/util.js'
 
 export const project = fileURLToPath(new URL('../', import.meta.url))
@@ -28,7 +28,8 @@ const json = JSON.stringify
 const readDoc = row => JSON.parse(row.doc)
 const present = (field, value) => value === undefined ? {} : { [field]: value }
 // v4：人员分层（员工账号 + 打手档案与专区，买家单独一层），字段拆成真正的列。
-export const SCHEMA_VERSION = 4
+// v5：顾客名册，关联买家后 KOOK 等级作为 VIP 保底。
+export const SCHEMA_VERSION = 5
 const version = SCHEMA_VERSION
 
 /** hooks 仅供测试：afterSwap 在 v4 换表后调用，用来模拟升级中途失败。 */
@@ -84,6 +85,7 @@ export function openDatabase(path = dataDir(), hooks = {}) {
         }))
       }
       case 'staff': return sql.prepare(STAFF_SELECT + ' ORDER BY s.rowid').all().map(staffFromRow)
+      case 'customers': return sql.prepare('SELECT * FROM customer_roster ORDER BY id').all().map(customerFromRow)
       case 'partners': return sql.prepare('SELECT * FROM partners ORDER BY rowid').all()
         .map(r => ({ from: r.sender, to: r.recipient, accepted: !!r.accepted }))
       case 'orders': return orders.load()
@@ -97,6 +99,7 @@ export function openDatabase(path = dataDir(), hooks = {}) {
     if (key === 'orders') return orders.save(items, actor, Date.now())
     if (key === 'images') return media.addReports(items)
     if (key === 'settings') return sql.prepare('INSERT OR REPLACE INTO settings VALUES(1,?)').run(json(items))
+    if (key === 'customers') return writeCustomers(sql, items)
     if (key === 'partners') {
       sql.exec('DELETE FROM partners')
       const put = sql.prepare('INSERT INTO partners VALUES(?,?,?)')
@@ -184,6 +187,13 @@ export function openDatabase(path = dataDir(), hooks = {}) {
         sql.exec('PRAGMA foreign_keys=ON')
       }
       if (sql.prepare('PRAGMA foreign_keys').get().foreign_keys !== 1) throw new Error('外键检查未能恢复')
+    }
+    if (current < 5) {
+      transaction(() => {
+        if (sql.prepare('PRAGMA user_version').get().user_version >= 5) return
+        sql.exec(readFileSync(new URL('roster-v5.sql', import.meta.url), 'utf8'))
+        sql.exec('PRAGMA user_version=5')
+      })
     }
   } catch (error) { sql.close(); throw error }
   return {

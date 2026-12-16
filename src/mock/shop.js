@@ -86,14 +86,14 @@ export function shopRoutes(ctx, svc) {
     const categoryIds = new Set(services.map((g) => g.categoryId))
     const user = shopper(meta)
     const orders = ctx.load('orders')
-    const level = user.id ? buyerVip(orders, user.id, ctx.settings(), ctx.now()).level : 0
+    const level = user.id ? buyerVip(orders, user.id, ctx.settings(), ctx.now(), user.vipFloor).level : 0
     // 仅建档的打手可以展示，不能因资料里的接单开关成为预约候选人。
     const roster = ctx.load('staff').map(s => ctx.real && !s.passwordHash ? { ...s, online: false } : s)
     return boosterRoster(roster, orders, categoryIds, user, level)
   }
 
   function profileOf(me) {
-    const vip = buyerVip(ctx.load('orders'), me.id, ctx.settings(), ctx.now())
+    const vip = buyerVip(ctx.load('orders'), me.id, ctx.settings(), ctx.now(), me.vipFloor)
     const { id, nickname, avatarColor, phone, email, bio, joinedAt } = me
     return { id, nickname, avatarColor, phone, email, bio, joinedAt, vip,
       ...(ctx.real && { username: me.username, avatar: me.avatar || '' }) }

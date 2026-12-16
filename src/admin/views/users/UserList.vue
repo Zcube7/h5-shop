@@ -254,7 +254,10 @@ watch(
           </template>
         </el-table-column>
         <el-table-column label="VIP" width="70">
-          <template #default="{ row }"><VipTag :level="row.vipLevel" /></template>
+          <template #default="{ row }">
+            <VipTag :level="row.vipLevel" />
+            <div v-if="row.vipFloored" class="floored" title="等级由顾客名册保底抬高">保底</div>
+          </template>
         </el-table-column>
         <el-table-column label="累计消费" prop="spent" width="115" align="right" sortable="custom" :sort-orders="['descending', 'ascending']">
           <template #default="{ row }"><span class="money spent">{{ yuan(row.spent) }}</span></template>
@@ -332,6 +335,11 @@ watch(
 .tier-table :deep(.el-table__row),
 .user-table :deep(.el-table__row) {
   cursor: pointer;
+}
+.floored {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--brand-ink);
 }
 .spent {
   font-weight: 650;

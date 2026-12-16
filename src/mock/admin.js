@@ -448,6 +448,12 @@ export function adminRoutes(ctx, svc) {
       .sort((a, b) => b.createdAt - a.createdAt)
   }
 
+  // 买家关联的顾客名册（KOOK 昵称和保底等级），没有关联时为 null
+  function rosterOf(userId) {
+    const c = ctx.load('customers').find((x) => x.userId === userId)
+    return c ? { id: c.id, kookName: c.kookName, vipFloor: c.vipFloor } : null
+  }
+
   // 用户行：资料 + 消费汇总 + VIP
   function userRows(d = {}) {
     const users = ctx.load('users')
@@ -465,7 +471,8 @@ export function adminRoutes(ctx, svc) {
         return {
           user: u,
           sum: s,
-          vipLevel: vipLevelOf(s.spent, vipThresholds),
+          vipLevel: vipLevelOf(s.spent, vipThresholds, u.vipFloor),
+          spentLevel: vipLevelOf(s.spent, vipThresholds),
           activity: activityOf(s, t),
           avg: s.spendCount ? Math.round(s.spent / s.spendCount) : 0,
         }
@@ -919,6 +926,7 @@ export function adminRoutes(ctx, svc) {
           status: r.user.status,
           joinedAt: r.user.joinedAt,
           vipLevel: r.vipLevel,
+          vipFloored: r.vipLevel > r.spentLevel, // 等级由顾客名册保底抬高
           spent: r.sum.spent,
           spendCount: r.sum.spendCount,
           avg: r.avg,
@@ -929,7 +937,7 @@ export function adminRoutes(ctx, svc) {
       }
     },
 
-    'GET /admin/users/detail': ({ id }) => {
+    'GET /admin/users/detail': ({ id }, meta) => {
       const users = ctx.load('users')
       const u = findUser(users, id)
       const mine = ctx.load('orders').filter((o) => o.userId === u.id)
@@ -949,7 +957,9 @@ export function adminRoutes(ctx, svc) {
         joinedAt: u.joinedAt,
         adminRemark: u.adminRemark,
         isMe: !ctx.real && u.id === CURRENT_USER_ID,
-        vip: vipProgress(s.spent, ctx.settings().vipThresholds),
+        vip: vipProgress(s.spent, ctx.settings().vipThresholds, u.vipFloor),
+        // 顾客名册只给管理员；客服只看到等级本身。
+        roster: meta.me.role === 'admin' ? rosterOf(u.id) : null,
         summary: { ...s, avg: s.spendCount ? Math.round(s.spent / s.spendCount) : 0, orderCount: mine.length },
         activity: activityOf(s, t),
         ...userSpendDetail(mine, ctx.load('categories'), t),

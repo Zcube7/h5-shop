@@ -149,6 +149,17 @@ export const usersApi = {
   remark: (id, remark) => post('/users/remark', { id, remark }),
 }
 
+/** 顾客名册（仅管理员）：关联买家后名册等级作为 VIP 保底 */
+export const customersApi = {
+  /** { keyword, kind: vip|regular, level, linked: yes|no, page, size } */
+  list: (q) => get('/customers/list', q),
+  /** 不带 id = 新增：{ id, kookName, kookTag, vipFloor, note } */
+  save: (data) => post('/customers/save', data),
+  /** userId 传空字符串即解除关联 */
+  link: (id, userId) => post('/customers/link', { id, userId }),
+  remove: (id) => post('/customers/delete', { id }),
+}
+
 export const settingsApi = {
   get: () => get('/settings'),
   save: (patch) => post('/settings', patch),

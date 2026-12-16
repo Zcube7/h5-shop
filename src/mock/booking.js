@@ -10,7 +10,8 @@ import { dateKey, dayStart, monthStart } from './util.js'
 const weekStart = (t) => dayStart(t, -((new Date(t).getDay() + 6) % 7))
 const counts = (o) => o.status !== S.CANCELLED && o.status !== S.REFUNDED
 
-export function buyerVip(orders, userId, settings, now) {
+/** floor = 买家的保底等级（user.vipFloor） */
+export function buyerVip(orders, userId, settings, now, floor = 0) {
   const last = monthStart(now, -1)
   const current = monthStart(now)
   const week = weekStart(now)
@@ -23,7 +24,7 @@ export function buyerVip(orders, userId, settings, now) {
     if (businessAt(o) >= current) thisMonth += o.amount
     else if (businessAt(o) >= last) lastMonth += o.amount
   }
-  const vip = vipProgress(spent, settings.vipThresholds)
+  const vip = vipProgress(spent, settings.vipThresholds, floor)
   const perk = ['', '绝密趣味单每周一次 9.7 折', '绝密趣味单每周一次 9.7 折',
     '绝密趣味单每周一次 9.5 折', '绝密趣味单每周一次 9.5 折',
     '机密趣味单每周一次 9.7 折', '机密趣味单每周一次 9.7 折'][vip.level]
@@ -96,7 +97,7 @@ function experienceLimits(g, item, level) {
 }
 
 export function quoteService(g, orders, user, settings, now) {
-  const vip = buyerVip(orders, user.id, settings, now)
+  const vip = buyerVip(orders, user.id, settings, now, user.vipFloor)
   const min = g.deliver.min || 1
   const today = dayStart(now)
   const week = weekStart(now)
