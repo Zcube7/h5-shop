@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { BRAND } from '@/config'
 import WaterfallList from '@/components/WaterfallList.vue'
 import { useKeepScroll } from '@/composables/useKeepScroll'
 import { useCatalogRefresh } from '@/composables/useCatalogRefresh'
@@ -41,7 +42,7 @@ const fetchFeed = (page, size = 10) => getGoodsFeed({ page, size }, { silent: tr
 <template>
   <div ref="scrollEl" class="tab-page home">
     <header class="home-header">
-      <span class="logo">三角洲行动</span>
+      <span class="logo"><img :src="BRAND.avatar" alt="" />三角洲行动</span>
       <span class="slogan">{{ shop.info.shopName }} · 陪玩服务</span>
     </header>
 
@@ -78,15 +79,17 @@ const fetchFeed = (page, size = 10) => getGoodsFeed({ page, size }, { silent: tr
   letter-spacing: .04em;
   color: #192e32;
 }
-.logo::before {
-  display: inline-block;
-  content: '';
-  width: 5px;
-  height: 15px;
-  margin: 0 12px 0 3px;
-  transform: skew(-18deg);
-  background: var(--brand);
-  box-shadow: 7px 0 #ffac75;
+.logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.logo img {
+  width: 32px;
+  height: 32px;
+  object-fit: cover;
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px rgba(255, 79, 139, 0.25);
 }
 .slogan {
   overflow: hidden;

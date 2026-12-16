@@ -29,7 +29,7 @@ export const DEFAULT_ORDER_TYPES = [
 ]
 
 export const DEFAULT_SETTINGS = {
-  shopName: '小店',
+  shopName: '玩神电竞',
   contact: '客服微信 xd-kefu（每天 10:00–02:00）',
   notice: '本店使用演示数据，陪玩服务由客服在平台外收款。请勿填写真实账号或密码。',
   payTimeoutMin: 15,

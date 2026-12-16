@@ -168,6 +168,8 @@ npm run start:local
 
 较大改动的说明和界面改前改后截图记在 [docs/changes](docs/changes/README.md)。
 
+图片和 logo 等美术资源按类别存放：原图在 `design/`，网页用图在 `public/`，各目录放什么见 [design/README.md](design/README.md)。
+
 | 命令 | 行为 |
 | --- | --- |
 | `npm run start:local` | 构建真实版并启动本机服务 |

@@ -12,7 +12,7 @@ import { boosterFields, businessFields, dispatchableStaff } from '../src/admin/u
 import Login from '../src/admin/views/Login.vue'
 import Password from '../src/admin/views/Password.vue'
 
-vi.mock('../src/config.js', () => ({ REAL_BACKEND: true, USE_MOCK: false }))
+vi.mock('../src/config.js', async (original) => ({ ...(await original()), REAL_BACKEND: true, USE_MOCK: false }))
 vi.mock('../src/admin/api/request.js', () => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('vue-router', async (original) => {
   const actual = await original()

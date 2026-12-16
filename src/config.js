@@ -8,4 +8,6 @@ export const API_BASE = REAL_BACKEND ? '/api' : env.VITE_API_BASE || '/api'
 export const PAY_MODE = env.VITE_PAY_MODE || 'mock'
 
 // 店名的默认值；实际显示的店名在后台「设置」里改，从 /shop/info 读
-export const SHOP_NAME = '小店'
+export const SHOP_NAME = '玩神电竞'
+/** 品牌图，文件在 public/brand，由 design/brand 的原图导出（见 design/README.md） */
+export const BRAND = { logo: './brand/logo.jpg', avatar: './brand/avatar.jpg' }

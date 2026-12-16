@@ -158,7 +158,7 @@ describe('邀请内测访问（本机模拟隧道）', () => {
   })
 
   it('接口、脚本和图片均要求通行，控制面板和首位管理员初始化始终仅限本机', async () => {
-    for (const path of ['/api', product, '/assets', '/assets/example.js', '/products/df-secret/01-thumb.webp']) {
+    for (const path of ['/api', product, '/assets', '/assets/example.js', '/products/df-secret/01-thumb.webp', '/brand/favicon.png']) {
       expect((await send(path)).status, path).toBe(403)
     }
     const owner = { name: '店长', username: 'owner', password: 'test-pass1', confirmPassword: 'test-pass1' }

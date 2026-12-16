@@ -45,7 +45,7 @@ function send(res, code, message, data = null) {
 
 async function page(req, res, pathname) {
   const file = pathname === '/' ? '/index.html' : pathname
-  if (!/^\/(?:(?:index|admin)\.html|(?:assets|products|vip)\/(?:[\w-]+\/)*[\w.-]+\.[a-z0-9]+)$/.test(file) || !mime[extname(file)]) {
+  if (!/^\/(?:(?:index|admin)\.html|(?:assets|brand|products|vip)\/(?:[\w-]+\/)*[\w.-]+\.[a-z0-9]+)$/.test(file) || !mime[extname(file)]) {
     throw new ApiError(404, '文件不存在')
   }
   const data = await readFile(join(project, 'dist-local', file)).catch(e => {

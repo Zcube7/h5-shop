@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ArrowDown, Shop, Switch } from '@element-plus/icons-vue'
-import { REAL_BACKEND, USE_MOCK } from '@/config'
+import { ArrowDown, Switch } from '@element-plus/icons-vue'
+import { BRAND, REAL_BACKEND, SHOP_NAME, USE_MOCK } from '@/config'
 import { ROLE_TEXT, SWITCH_ACCOUNTS } from '@/constants/staff'
 import OrderDrawer from '../views/orders/OrderDrawer.vue'
 import UserDrawer from '../views/users/UserDrawer.vue'
@@ -90,8 +90,8 @@ async function onCommand(cmd) {
   <el-container class="layout" :class="{ 'dispatch-layout': REAL_BACKEND || route.path === '/work' || auth.role === 'booster' }">
     <el-aside class="aside">
       <div class="brand">
-        <span class="logo"><el-icon :size="18"><Shop /></el-icon></span>
-        <span class="ellipsis">{{ admin.shopName || '小店' }}</span>
+        <img class="logo" :src="BRAND.avatar" alt="" />
+        <span class="ellipsis">{{ admin.shopName || SHOP_NAME }}</span>
         <small>后台</small>
       </div>
       <el-menu :default-active="route.meta.menu" router class="menu">
@@ -178,15 +178,12 @@ async function onCommand(cmd) {
   color: var(--text-1);
 }
 .logo {
-  display: inline-flex;
   flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  color: #fff;
-  background: linear-gradient(135deg, #ff7a45, var(--brand));
-  border-radius: 8px;
+  width: 32px;
+  height: 32px;
+  object-fit: cover;
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px rgba(255, 79, 139, 0.25);
 }
 .brand small {
   flex: none;

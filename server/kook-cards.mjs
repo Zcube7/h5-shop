@@ -134,7 +134,7 @@ export function refOf(kind, o) {
 /** 管理员「发送测试卡片」。按钮用于确认机器人在线及点击人绑定的员工。 */
 export function testCard(shopName, at) {
   return JSON.stringify(pack('info', [
-    header('KOOK 通知测试 · ' + (shopName || '小店')),
+    header('KOOK 通知测试 · ' + (shopName || '玩神电竞')),
     section('这是一张测试卡片，发送时间 ' + md(new Date(at + 8 * 3600e3).toISOString().slice(0, 16).replace('T', ' '))),
     actions(button('点我测试', 'primary', 'ping:test')),
     context('点击后只有你能看到回复，并显示你的 KOOK 账号绑定的员工'),

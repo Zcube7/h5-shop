@@ -1,8 +1,8 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Lock, Shop, User } from '@element-plus/icons-vue'
-import { REAL_BACKEND, USE_MOCK } from '@/config'
+import { Lock, User } from '@element-plus/icons-vue'
+import { BRAND, REAL_BACKEND, SHOP_NAME, USE_MOCK } from '@/config'
 import { ROLE_TEXT, SWITCH_ACCOUNTS } from '@/constants/staff'
 import { authApi } from '../api'
 import { homeOf } from '../roles'
@@ -94,8 +94,8 @@ const ROLE_PILL = { admin: 'brand', cs: 'accent', booster: 'good' }
   <div class="login">
     <div class="box">
       <div class="brand">
-        <span class="logo"><el-icon :size="24"><Shop /></el-icon></span>
-        <span>{{ setupRequired ? '创建首位管理员' : hallLink ? '登录打手账号' : '小店管理后台' }}</span>
+        <img class="logo" :src="BRAND.logo" alt="" />
+        <span>{{ setupRequired ? '创建首位管理员' : hallLink ? '登录打手账号' : SHOP_NAME + '管理后台' }}</span>
       </div>
       <p v-if="hallLink && auth.loggedIn && auth.role !== 'booster'" class="switch-note">
         当前是{{ ROLE_TEXT[auth.role] }}账号，报名需使用打手账号。
@@ -174,15 +174,11 @@ const ROLE_PILL = { admin: 'brand', cs: 'accent', booster: 'good' }
   color: var(--text-1);
 }
 .logo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 52px;
-  height: 52px;
-  color: #fff;
-  background: linear-gradient(135deg, #ff7a45, var(--brand));
-  border-radius: 14px;
-  box-shadow: 0 8px 20px rgba(255, 96, 52, 0.25);
+  width: 88px;
+  height: 88px;
+  object-fit: cover;
+  border-radius: 20px;
+  box-shadow: 0 8px 22px rgba(255, 79, 139, 0.28);
 }
 .switch-note { font-size: 14px; line-height: 1.6; color: #536179; margin: 0 0 18px; }
 .btn {
