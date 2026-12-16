@@ -358,6 +358,9 @@ async function onCommand(cmd) {
 }
 @media (max-width: 1180px) {
   .dispatch-layout { --admin-aside-w: 172px; }
+  /* 侧栏变窄后去掉「后台」小标，店名完整显示 */
+  .dispatch-layout .brand { padding: 0 14px; }
+  .dispatch-layout .brand small { display: none; }
   .dispatch-layout .main { padding: 16px; }
   .dispatch-layout .header { padding: 0 16px; }
 }
