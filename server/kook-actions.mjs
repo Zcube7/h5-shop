@@ -64,8 +64,13 @@ export function createClickHandler({ db, api, reply, testCards, now = Date.now, 
     const msgId = String(body.msg_id ?? '')
     const userId = String(body.user_id ?? '')
     const value = String(body.value ?? '')
-    if (!/^[\w-]{1,64}$/.test(eventId) || !/^[\w-]{1,64}$/.test(msgId) || !/^\d{1,20}$/.test(userId)) return
-    if (!/^[a-z]{1,16}(:[\w-]{1,32}){1,3}$/.test(value)) return
+    // 丢弃的点击只记录原因和字段结构，不记录昵称、头像等资料，便于对照 KOOK 实际格式排查。
+    const ignore = (reason) => log.warn('忽略 KOOK 按钮点击：' + reason, JSON.stringify({
+      event: Object.keys(event || {}), extra: Object.keys(event?.extra || {}), body: Object.keys(body),
+      eventId, msgId, userId, value: value.slice(0, 80),
+    }))
+    if (!/^[\w-]{1,64}$/.test(eventId) || !/^[\w-]{1,64}$/.test(msgId) || !/^\d{1,20}$/.test(userId)) return ignore('编号格式不符')
+    if (!/^[a-z]{1,16}(:[\w-]{1,32}){1,3}$/.test(value)) return ignore('按钮值格式不符')
 
     // 同一个事件只处理一次。保留 7 天，足够覆盖断线重连后的重复送达。
     const fresh = db.transaction(() => {
@@ -80,7 +85,7 @@ export function createClickHandler({ db, api, reply, testCards, now = Date.now, 
     // 测试卡片：只回复点击人绑定的员工，不执行任何业务操作。
     if (action === 'ping') {
       const channel = testCards.get(msgId)
-      if (!channel || orderId !== 'test') return
+      if (!channel || orderId !== 'test') return ignore('不是本次运行发出的测试卡片')
       const st = findStaff(userId)
       return reply(channel, userId, st
         ? `机器人在线。你的 KOOK 账号绑定的员工是「${st.name}」（${ROLE_TEXT[st.role] || st.role}）`
@@ -89,8 +94,8 @@ export function createClickHandler({ db, api, reply, testCards, now = Date.now, 
 
     // 只接受本店记录过的卡片，并且卡片仍在当前配置的频道里。
     const card = sql.prepare('SELECT order_id,kind,channel_id FROM kook_cards WHERE msg_id=?').get(msgId)
-    if (!card || card.order_id !== orderId || !CARD_ACTIONS[card.kind]?.includes(action)) return
-    if (!k.enabled || card.channel_id !== channelOf(card.kind, k)) return
+    if (!card || card.order_id !== orderId || !CARD_ACTIONS[card.kind]?.includes(action)) return ignore('不是本店记录的卡片或按钮')
+    if (!k.enabled || card.channel_id !== channelOf(card.kind, k)) return ignore('通知已关闭或卡片不在当前频道')
     const channel = card.channel_id
 
     if (limited(userId)) return reply(channel, userId, '操作太频繁，请稍后再试')

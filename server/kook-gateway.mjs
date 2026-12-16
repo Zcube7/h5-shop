@@ -8,7 +8,7 @@ const PONG_MS = 6000
 const MAX_RETRY_MS = 60000
 const AUTH_RETRY_MS = 5 * 60000
 
-export function createGateway({ token, fetch, WebSocket, onClick, onStatus = () => {}, log = console, timers = globalThis }) {
+export function createGateway({ token, fetch, WebSocket, onClick, onStatus = () => {}, log = console, timers = globalThis, debug = false }) {
   const { setTimeout, clearTimeout, setInterval, clearInterval } = timers
   let ws = null, sn = 0, retry = 0, stopped = false
   let helloTimer, pongTimer, pingTimer, waitTimer
@@ -52,16 +52,29 @@ export function createGateway({ token, fetch, WebSocket, onClick, onStatus = () 
   }
 
   function open(url) {
+    if (debug) {
+      const u = new URL(url)
+      log.info('KOOK 连接', u.host + u.pathname, [...u.searchParams.keys()].filter((k) => k !== 'token').map((k) => k + '=' + u.searchParams.get(k)).join('&'))
+    }
     const socket = new WebSocket(url)
+    // Node 自带的 WebSocket 默认把二进制帧交成 Blob，改成 ArrayBuffer 才能同步解析。
+    socket.binaryType = 'arraybuffer'
     ws = socket
     helloTimer = setTimeout(() => socket.close(), HELLO_MS)
     socket.onmessage = (event) => {
       if (socket !== ws) return
       let msg
-      try { msg = JSON.parse(typeof event.data === 'string' ? event.data : Buffer.from(event.data).toString('utf8')) } catch { return }
+      if (debug && typeof event.data !== 'string') log.info('KOOK 收到二进制帧', Object.prototype.toString.call(event.data))
+      const text = typeof event.data === 'string' ? event.data : Buffer.from(event.data).toString('utf8')
+      try { msg = JSON.parse(text) } catch {
+        if (debug) log.warn('KOOK 帧无法解析', text.length, JSON.stringify(text.slice(0, 12)))
+        return
+      }
+      if (debug && msg?.s !== 0) log.info('KOOK 帧', JSON.stringify({ s: msg?.s, code: msg?.d?.code, sn: msg?.sn }))
       receive(socket, msg)
     }
-    socket.onclose = () => {
+    socket.onclose = (event) => {
+      if (debug) log.info('KOOK 连接关闭', event?.code, event?.reason || '')
       if (socket !== ws) return
       ws = null
       schedule()
@@ -89,6 +102,8 @@ export function createGateway({ token, fetch, WebSocket, onClick, onStatus = () 
         return
       case 0: // 事件
         if (Number.isInteger(msg.sn) && msg.sn > sn) sn = msg.sn
+        // SHOP_KOOK_DEBUG=1 时只记录事件类型，不记录消息内容。
+        if (debug) log.info('KOOK 事件', JSON.stringify({ sn: msg.sn, type: msg.d?.type, channel: msg.d?.channel_type, extra: msg.d?.extra?.type }))
         if (msg.d?.type === 255 && msg.d.extra?.type === 'message_btn_click') {
           Promise.resolve(onClick(msg.d)).catch((error) => log.error('处理 KOOK 按钮点击失败', error.message))
         }

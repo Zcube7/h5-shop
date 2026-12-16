@@ -230,7 +230,7 @@ export function createKookBot({
     poll = timers.setInterval(drain, POLL_MS)
     poll.unref?.()
     const onClick = createClickHandler({ db, api, reply, testCards, now, log })
-    gateway = createGateway({ token, fetch, WebSocket, onClick, onStatus: (s) => { state.gateway = s }, log, timers })
+    gateway = createGateway({ token, fetch, WebSocket, onClick, onStatus: (s) => { state.gateway = s }, log, timers, debug: env.SHOP_KOOK_DEBUG === '1' })
     bot.kick()
   }
   return bot
