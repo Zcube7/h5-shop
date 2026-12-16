@@ -25,14 +25,15 @@ export function externalDir(path) {
 const json = JSON.stringify
 const readDoc = row => JSON.parse(row.doc)
 const present = (field, value) => value === undefined ? {} : { [field]: value }
-const version = 2
+const version = 3
 
 export function openDatabase(path = dataDir()) {
   const root = externalDir(path)
   const sql = new DatabaseSync(join(root, 'shop.sqlite'))
   sql.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;')
   const media = mediaRepository(sql, root)
-  const orders = orderRepository(sql)
+  let orderHook = null
+  const orders = orderRepository(sql, (old, o, now) => orderHook?.(old, o, now))
   let actor = 'system'
 
   // 同步事务期间不进行网络调用或等待。所有相关数据表、审计和幂等记录一起提交。
@@ -159,6 +160,10 @@ export function openDatabase(path = dataDir()) {
         sql.exec(readFileSync(new URL('audit-v2.sql', import.meta.url), 'utf8'))
         sql.exec('PRAGMA user_version=2')
       }
+      if (current < 3) {
+        sql.exec(readFileSync(new URL('kook-v3.sql', import.meta.url), 'utf8'))
+        sql.exec('PRAGMA user_version=3')
+      }
       if (current === 0) audit('store.initialized')
     })
   } catch (error) { sql.close(); throw error }
@@ -166,6 +171,8 @@ export function openDatabase(path = dataDir()) {
     root, sql, media, load, save, transaction, audit,
     usage() { return sql.prepare('SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()').get().bytes },
     identify(value) { actor = value },
+    // 订单写入后的同步钩子，由 KOOK 机器人在启动时注册。
+    setOrderHook(fn) { orderHook = fn },
     close() { sql.close() },
   }
 }

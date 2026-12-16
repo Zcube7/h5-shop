@@ -1,0 +1,109 @@
+// KOOK 卡片按钮。按钮值只表示意图，身份按绑定的 KOOK 账号识别，所有业务条件交给与网页相同的接口重新校验。
+import { ApiError } from '../src/api/errors.js'
+import { kookSettings } from '../src/mock/seed.js'
+import { fail } from '../src/mock/util.js'
+import { DECLINE_REASONS } from './kook-cards.mjs'
+
+const ROLE_TEXT = { admin: '管理员', cs: '客服', booster: '打手' }
+const RATE_LIMIT = 10
+const RATE_WINDOW = 60000
+const CLICK_TTL = 7 * 24 * 3600e3
+
+// 每种按钮对应的接口、参数和成功提示。
+const ACTIONS = {
+  apply: { path: '/admin/booster/hall/apply', data: (id) => ({ orderId: id, mode: 'solo' }), ok: '报名成功，客服确认人选后会派单给你' },
+  pair: { path: '/admin/booster/hall/apply', data: (id, me, ctx) => ({ orderId: id, mode: 'pair', partnerId: ctx.partnerOf(me.id) }), ok: '已和固排搭档组队报名' },
+  withdraw: { path: '/admin/booster/hall/withdraw', data: (id) => ({ orderId: id }), ok: '已撤回报名' },
+  accept: { path: '/admin/booster/accept', data: (id) => ({ orderId: id }), ok: '已接单' },
+  decline: {
+    path: '/admin/booster/decline',
+    data: (id, me, ctx, [reason]) => ({ orderId: id, reason: DECLINE_REASONS[Number(reason)] ?? fail(400, '请选择拒单原因') }),
+    ok: '已拒单，订单退回客服重新安排',
+  },
+  release: {
+    path: '/admin/orders/release',
+    data: (id, me, ctx, [size, amount]) => ({ orderId: id, size: Number(size), expectedAmount: Number(amount) }),
+    ok: (data) => `已开放 ${data.size} 人报名`,
+  },
+}
+// 卡片类型与可用按钮一一对应，旧卡片上的按钮不能用于其他类型的操作。
+const CARD_ACTIONS = { created: ['release'], released: ['apply', 'pair', 'withdraw'], dispatched: ['accept', 'decline'] }
+const channelOf = (kind, k) => (kind === 'created' ? k.csChannelId : k.boosterChannelId)
+
+export function createClickHandler({ db, api, reply, testCards, now = Date.now, log = console }) {
+  const { sql } = db
+  const recent = new Map()
+
+  function limited(userId) {
+    const t = now()
+    const list = (recent.get(userId) || []).filter((at) => at > t - RATE_WINDOW)
+    list.push(t)
+    recent.set(userId, list)
+    return list.length > RATE_LIMIT
+  }
+
+  const findStaff = (kookId) => db.load('staff').find((s) => s.kookId === kookId)
+  const partnerOf = (id) => {
+    const link = db.load('partners').find((p) => p.accepted && (p.from === id || p.to === id))
+    return link ? (link.from === id ? link.to : link.from) : ''
+  }
+
+  // 在业务事务内重新读取员工，停用、未开通登录或需要改密的账号一律不能操作。
+  const subject = (kookId) => () => {
+    const st = findStaff(kookId)
+    if (!st) fail(403, '你的 KOOK 账号还没有绑定店铺员工，请联系管理员')
+    if (st.status !== 'active') fail(403, '你的员工账号已停用')
+    if (!st.passwordHash) fail(403, '你的员工账号还没有开通后台登录，请联系管理员')
+    if (st.mustChangePassword) fail(403, '请先登录后台修改临时密码，再使用 KOOK 按钮')
+    return st
+  }
+
+  return async function onClick(event) {
+    const body = event?.extra?.body || {}
+    const eventId = String(event?.msg_id ?? '')
+    const msgId = String(body.msg_id ?? '')
+    const userId = String(body.user_id ?? '')
+    const value = String(body.value ?? '')
+    if (!/^[\w-]{1,64}$/.test(eventId) || !/^[\w-]{1,64}$/.test(msgId) || !/^\d{1,20}$/.test(userId)) return
+    if (!/^[a-z]{1,16}(:[\w-]{1,32}){1,3}$/.test(value)) return
+
+    // 同一个事件只处理一次。保留 7 天，足够覆盖断线重连后的重复送达。
+    const fresh = db.transaction(() => {
+      sql.prepare('DELETE FROM kook_clicks WHERE at<?').run(now() - CLICK_TTL)
+      return sql.prepare('INSERT OR IGNORE INTO kook_clicks VALUES(?,?)').run(eventId, now()).changes === 1
+    })
+    if (!fresh) return
+
+    const [action, orderId, ...extra] = value.split(':')
+    const k = kookSettings(db.load('settings'))
+
+    // 测试卡片：只回复点击人绑定的员工，不执行任何业务操作。
+    if (action === 'ping') {
+      const channel = testCards.get(msgId)
+      if (!channel || orderId !== 'test') return
+      const st = findStaff(userId)
+      return reply(channel, userId, st
+        ? `机器人在线。你的 KOOK 账号绑定的员工是「${st.name}」（${ROLE_TEXT[st.role] || st.role}）`
+        : '机器人在线，但你的 KOOK 账号还没有绑定店铺员工。请把你的 KOOK 用户 ID 发给管理员绑定。')
+    }
+
+    // 只接受本店记录过的卡片，并且卡片仍在当前配置的频道里。
+    const card = sql.prepare('SELECT order_id,kind,channel_id FROM kook_cards WHERE msg_id=?').get(msgId)
+    if (!card || card.order_id !== orderId || !CARD_ACTIONS[card.kind]?.includes(action)) return
+    if (!k.enabled || card.channel_id !== channelOf(card.kind, k)) return
+    const channel = card.channel_id
+
+    if (limited(userId)) return reply(channel, userId, '操作太频繁，请稍后再试')
+    const spec = ACTIONS[action]
+    try {
+      const me = subject(userId)()
+      const data = spec.data(orderId, me, { partnerOf }, extra)
+      if (action === 'pair' && !data.partnerId) fail(409, '你还没有固排搭档，请先在后台邀请')
+      api('POST', spec.path, data, { subject: subject(userId), key: 'kook-' + eventId, via: 'kook' })
+      return reply(channel, userId, typeof spec.ok === 'function' ? spec.ok(data) : spec.ok)
+    } catch (error) {
+      if (!(error instanceof ApiError)) log.error('KOOK 按钮操作失败', error.message)
+      return reply(channel, userId, error instanceof ApiError ? error.message : '操作未成功，请稍后重试或打开网页处理')
+    }
+  }
+}

@@ -49,10 +49,12 @@ function browser(shop) {
   }
 }
 
-export async function localShop() {
+// options 原样传给 startServer，例如注入假的 KOOK 接口。
+export async function localShop(options = {}) {
   const temp = realpathSync(tmpdir())
   const root = mkdtempSync(join(temp, 'h5-shop-test-'))
-  const start = () => startServer({ root, port: 0, autoBackup: false })
+  // 默认不读取本机环境里的 KOOK 令牌，测试不会连接真实 KOOK。
+  const start = () => startServer({ root, port: 0, autoBackup: false, kook: { env: {} }, ...options })
   const cleanup = () => {
     if (dirname(realpathSync(root)) !== temp || !/^h5-shop-test-[a-zA-Z0-9]{6}$/.test(basename(root))) {
       throw new Error('临时目录不匹配，已停止清理')

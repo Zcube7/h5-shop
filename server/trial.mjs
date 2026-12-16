@@ -53,7 +53,8 @@ export async function startTrial({ sourceRoot = dataDir(), root = join(local, 'h
   const accounts = prepareTrial({ sourceRoot, root, boosters })
   let current = null, status = '暂未开启公网访问', closing = false
   const nonce = secret()
-  const app = await startServer({ root, port, panel })
+  // KOOK 卡片里的链接只用本轮隧道地址。隧道没连上时卡片不带链接。
+  const app = await startServer({ root, port, panel, publicOrigin: () => current?.origin || null })
   const { db } = app
   const staff = db.load('staff')
   const initial = new Map(staff.map(s => [s.username, s.passwordHash]))

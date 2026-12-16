@@ -1,6 +1,6 @@
 import { ApiError } from '../src/api/errors.js'
 import { fail, trimStr } from '../src/mock/util.js'
-import { actionLabels } from './audit-labels.mjs'
+import { actionLabels, KOOK_PREFIX, labelOf } from './audit-labels.mjs'
 import { digest } from './media.mjs'
 
 const threshold = 6
@@ -129,6 +129,7 @@ function listLogs(sql, data) {
   }
   if (keyword) {
     const matched = Object.keys(actionLabels).filter(k => actionLabels[k].toLowerCase().includes(keyword))
+    matched.push(...matched.map(k => KOOK_PREFIX + k))
     conditions.push("(instr(lower(actor||' '||username||' '||raw_actor||' '||action||' '||target||' '||reason), ?) > 0 OR action IN (SELECT value FROM json_each(?)))")
     args.push(keyword, JSON.stringify(matched))
   }
@@ -145,7 +146,7 @@ function listLogs(sql, data) {
   const total = sql.prepare('SELECT count(*) AS n FROM (' + query + ')').get(...args).n
   const list = sql.prepare(query + ' ORDER BY at DESC,id DESC LIMIT ? OFFSET ?')
     .all(...args, size, (page - 1) * size)
-    .map(({ raw_actor, ...row }) => ({ ...row, label: actionLabels[row.action] || row.action }))
+    .map(({ raw_actor, ...row }) => ({ ...row, label: labelOf(row.action) }))
   return { list, total, page, size, serverNow, ...limitsNow(sql, serverNow) }
 }
 

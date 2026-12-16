@@ -38,7 +38,11 @@ export const DEFAULT_SETTINGS = {
   lowStock: 5,
   vipThresholds: DEFAULT_VIP_THRESHOLDS,
   orderTypes: DEFAULT_ORDER_TYPES,
+  kook: { enabled: false, csChannelId: '', boosterChannelId: '', mentionAll: true },
 }
+
+/** 旧店铺没有 kook 字段，按默认值补齐。 */
+export const kookSettings = (settings) => ({ ...DEFAULT_SETTINGS.kook, ...settings?.kook })
 
 // ---------- 下单信息 ----------
 // visible：booster = 打手可见；serving = 仅服务中可见（账号密码）；staff = 仅客服

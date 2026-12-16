@@ -212,6 +212,9 @@ describe('本机管理员日志与登录限制', () => {
     const { sql } = shop.db
     shop.db.transaction(() => {
       sql.exec([
+        // 先撤掉 V3 的 KOOK 结构，才能完整还原 V1。
+        'DROP TABLE kook_clicks', 'DROP TABLE kook_cards', 'DROP TABLE kook_outbox',
+        'DROP INDEX staff_kook', 'ALTER TABLE staff DROP COLUMN kook_id',
         'DROP TABLE auth_failures', 'DROP INDEX audit_by_time',
         ...['reason', 'role', 'display_name', 'username'].map(col => 'ALTER TABLE audit_logs DROP COLUMN ' + col),
         'PRAGMA user_version=1',

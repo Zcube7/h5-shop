@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { REAL_BACKEND, USE_MOCK } from '@/config'
 import { DEFAULT_VIP_THRESHOLDS, VIP_NAMES } from '@/constants/vip'
 import { settingsApi } from '../api'
+import KookPanel from '../components/KookPanel.vue'
 import MeterBar from '../components/MeterBar.vue'
 import MoneyInput from '../components/MoneyInput.vue'
 import { useAdminStore } from '../stores/admin'
@@ -22,6 +23,7 @@ const formRef = ref(null)
 const loaded = ref(false)
 const saving = ref(false)
 const storageChars = ref(0)
+const kook = ref(null)
 const form = reactive({
   shopName: '',
   contact: '',
@@ -45,6 +47,7 @@ function fill(s) {
     vipThresholds: [...s.vipThresholds],
   })
   storageChars.value = s.storageChars
+  if (s.kook) kook.value = s.kook
 }
 
 onMounted(async () => {
@@ -176,6 +179,8 @@ async function resetDemo() {
         </el-form-item>
       </div>
     </el-form>
+
+    <KookPanel v-if="REAL_BACKEND && loaded && kook" :initial="kook" />
 
     <div v-if="USE_MOCK && loaded" class="panel">
       <h3 class="panel-title">演示数据</h3>

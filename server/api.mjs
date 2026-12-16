@@ -11,6 +11,7 @@ import { fail, makeRandStr } from '../src/mock/util.js'
 import { workRoutes } from '../src/mock/work.js'
 import { createAuth } from './auth.mjs'
 import { auditRoutes } from './audit.mjs'
+import { kookRoutes } from './kook.mjs'
 import { digest } from './media.mjs'
 
 const guest = new Set([
@@ -31,7 +32,7 @@ export function createApi(db) {
   const auth = createAuth(db, ctx, employees['GET /admin/me'])
   const routes = {
     ...shopRoutes(ctx, svc), ...adminRoutes(ctx, svc), ...employees, ...workRoutes(ctx, svc),
-    ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx), ...auth.routes, ...auditRoutes(db),
+    ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx), ...auth.routes, ...auditRoutes(db), ...kookRoutes(db),
   }
 
   function canReadReport(cookies, id, url) {
@@ -92,7 +93,15 @@ export function createApi(db) {
     return result
   }
 
-  return function handle(method, path, data, { cookies = {}, key } = {}) {
+  // subject 为函数时由调用方在同一事务内确定身份（KOOK 按钮），不读取 Cookie 会话。
+  function handle(method, path, data, { cookies = {}, key, subject: resolve, via } = {}) {
+    const result = run(method, path, data, { cookies, key, resolve, via })
+    // 提交后才通知机器人，网络调用不进入事务。
+    if (method === 'POST') db.kook?.kick()
+    return result
+  }
+
+  function run(method, path, data, { cookies, key, resolve, via }) {
     const write = method === 'POST'
     if (!write && path.startsWith('/files/')) {
       return db.transaction(() => ({ file: db.media.get(path.slice(7), (id, url) => canReadReport(cookies, id, url)) }), false)
@@ -101,6 +110,7 @@ export function createApi(db) {
     const route = routes[action]
     if (!route || unsupported.has(path) || path.startsWith('/admin/cards/')) fail(404, '接口不存在')
     const staff = path.startsWith('/admin/')
+    if (resolve && (!staff || Object.hasOwn(auth.routes, action))) fail(403, '该操作不能从外部渠道执行')
     const realm = staff ? 'staff' : 'buyer'
     const record = write || path.endsWith('/export')
     const target = Object.hasOwn(auth.routes, action) || path === '/admin/audit/unlock' ? null : data.orderId || data.id || data.boosterId
@@ -108,7 +118,7 @@ export function createApi(db) {
     let actor = 'guest'
     try {
       return db.transaction(() => {
-        const subject = auth.lookup(realm, cookies)
+        const subject = resolve ? resolve() : auth.lookup(realm, cookies)
         if (subject && !['/auth/login', '/admin/login', '/auth/register', '/auth/recover'].includes(path)) actor = realm + ':' + subject.id
         db.identify(actor)
         if (!guest.has(action)) {
@@ -123,16 +133,18 @@ export function createApi(db) {
         if (record) {
           const label = path === '/admin/booster/partner/respond' ? (data.accept ? 'partner.accept' : 'partner.reject') : action
           const target = path === '/admin/audit/unlock' ? result.target : targetId || result?.id || null
-          db.audit(label, target)
+          db.audit(via ? via + ':' + label : label, target)
         }
         return { data: result ?? null, cookie: meta.cookie }
       }, record)
     } catch (error) {
       if (record) db.transaction(() => {
         db.identify(actor)
-        db.audit(action, targetId, error instanceof ApiError ? error.code : 500, error)
+        db.audit(via ? via + ':' + action : action, targetId, error instanceof ApiError ? error.code : 500, error)
       })
       throw error
     }
   }
+
+  return Object.assign(handle, { routes: Object.keys(routes) })
 }

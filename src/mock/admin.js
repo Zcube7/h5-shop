@@ -8,7 +8,7 @@ import { CURRENT_USER_ID } from './demo.js'
 import { assignedBoosterIds } from './dispatch.js'
 import { familyList, lockedFamily } from './vipFamily.js'
 import { publicImage, resolveImage } from './placeholder.js'
-import { fakeCardValues, normalizeRealGoods, realFormField } from './seed.js'
+import { fakeCardValues, kookSettings, normalizeRealGoods, realFormField } from './seed.js'
 import { bySort } from './shop.js'
 import { activityOf, cardStatsByGoods, dashboardSummary, EMPTY_SUMMARY, summarizeByUser, userSpendDetail, usersOverview, vipLevelOf, vipProgress } from './stats.js'
 import { ALNUM, fail, inRange, nextId, paginate, textLen, toCsv, toInt, trimStr } from './util.js'
@@ -281,7 +281,24 @@ function readSettings(patch, current) {
     if (v.some((n, i) => i && n <= v[i - 1])) fail(ERR.BAD_REQUEST, 'VIP 门槛要一档比一档高')
     s.vipThresholds = v
   }
+  if ('kook' in patch) s.kook = readKook(patch.kook, kookSettings(current))
   return s
+}
+
+// 频道编号只保存数字。开启时至少要有一个频道，机器人令牌另存在服务端，不经过设置接口。
+function readKook(patch, current) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) fail(ERR.BAD_REQUEST, 'KOOK 设置格式错误')
+  const k = { ...current }
+  for (const key of ['csChannelId', 'boosterChannelId']) {
+    if (!(key in patch)) continue
+    const v = trimStr(patch[key])
+    if (v && !/^\d{1,20}$/.test(v)) fail(ERR.BAD_REQUEST, '频道 ID 应为 1 ~ 20 位数字')
+    k[key] = v
+  }
+  if ('enabled' in patch) k.enabled = patch.enabled === true
+  if ('mentionAll' in patch) k.mentionAll = patch.mentionAll === true
+  if (k.enabled && !k.csChannelId && !k.boosterChannelId) fail(ERR.BAD_REQUEST, '开启 KOOK 通知前请至少填写一个频道 ID')
+  return k
 }
 
 // ---------- 卡密导入 ----------
@@ -948,12 +965,12 @@ export function adminRoutes(ctx, svc) {
     },
 
     // ===== 设置 =====
-    'GET /admin/settings': () => ({ ...ctx.settings(), storageChars: ctx.db.usage() }),
+    'GET /admin/settings': () => { const s = ctx.settings(); return { ...s, kook: kookSettings(s), storageChars: ctx.db.usage() } },
 
     'POST /admin/settings': (patch) => {
       const s = readSettings(patch, ctx.settings())
       ctx.save('settings', s)
-      return { ...s, storageChars: ctx.db.usage() }
+      return { ...s, kook: kookSettings(s), storageChars: ctx.db.usage() }
     },
 
     // 假数据模式：恢复全部初始演示数据（商城和后台一起，登录也会失效）

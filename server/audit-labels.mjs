@@ -57,12 +57,15 @@ export const actionLabels = {
   'POST /admin/staff/status': '启用或停用员工',
   'POST /admin/staff/reset-password': '设置员工登录密码',
   'POST /admin/staff/booster': '后台保存打手资料',
+  'POST /admin/staff/kook': '绑定员工 KOOK 账号',
   'GET /admin/users/export': '导出买家列表',
   'POST /admin/users/status': '调整买家下单权限',
   'POST /admin/users/remark': '修改买家备注',
   'POST /admin/users/perks': '更新会员档案',
 
   'POST /admin/settings': '修改店铺设置',
+  'POST /admin/kook/test': '发送 KOOK 测试卡片',
+  'POST /admin/kook/retry': '重试 KOOK 未发出的消息',
   'POST /admin/goods/save': '保存商品',
   'POST /admin/goods/sort': '调整商品排序',
   'POST /admin/goods/status': '商品上架或下架',
@@ -73,4 +76,14 @@ export const actionLabels = {
   'POST /admin/banners/save': '保存轮播图',
   'POST /admin/banners/move': '调整轮播图排序',
   'POST /admin/banners/delete': '删除轮播图',
+}
+
+// KOOK 卡片按钮执行的业务操作记为「KOOK · 原操作」，便于和网页操作区分。
+export const KOOK_PREFIX = 'kook:'
+export function labelOf(action) {
+  if (action?.startsWith(KOOK_PREFIX)) {
+    const base = action.slice(KOOK_PREFIX.length)
+    return 'KOOK · ' + (actionLabels[base] || base)
+  }
+  return actionLabels[action] || action
 }

@@ -65,6 +65,8 @@ export const staffApi = {
   saveBooster: (profile) => post('/staff/booster', profile),
   setPassword: (id, password) => post('/staff/reset-password', { id, password }),
   setStatus: (id, status) => post('/staff/status', { id, status }),
+  /** 仅管理员：绑定或解除 KOOK 账号，kookId 传空字符串即解除 */
+  setKook: (id, kookId) => post('/staff/kook', { id, kookId }),
 }
 
 /** days：7 或 30 */
@@ -144,4 +146,11 @@ export const settingsApi = {
   save: (patch) => post('/settings', patch),
   /** 假数据模式：恢复全部初始演示数据 */
   reset: () => post('/dev/reset'),
+}
+
+/** 仅本机真实版：KOOK 机器人状态、测试卡片和重试 */
+export const kookApi = {
+  status: () => get('/kook/status'),
+  test: () => post('/kook/test'),
+  retry: () => post('/kook/retry'),
 }

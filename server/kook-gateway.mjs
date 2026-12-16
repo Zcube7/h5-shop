@@ -1,0 +1,118 @@
+// KOOK WebSocket 网关客户端。本机主动连出，不开放任何入站端口。
+// 只把卡片按钮点击交给 onClick，其余事件（包括群聊消息）一律丢弃，不保存。
+export const KOOK_API = 'https://www.kookapp.cn/api/v3'
+
+const HELLO_MS = 6000
+const PING_MS = 30000
+const PONG_MS = 6000
+const MAX_RETRY_MS = 60000
+const AUTH_RETRY_MS = 5 * 60000
+
+export function createGateway({ token, fetch, WebSocket, onClick, onStatus = () => {}, log = console, timers = globalThis }) {
+  const { setTimeout, clearTimeout, setInterval, clearInterval } = timers
+  let ws = null, sn = 0, retry = 0, stopped = false
+  let helloTimer, pongTimer, pingTimer, waitTimer
+
+  function clear() {
+    clearTimeout(helloTimer)
+    clearTimeout(pongTimer)
+    clearInterval(pingTimer)
+    helloTimer = pongTimer = pingTimer = null
+  }
+
+  function schedule(ms) {
+    clear()
+    if (stopped) return
+    clearTimeout(waitTimer)
+    const delay = ms ?? Math.min(MAX_RETRY_MS, 2000 * 2 ** retry++)
+    onStatus(ms === AUTH_RETRY_MS ? 'unauthorized' : 'retrying')
+    waitTimer = setTimeout(connect, delay)
+  }
+
+  async function connect() {
+    if (stopped) return
+    onStatus('connecting')
+    try {
+      const res = await fetch(KOOK_API + '/gateway/index?compress=0', {
+        headers: { Authorization: 'Bot ' + token }, signal: AbortSignal.timeout(15000),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (res.status === 401 || res.status === 403 || [401, 403, 40100, 40101, 40102, 40103].includes(json.code)) {
+        log.error('KOOK 机器人令牌无效或已被重置，5 分钟后重试')
+        return schedule(AUTH_RETRY_MS)
+      }
+      if (json.code !== 0 || typeof json.data?.url !== 'string' || !json.data.url.startsWith('wss://')) {
+        throw new Error('获取连接地址失败 ' + (json.code ?? res.status))
+      }
+      if (!stopped) open(json.data.url)
+    } catch (error) {
+      log.warn('KOOK 连接失败，稍后重试：' + error.message)
+      schedule()
+    }
+  }
+
+  function open(url) {
+    const socket = new WebSocket(url)
+    ws = socket
+    helloTimer = setTimeout(() => socket.close(), HELLO_MS)
+    socket.onmessage = (event) => {
+      if (socket !== ws) return
+      let msg
+      try { msg = JSON.parse(typeof event.data === 'string' ? event.data : Buffer.from(event.data).toString('utf8')) } catch { return }
+      receive(socket, msg)
+    }
+    socket.onclose = () => {
+      if (socket !== ws) return
+      ws = null
+      schedule()
+    }
+    socket.onerror = () => {}
+  }
+
+  function receive(socket, msg) {
+    switch (msg?.s) {
+      case 1: // HELLO
+        clearTimeout(helloTimer)
+        if (msg.d?.code !== 0) {
+          log.error('KOOK 拒绝连接，代码 ' + msg.d?.code)
+          ws = null
+          socket.close()
+          return schedule([40103, 40101, 40102].includes(msg.d?.code) ? AUTH_RETRY_MS : undefined)
+        }
+        retry = 0
+        onStatus('online')
+        pingTimer = setInterval(() => {
+          socket.send(JSON.stringify({ s: 2, sn }))
+          clearTimeout(pongTimer)
+          pongTimer = setTimeout(() => socket.close(), PONG_MS)
+        }, PING_MS)
+        return
+      case 0: // 事件
+        if (Number.isInteger(msg.sn) && msg.sn > sn) sn = msg.sn
+        if (msg.d?.type === 255 && msg.d.extra?.type === 'message_btn_click') {
+          Promise.resolve(onClick(msg.d)).catch((error) => log.error('处理 KOOK 按钮点击失败', error.message))
+        }
+        return
+      case 3: // PONG
+        clearTimeout(pongTimer)
+        return
+      case 5: // 要求重新连接：清空序号，重新获取地址
+        sn = 0
+        socket.close()
+        return
+      default:
+    }
+  }
+
+  connect()
+  return {
+    close() {
+      stopped = true
+      clear()
+      clearTimeout(waitTimer)
+      const socket = ws
+      ws = null
+      socket?.close()
+    },
+  }
+}

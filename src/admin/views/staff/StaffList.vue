@@ -79,6 +79,27 @@ async function enableLogin(row) {
   }
 }
 
+// KOOK 卡片按钮按绑定的账号识别操作人，相当于登录后台，所以只由管理员核对后绑定。
+async function bindKook(row) {
+  if (!isAdmin.value) return
+  const result = await ElMessageBox.prompt(
+    `填写 ${row.name} 本人的 KOOK 用户 ID（在 KOOK 开启开发者模式后，右键头像「复制 ID」）。留空并确定即解除绑定。绑定后，此人在 KOOK 卡片上点按钮等同于用该员工账号操作。`,
+    'KOOK 账号绑定',
+    {
+      inputValue: row.kookId || '', inputPlaceholder: '纯数字', inputPattern: /^\d{0,20}$/,
+      inputErrorMessage: '请填写 1 到 20 位数字，或留空解除', confirmButtonText: '保存', cancelButtonText: '取消',
+    },
+  ).catch(() => null)
+  if (!result) return
+  try {
+    const res = await staffApi.setKook(row.id, result.value.trim())
+    ElMessage.success(res.kookId ? '已绑定 KOOK 账号' : '已解除 KOOK 绑定')
+    load()
+  } catch {
+    // 请求层已提示。
+  }
+}
+
 const ORDER = { admin: 0, cs: 1, booster: 2 }
 const shown = computed(() => {
   const term = keyword.value.trim().toLowerCase()
@@ -147,6 +168,7 @@ async function toggle(r) {
               </div>
               <div v-if="isAdmin" class="muted small">{{ row.username }}</div>
               <div v-if="REAL_BACKEND && isAdmin && row.mustChangePassword" class="small hint">下次登录需改密</div>
+              <div v-if="REAL_BACKEND && isAdmin" class="small" :class="row.kookId ? 'muted' : 'hint'">{{ row.kookId ? 'KOOK ' + row.kookId : '未绑定 KOOK' }}</div>
             </div>
           </div>
         </template>
@@ -194,12 +216,13 @@ async function toggle(r) {
           <span class="muted small">{{ row.lastLoginAt ? ago(row.lastLoginAt) : '没登录过' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" fixed="right" :width="isAdmin ? (REAL_BACKEND ? 180 : 154) : 114" align="right">
+      <el-table-column label="操作" fixed="right" :width="isAdmin ? (REAL_BACKEND ? 220 : 154) : 114" align="right">
         <template #default="{ row }">
           <div class="actions">
             <el-button v-if="row.role === 'booster'" link type="primary" @click="editing = row">编辑资料</el-button>
             <template v-if="isAdmin">
               <el-button v-if="REAL_BACKEND" link type="primary" @click="account = { record: row }">编辑账号</el-button>
+              <el-button v-if="REAL_BACKEND && row.status === 'active'" link type="primary" @click="bindKook(row)">{{ row.kookId ? '改 KOOK' : '绑定 KOOK' }}</el-button>
               <el-button v-if="!isSelf(row)" link :type="row.status === 'active' ? 'danger' : 'primary'" @click="toggle(row)">
                 {{ row.status === 'active' ? '停用' : '启用' }}
               </el-button>

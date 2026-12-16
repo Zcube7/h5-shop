@@ -24,6 +24,10 @@ const count = (o) => entries(o).reduce((n, entry) => n + entry.ids.length, 0)
 const sizeOf = (o) => Math.max(preferredBoostersOf(o).length, o.hallSize || (o.goods.optionGroup === '单陪' ? 1 : 2))
 const registration = (o, id) => entries(o).find((entry) => entry.ids.includes(id))
 
+// KOOK 卡片与网页报名使用同一判断。
+export const hallOpen = open
+export const hallCapacity = sizeOf
+
 export function hallStaffView(o, staff) {
   if (!open(o)) return {}
   return {

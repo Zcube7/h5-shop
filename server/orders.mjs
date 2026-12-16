@@ -6,7 +6,8 @@ const json = JSON.stringify
 const edited = (a, b) => json(a) !== json(b)
 
 // 将表单、截图说明和事件独立存储。业务层读到与商城一致的订单快照。
-export function orderRepository(sql) {
+// onWrite 在同一事务内收到新旧订单，只能做同步的本地写入（例如 KOOK 待发队列）。
+export function orderRepository(sql, onWrite) {
   function load() {
     const parents = new Map()
     const rows = sql.prepare('SELECT o.id,o.version,o.doc,d.* FROM orders o JOIN order_details d ON o.id=d.order_id ORDER BY o.created_at DESC,o.rowid DESC').all()
@@ -86,6 +87,7 @@ export function orderRepository(sql) {
     sql.prepare('INSERT OR REPLACE INTO vip_benefits(order_id,user_id,doc) VALUES(?,?,?)')
       .run(o.id, o.userId, json({ optionId, vipLevel, weeklyBenefit, rate, basePrice, benefit, price,
         createdAt: o.createdAt, firstStartedAt: o.firstStartedAt, released: ['cancelled','refunded'].includes(o.status) }))
+    onWrite?.(old, o, now)
   }
   function save(orders, actor, now) {
     const previous = new Map(load().map(o => [o.id, o]))

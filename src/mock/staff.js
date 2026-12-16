@@ -357,6 +357,20 @@ export function staffRoutes(ctx, svc) {
       return { id: st.id, status: st.status, returned }
     },
 
+    // KOOK 按钮按绑定的账号识别操作人，等同于登录后台，所以只允许管理员核对后绑定。
+    'POST /admin/staff/kook': ({ id, kookId }) => {
+      const value = kookId == null ? '' : String(kookId).trim()
+      if (value && !/^\d{1,20}$/.test(value)) fail(ERR.BAD_REQUEST, 'KOOK 用户 ID 应为 1 ~ 20 位数字')
+      const list = ctx.load('staff')
+      const st = findStaff(list, id)
+      const owner = value && list.find((s) => s.kookId === value && s.id !== st.id)
+      if (owner) fail(ERR.STATE, `这个 KOOK 账号已绑定员工「${owner.name}」`)
+      if (value) st.kookId = value
+      else delete st.kookId
+      ctx.save('staff', list)
+      return { id: st.id, kookId: st.kookId || '' }
+    },
+
     'POST /admin/staff/reset-password': ({ id, password }, meta) => {
       const list = ctx.load('staff')
       const st = findStaff(list, id)

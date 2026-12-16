@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { ApiError } from '../src/api/errors.js'
 import { createApi } from './api.mjs'
 import { dataDir, openDatabase, project } from './database.mjs'
+import { createKookBot } from './kook.mjs'
 import { acquireLock, scheduleBackups } from './maintenance.mjs'
 
 // Local-only operation. Never bind to all interfaces, even when an environment variable is set.
@@ -105,12 +106,15 @@ export function shopHandler(api, getOrigin, { gate, panel } = {}) {
   }
 }
 
-export async function startServer({ root = dataDir(), port = 4197, autoBackup = true, panel } = {}) {
+// publicOrigin：外部能打开的地址（内测隧道），KOOK 卡片用它生成链接。本机版没有，卡片不带链接。
+export async function startServer({ root = dataDir(), port = 4197, autoBackup = true, panel, publicOrigin, kook = {} } = {}) {
   const unlock = acquireLock(root)
   let db, stopBackup, origin
   try {
     db = openDatabase(root)
-    const server = createServer(shopHandler(createApi(db), () => origin, { panel }))
+    const api = createApi(db)
+    db.kook = createKookBot({ db, api, publicOrigin, ...kook })
+    const server = createServer(shopHandler(api, () => origin, { panel }))
     if (autoBackup) stopBackup = scheduleBackups(db)
     await new Promise((ok, fail) => {
       server.once('error', fail)
@@ -121,12 +125,14 @@ export async function startServer({ root = dataDir(), port = 4197, autoBackup = 
       db, origin,
       async close() {
         stopBackup?.()
+        db.kook?.close()
         await new Promise(done => server.close(done))
         try { db.close() } finally { unlock() }
       },
     }
   } catch (e) {
     stopBackup?.()
+    db?.kook?.close()
     try { db?.close() } finally { unlock() }
     throw e
   }
