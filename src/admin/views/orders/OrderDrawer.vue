@@ -12,6 +12,8 @@ import { goodsApi, ordersApi, settingsApi, workApi } from '../../api'
 import DispatchDialog from '../work/DispatchDialog.vue'
 import ReservationAction from '../work/ReservationAction.vue'
 import StatusTag from '../../components/StatusTag.vue'
+import EmptyState from '../../components/EmptyState.vue'
+import OrderSteps from '../../components/OrderSteps.vue'
 import UserCell from '../../components/UserCell.vue'
 import VipTag from '../../components/VipTag.vue'
 import { useAuthStore } from '../../stores/auth'
@@ -395,10 +397,14 @@ async function openBuyer() {
 
     <div v-loading="loading && !order" class="body">
       <template v-if="order">
-        <div class="status-box" :style="{ borderLeftColor: STATUS_META[order.status]?.color }">
-          <el-tag v-if="isService && order.status === 'refunding'" type="warning">售后审核中</el-tag>
-          <el-tag v-else-if="isService && revoked" type="info">售后已处理</el-tag>
-          <StatusTag v-else :status="order.status" class="big" />
+        <div class="status-box" :class="'st-' + order.status">
+          <div class="status-line">
+            <span v-if="isService && order.status === 'refunding'" class="pill warn dot big-pill">售后审核中</span>
+            <span v-else-if="isService && revoked" class="pill dot big-pill">售后已处理</span>
+            <StatusTag v-else :status="order.status" class="big" />
+            <span class="grow" />
+            <span class="total"><span class="muted">订单金额</span><b class="money">{{ yuan(order.amount) }}</b></span>
+          </div>
           <div class="headline">{{ headline }}</div>
           <el-button v-if="order.status === 'confirming' && reports.length" link type="primary" @click="reportSection?.scrollIntoView({ block: 'start' })">
             查看报单和截图（{{ reports[0].images.length }} 张）
@@ -409,6 +415,7 @@ async function openBuyer() {
           </div>
           <div v-if="order.status === 'refunding' || revoked" class="sub warn">{{ aftersaleNote }}</div>
           <div v-if="rejected" class="sub warn">上次售后申请已拒绝：{{ order.refundRejectReason }}（{{ dateTime(order.refundRejectedAt) }}）</div>
+          <OrderSteps :order="order" class="steps" />
         </div>
 
         <section class="drawer-section">
@@ -423,10 +430,6 @@ async function openBuyer() {
               <div class="muted meta">
                 {{ yuan(order.goods.price) }} × {{ order.quantity }} {{ order.goods.unit }} · {{ DELIVER_MODE_TEXT[order.goods.deliverMode] }} · {{ order.goods.id }}
               </div>
-            </div>
-            <div class="amount">
-              <span class="muted">订单金额</span>
-              <b class="money price">{{ yuan(order.amount) }}</b>
             </div>
           </div>
         </section>
@@ -454,7 +457,7 @@ async function openBuyer() {
                 <span class="k">{{ order.contactType === 'qq' ? 'QQ' : order.contactType === 'wechat' ? '微信' : '联系方式' }}</span>
                 <span class="v">{{ order.contact || '—' }}</span>
                 <el-button v-if="order.contact" link :icon="CopyDocument" title="复制联系方式" @click="copy(order.contact)" />
-                <el-tag size="small" effect="plain" type="info">仅客服和管理员</el-tag>
+                <span class="pill">仅客服和管理员</span>
               </div>
               <div class="kv">
                 <span class="k">游戏 ID</span><span class="v">{{ order.gameId || '—' }}</span>
@@ -469,7 +472,7 @@ async function openBuyer() {
             <div v-for="f in businessFields(order.form)" :key="f.label" class="kv">
               <span class="k">{{ f.label }}</span>
               <span class="v" :class="{ secret: f.visible === 'serving' }">{{ f.cleared ? '（订单结束，已清除）' : f.value || '—' }}</span>
-              <el-tag size="small" :type="f.visible === 'booster' ? 'success' : f.visible === 'serving' ? 'warning' : 'info'" effect="plain">{{ FORM_VISIBLE_TEXT[f.visible] }}</el-tag>
+              <span class="pill" :class="f.visible === 'booster' ? 'good' : f.visible === 'serving' ? 'warn' : ''">{{ FORM_VISIBLE_TEXT[f.visible] }}</span>
             </div>
           </section>
 
@@ -480,7 +483,7 @@ async function openBuyer() {
               <div v-for="(b, i) in order.boosters" :key="b.id" class="kv">
                 <span class="k">打手 {{ i + 1 }}</span>
                 <span class="v">{{ b.name }}</span>
-                <el-tag size="small" effect="plain" :type="b.accepted ? 'success' : 'info'">{{ b.accepted ? '已接单' : '未接单' }}</el-tag>
+                <span class="pill dot" :class="{ good: b.accepted }">{{ b.accepted ? '已接单' : '未接单' }}</span>
                 <span class="money">{{ revoked ? '不计收入' : '分成 ' + yuan(b.split) }}</span>
               </div>
             </template>
@@ -501,12 +504,12 @@ async function openBuyer() {
 
           <section ref="reportSection" class="drawer-section">
             <h4>报单记录</h4>
-            <div v-if="!reports.length" class="muted">还没有报单</div>
+            <EmptyState v-if="!reports.length" compact text="还没有报单" />
             <div v-for="(r, i) in reports" :key="i" class="report">
               <div class="r-head">
                 <b>第 {{ reports.length - i }} 次</b>
                 <span class="muted">{{ dateTime(r.at) }}</span>
-                <el-tag v-if="r.rejectedAt" size="small" type="danger" effect="plain">已驳回</el-tag>
+                <span v-if="r.rejectedAt" class="pill bad">已驳回</span>
               </div>
               <div>{{ r.text }}</div>
               <div v-if="r.images.length" class="r-imgs">
@@ -520,7 +523,7 @@ async function openBuyer() {
         <section v-if="!REAL_BACKEND && (!isService || order.deliverables.length)" class="drawer-section">
           <h4>
             交付内容
-            <el-tag v-if="revoked && order.deliverables.length" size="small" type="info" effect="plain">已失效</el-tag>
+            <span v-if="revoked && order.deliverables.length" class="pill">已失效</span>
           </h4>
           <div v-if="!order.deliverables.length" class="muted">{{ order.status === 'delivering' ? '还没有发货' : '没有交付内容' }}</div>
           <div v-for="(g, gi) in order.deliverables" :key="gi" class="dv-group" :class="{ revoked }">
@@ -665,20 +668,46 @@ async function openBuyer() {
   font-size: 12px;
 }
 .status-box {
-  padding: 12px 14px;
-  margin-bottom: 22px;
-  background: #f7f8fa;
-  border-left: 4px solid;
-  border-radius: 4px;
+  padding: 16px 18px 18px;
+  margin-bottom: 14px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--tone, var(--accent));
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
-.status-box .big {
-  font-size: 16px;
-  font-weight: 600;
+.status-line {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.big-pill {
+  padding: 4px 12px;
+  font-size: 14px;
+  line-height: 22px;
+}
+.total {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.total b {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text-1);
 }
 .headline {
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--text-2);
+  margin-top: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-1);
+}
+.steps {
+  padding-top: 16px;
+  margin-top: 14px;
+  border-top: 1px dashed var(--line);
 }
 .headline, .member-share {
   overflow-wrap: anywhere;
@@ -689,12 +718,33 @@ async function openBuyer() {
   color: var(--text-2);
 }
 .sub.warn {
-  color: #b35900;
+  color: var(--warn);
+}
+/* 每个分组一张小卡片 */
+.drawer-section {
+  padding: 14px 16px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.drawer-section + .drawer-section {
+  margin-top: 12px;
 }
 .drawer-section h4 {
   display: flex;
   gap: 8px;
   align-items: center;
+  margin-bottom: 10px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.drawer-section h4::before {
+  content: '';
+  flex: none;
+  width: 3px;
+  height: 13px;
+  background: var(--accent);
+  border-radius: 2px;
 }
 .note {
   font-size: 12px;
@@ -724,11 +774,13 @@ async function openBuyer() {
   padding: 8px 10px;
   margin-bottom: 8px;
   cursor: pointer;
-  border: 1px solid #ebeef5;
-  border-radius: 6px;
+  background: var(--fill);
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  transition: border-color 0.15s;
 }
 .buyer:hover {
-  background: #f7f8fa;
+  border-color: #cfd8e6;
 }
 .grow {
   flex: 1;
@@ -737,8 +789,11 @@ async function openBuyer() {
   display: flex;
   gap: 12px;
   align-items: baseline;
-  padding: 4px 0;
+  padding: 5px 0;
   font-size: 13px;
+}
+.kv + .kv {
+  border-top: 1px dashed var(--line-soft);
 }
 .kv .k {
   flex: none;
@@ -752,7 +807,7 @@ async function openBuyer() {
 }
 .dv-group {
   padding: 8px 12px;
-  background: #f7f8fa;
+  background: var(--fill);
   border-radius: 6px;
 }
 .dv-group + .dv-group {
@@ -775,17 +830,18 @@ async function openBuyer() {
 }
 .secret {
   font-family: ui-monospace, Consolas, monospace;
-  color: #722ed1;
+  color: #6d42bc;
 }
 .by {
   font-size: 12px;
 }
 .report {
-  padding: 8px 12px;
+  padding: 10px 12px;
   margin-bottom: 8px;
   font-size: 13px;
-  background: #f7f8fa;
-  border-radius: 6px;
+  background: var(--fill);
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
 }
 .r-head {
   display: flex;
@@ -806,7 +862,7 @@ async function openBuyer() {
 .r-reject {
   margin-top: 6px;
   font-size: 12px;
-  color: #b35900;
+  color: var(--warn);
 }
 .remark-bar {
   display: flex;

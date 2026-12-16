@@ -1,12 +1,52 @@
-/* 管理后台全局样式 */
+/* 管理后台全局样式
+ * 浅色清爽：白色卡片 + 浅灰底，主操作用蓝色，品牌橙只做点缀（当前菜单、需要注意的待办）。
+ * 配色沿用派单台的一套，所有页面共用这些变量。 */
 :root {
-  --admin-bg: #f3f4f6;
-  --admin-aside-w: 208px;
-  --admin-header-h: 56px;
-  --text-1: #1f2329;
-  --text-2: #4e5969;
-  --text-3: #86909c;
-  --price: #f53f3f;
+  --admin-bg: #f4f6f9;
+  --admin-aside-w: 216px;
+  --admin-header-h: 60px;
+
+  --brand: #ff6034;
+  --brand-tint: #fff2ec;
+  --accent: #2563eb;
+  --accent-tint: #eaf1ff;
+
+  --text-1: #1e293b;
+  --text-2: #475569;
+  --text-3: #64748b;
+  --line: #e5e9f0;
+  --line-soft: #edf0f4;
+  --fill: #f6f8fb;
+
+  --good: #08775d;
+  --good-tint: #e3f7f0;
+  --warn: #a45307;
+  --warn-tint: #fff3de;
+  --bad: #c13434;
+  --bad-tint: #ffecec;
+  --info-tint: #eef2f7;
+
+  --price: #e5352b;
+  --radius: 10px;
+  --radius-sm: 6px;
+  --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --shadow-hover: 0 4px 14px rgba(15, 23, 42, 0.08);
+}
+
+/* Element Plus 主色改成和派单台一致的蓝色。:root:root 比组件样式里的 :root 优先 */
+:root:root {
+  --el-color-primary: #2563eb;
+  --el-color-primary-light-3: #6692f1;
+  --el-color-primary-light-5: #92b1f5;
+  --el-color-primary-light-7: #bed0f9;
+  --el-color-primary-light-8: #d3e0fb;
+  --el-color-primary-light-9: #e9effd;
+  --el-color-primary-dark-2: #1e4fbc;
+  --el-text-color-primary: var(--text-1);
+  --el-text-color-regular: var(--text-2);
+  --el-text-color-secondary: var(--text-3);
+  --el-border-color-lighter: var(--line-soft);
+  --el-border-radius-base: 6px;
 }
 
 * {
@@ -19,14 +59,17 @@ body {
   color: var(--text-1);
   background: var(--admin-bg);
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  font-size: 14px;
   -webkit-font-smoothing: antialiased;
 }
 
 /* 页面里的白色区块 */
 .panel {
-  padding: 16px 20px;
+  padding: 18px 20px;
   background: #fff;
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 .panel + .panel {
   margin-top: 16px;
@@ -37,7 +80,8 @@ body {
   gap: 8px;
   margin: 0 0 14px;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 650;
+  color: var(--text-1);
 }
 .panel-title .extra {
   margin-left: auto;
@@ -51,16 +95,37 @@ body {
   flex-wrap: wrap;
   gap: 10px;
   align-items: center;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 .toolbar .spacer {
   flex: 1;
 }
 
+/* 区块小标题（概览等页面的分组） */
+.section-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 24px 0 10px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-2);
+  letter-spacing: 0.02em;
+}
+.section-label:first-child {
+  margin-top: 0;
+}
+.section-label .extra {
+  margin-left: auto;
+  font-weight: normal;
+  color: var(--text-3);
+}
+
 .muted {
   color: var(--text-3);
 }
-.money {
+.money,
+.num {
   font-variant-numeric: tabular-nums;
 }
 .price {
@@ -78,6 +143,64 @@ body {
   text-overflow: ellipsis;
 }
 
+/* 胶囊标签：.pill + 语义色。文字本身就是含义，颜色只做辅助 */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--text-2);
+  background: var(--info-tint);
+  border-radius: 999px;
+}
+.pill.dot::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.pill.good { color: var(--good); background: var(--good-tint); }
+.pill.warn { color: var(--warn); background: var(--warn-tint); }
+.pill.bad { color: var(--bad); background: var(--bad-tint); }
+.pill.accent { color: var(--accent); background: var(--accent-tint); }
+.pill.brand { color: #c2410c; background: var(--brand-tint); }
+
+/* 订单状态的颜色。派单台、订单列表、订单详情共用；文字来自 STATUS_META */
+.st-pending, .st-dispatching { --tone: #b45309; --tint: #fff3de; }
+.st-assigned { --tone: #1d5fcb; --tint: #eaf2ff; }
+.st-awaitingStart { --tone: #9b4325; --tint: #ffede4; }
+.st-serving { --tone: #08775d; --tint: #e3f7f0; }
+.st-confirming { --tone: #6d42bc; --tint: #f2ecff; }
+.st-delivering { --tone: #b45309; --tint: #fff3de; }
+.st-completed { --tone: #15803d; --tint: #e8f7ec; }
+.st-refunding { --tone: #c13434; --tint: #ffecec; }
+.st-cancelled { --tone: #64748b; --tint: #f1f4f8; }
+.st-refunded { --tone: #475569; --tint: #eef2f7; }
+
+/* 标签与值两列排开（订单详情、用户详情） */
+.kv-grid {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 10px 12px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.kv-grid > dt {
+  color: var(--text-3);
+}
+.kv-grid > dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+
 /* 表格里的商品缩略图 + 标题 */
 .goods-cell {
   display: flex;
@@ -90,18 +213,18 @@ body {
   width: 44px;
   height: 44px;
   object-fit: cover;
-  border-radius: 4px;
-  background: #f2f3f5;
+  border-radius: var(--radius-sm);
+  background: #f1f4f8;
 }
 .goods-cell .t {
   min-width: 0;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .pager {
   display: flex;
   justify-content: flex-end;
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 /* 抽屉里的分组 */
@@ -111,6 +234,48 @@ body {
 .drawer-section h4 {
   margin: 0 0 10px;
   font-size: 14px;
+  font-weight: 650;
+}
+
+/* —— Element Plus 统一微调 —— */
+.el-table {
+  --el-table-header-bg-color: var(--fill);
+  --el-table-header-text-color: #536178;
+  --el-table-row-hover-bg-color: #f7faff;
+  --el-table-border-color: var(--line-soft);
+  font-size: 13px;
+}
+.el-table th.el-table__cell {
+  font-weight: 600;
+}
+.el-table .el-table__cell {
+  padding: 11px 0;
+}
+.el-tabs__item {
+  font-weight: 500;
+}
+.el-drawer__header {
+  margin-bottom: 0;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.el-drawer__title {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--text-1);
+}
+.el-dialog {
+  --el-dialog-border-radius: 12px;
+}
+.el-dialog__title {
+  font-weight: 650;
+}
+.el-button {
+  font-weight: 500;
+}
+.el-card {
+  --el-card-border-radius: var(--radius);
+  --el-card-border-color: var(--line);
 }
 
 /* 下拉菜单里的删除（菜单挂在 body 上，scoped 样式管不到） */
@@ -121,4 +286,16 @@ body {
 .el-dropdown-menu__item.danger-item:not(.is-disabled):focus {
   color: var(--el-color-danger);
   background-color: var(--el-color-danger-light-9);
+}
+
+/* 订单、用户详情抽屉：浅灰底衬白色分组卡片，底部操作栏固定 */
+.order-drawer .el-drawer__body {
+  padding: 14px 16px 20px;
+  background: var(--fill);
+}
+.order-drawer .el-drawer__footer {
+  padding: 12px 16px;
+  background: #fff;
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -4px 12px rgba(15, 23, 42, 0.04);
 }

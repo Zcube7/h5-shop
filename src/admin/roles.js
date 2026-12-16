@@ -9,22 +9,35 @@ const BOOSTER = ['booster']
 
 /** 左侧菜单；todo = 菜单上的红点取哪个数 */
 export const MENU = [
-  { path: '/dashboard', title: '概览', icon: Odometer, roles: ADMIN },
-  { path: '/work', title: '派单台', icon: Headset, roles: STAFF, todo: 'work' },
-  { path: '/b/work', title: '我的接单', icon: Trophy, roles: BOOSTER },
-  { path: '/b/hall', title: '抢单大厅', icon: Lightning, roles: BOOSTER },
-  { path: '/orders', title: '订单', icon: Tickets, roles: STAFF, todo: 'orders' },
-  { path: '/staff', title: '员工与打手', csTitle: '打手', icon: UserFilled, roles: STAFF },
-  { path: '/families', title: 'VIP 小家庭', icon: House, roles: STAFF },
-  { path: '/goods', title: '商品', icon: Goods, roles: STAFF },
-  { path: '/users', title: '用户', icon: User, roles: ADMIN },
-  { path: '/categories', title: '分类', icon: MenuIcon, roles: ADMIN },
-  { path: '/banners', title: 'Banner', icon: Picture, roles: ADMIN },
-  { path: '/audit', title: '登录与操作日志', icon: DocumentChecked, roles: REAL_BACKEND ? ADMIN : [] },
-  { path: '/settings', title: '设置', icon: Setting, roles: ADMIN },
+  { path: '/dashboard', group: 'work', title: '概览', icon: Odometer, roles: ADMIN },
+  { path: '/work', group: 'work', title: '派单台', icon: Headset, roles: STAFF, todo: 'work' },
+  { path: '/b/work', group: 'work', title: '我的接单', icon: Trophy, roles: BOOSTER },
+  { path: '/b/hall', group: 'work', title: '抢单大厅', icon: Lightning, roles: BOOSTER },
+  { path: '/orders', group: 'work', title: '订单', icon: Tickets, roles: STAFF, todo: 'orders' },
+  { path: '/staff', group: 'people', title: '员工与打手', csTitle: '打手', icon: UserFilled, roles: STAFF },
+  { path: '/families', group: 'people', title: 'VIP 小家庭', icon: House, roles: STAFF },
+  { path: '/goods', group: 'goods', title: '商品', icon: Goods, roles: STAFF },
+  { path: '/users', group: 'people', title: '用户', icon: User, roles: ADMIN },
+  { path: '/categories', group: 'goods', title: '分类', icon: MenuIcon, roles: ADMIN },
+  { path: '/banners', group: 'goods', title: 'Banner', icon: Picture, roles: ADMIN },
+  { path: '/audit', group: 'system', title: '登录与操作日志', icon: DocumentChecked, roles: REAL_BACKEND ? ADMIN : [] },
+  { path: '/settings', group: 'system', title: '设置', icon: Setting, roles: ADMIN },
+]
+
+/** 左侧菜单分组。组里没有当前角色能看的菜单时，整组不显示 */
+export const MENU_GROUPS = [
+  { key: 'work', title: '工作台' },
+  { key: 'people', title: '人员' },
+  { key: 'goods', title: '商品' },
+  { key: 'system', title: '系统' },
 ]
 
 export const menuOf = (role) => MENU.filter((m) => m.roles.includes(role)).map((m) => ({ ...m, title: role === 'cs' && m.csTitle ? m.csTitle : m.title }))
+
+export const menuGroupsOf = (role) => {
+  const items = menuOf(role)
+  return MENU_GROUPS.map((g) => ({ ...g, items: items.filter((m) => m.group === g.key) })).filter((g) => g.items.length)
+}
 
 export const homeOf = (role) => ROLE_HOME[role] || '/login'
 

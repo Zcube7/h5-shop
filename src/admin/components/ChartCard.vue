@@ -58,12 +58,13 @@ const view = ref('chart')
 }
 .title {
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 650;
+  color: var(--text-1);
 }
 .sub {
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: 12px;
-  color: #666;
+  color: var(--text-3);
 }
 .table :deep(.cell) {
   font-variant-numeric: tabular-nums;

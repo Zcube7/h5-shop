@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Search } from '@element-plus/icons-vue'
+import { ArrowDown, Plus, Search } from '@element-plus/icons-vue'
 import BoosterAvatar from '@/components/BoosterAvatar.vue'
 import BoosterEditor from './BoosterEditor.vue'
 import StaffAccount from './StaffAccount.vue'
@@ -109,7 +109,28 @@ const shown = computed(() => {
     .sort((a, b) => ORDER[a.role] - ORDER[b.role] || boosterRankOrder(a.rank) - boosterRankOrder(b.rank) ||
       a.id.localeCompare(b.id, 'en', { numeric: true }))
 })
-const ROLE_TAG = { admin: 'danger', cs: 'primary', booster: 'success' }
+const ROLE_PILL = { admin: 'brand', cs: 'accent', booster: 'good' }
+
+// 操作列只露出最常用的一个按钮，其余放进「更多」。每项调用的仍是原来的函数，二次确认不变。
+function primaryOf(row) {
+  if (row.role === 'booster') return { text: '编辑资料', run: () => { editing.value = row } }
+  if (isAdmin.value && REAL_BACKEND) return { text: '编辑账号', run: () => { account.value = { record: row } } }
+  return null
+}
+function moreOf(row) {
+  if (!isAdmin.value) return []
+  const items = []
+  if (REAL_BACKEND && row.role === 'booster') items.push({ key: 'account', text: '编辑账号', run: () => { account.value = { record: row } } })
+  if (REAL_BACKEND && row.status === 'active') items.push({ key: 'kook', text: row.kookId ? '改 KOOK' : '绑定 KOOK', run: () => bindKook(row) })
+  if (!isSelf(row) && row.status === 'active' && (REAL_BACKEND || (row.role === 'booster' && !row.hasLogin))) {
+    items.push({ key: 'login', text: row.hasLogin ? '重置密码' : '开通登录', run: () => enableLogin(row) })
+  }
+  if (!isSelf(row)) items.push({ key: 'toggle', text: row.status === 'active' ? '停用' : '启用', danger: row.status === 'active', divided: items.length > 0, run: () => toggle(row) })
+  return items
+}
+function runMore(row, key) {
+  moreOf(row).find((m) => m.key === key)?.run()
+}
 
 async function toggle(r) {
   if (!isAdmin.value || isSelf(r)) return
@@ -161,29 +182,32 @@ async function toggle(r) {
             <div v-if="row.role === 'booster'" class="portrait">
               <BoosterAvatar :id="row.id" :name="row.name" :avatar="row.avatar" />
             </div>
+            <div v-else class="initial" :class="'role-' + row.role" aria-hidden="true">{{ Array.from(row.name || '?')[0] }}</div>
             <div class="person">
               <b>{{ row.name }}</b>
               <div v-if="row.role === 'booster'" class="small meta">
                 {{ [row.gender === 'male' ? '男神' : row.gender === 'female' ? '女神' : '', row.rank].filter(Boolean).join(' · ') }}
               </div>
-              <div v-if="isAdmin" class="muted small">{{ row.username }}</div>
-              <div v-if="REAL_BACKEND && isAdmin && row.mustChangePassword" class="small hint">下次登录需改密</div>
-              <div v-if="REAL_BACKEND && isAdmin" class="small" :class="row.kookId ? 'muted' : 'hint'">{{ row.kookId ? 'KOOK ' + row.kookId : '未绑定 KOOK' }}</div>
+              <div v-if="isAdmin" class="muted small mono">{{ row.username }}</div>
+              <div v-if="REAL_BACKEND && isAdmin" class="badges">
+                <span class="pill" :class="row.kookId ? 'good' : 'warn'" :title="row.kookId ? 'KOOK 用户 ID ' + row.kookId : ''">{{ row.kookId ? 'KOOK ' + row.kookId : '未绑定 KOOK' }}</span>
+                <span v-if="row.mustChangePassword" class="pill warn">下次登录需改密</span>
+              </div>
             </div>
           </div>
         </template>
       </el-table-column>
       <el-table-column v-if="isAdmin" label="角色" width="90">
         <template #default="{ row }">
-          <el-tag size="small" effect="plain" :type="ROLE_TAG[row.role]">{{ ROLE_TEXT[row.role] }}</el-tag>
+          <span class="pill" :class="ROLE_PILL[row.role]">{{ ROLE_TEXT[row.role] }}</span>
         </template>
       </el-table-column>
       <el-table-column label="接单状态" width="130">
         <template #default="{ row }">
           <span v-if="REAL_BACKEND && row.hasLogin === false" class="small hint">未开通登录<span v-if="row.role === 'booster'">，不可接单</span></span>
           <template v-else-if="row.role === 'booster'">
-            <span class="dot" :class="{ on: row.online }" />{{ row.online ? '接单中' : '休息' }}
-            <span class="muted small" :class="{ full: row.active >= row.maxActive }"> · {{ row.active }}/{{ row.maxActive }}</span>
+            <span class="pill dot" :class="{ good: row.online }">{{ row.online ? '接单中' : '休息' }}</span>
+            <span class="load small" :class="{ full: row.active >= row.maxActive }">{{ row.active }}/{{ row.maxActive }} 单</span>
           </template>
           <span v-else class="muted">—</span>
         </template>
@@ -216,19 +240,19 @@ async function toggle(r) {
           <span class="muted small">{{ row.lastLoginAt ? ago(row.lastLoginAt) : '没登录过' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" fixed="right" :width="isAdmin ? (REAL_BACKEND ? 220 : 154) : 114" align="right">
+      <el-table-column label="操作" fixed="right" :width="isAdmin ? 178 : 100" align="right">
         <template #default="{ row }">
           <div class="actions">
-            <el-button v-if="row.role === 'booster'" link type="primary" @click="editing = row">编辑资料</el-button>
-            <template v-if="isAdmin">
-              <el-button v-if="REAL_BACKEND" link type="primary" @click="account = { record: row }">编辑账号</el-button>
-              <el-button v-if="REAL_BACKEND && row.status === 'active'" link type="primary" @click="bindKook(row)">{{ row.kookId ? '改 KOOK' : '绑定 KOOK' }}</el-button>
-              <el-button v-if="!isSelf(row)" link :type="row.status === 'active' ? 'danger' : 'primary'" @click="toggle(row)">
-                {{ row.status === 'active' ? '停用' : '启用' }}
-              </el-button>
-              <el-button v-if="!isSelf(row) && row.status === 'active' && (REAL_BACKEND || (row.role === 'booster' && !row.hasLogin))" link type="primary" @click="enableLogin(row)">{{ row.hasLogin ? '重置密码' : '开通登录' }}</el-button>
-              <el-tag v-if="row.status !== 'active'" size="small" type="info">已停用</el-tag>
-            </template>
+            <span v-if="isAdmin && row.status !== 'active'" class="pill">已停用</span>
+            <el-button v-if="primaryOf(row)" size="small" @click="primaryOf(row).run()">{{ primaryOf(row).text }}</el-button>
+            <el-dropdown v-if="moreOf(row).length" trigger="click" @command="(key) => runMore(row, key)">
+              <el-button size="small" text>更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item v-for="m in moreOf(row)" :key="m.key" :command="m.key" :divided="m.divided" :class="{ 'danger-item': m.danger }">{{ m.text }}</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </div>
         </template>
       </el-table-column>
@@ -240,47 +264,57 @@ async function toggle(r) {
 
 <style scoped>
 .toolbar {
-  gap: 16px;
-  margin-bottom: 12px;
+  gap: 12px;
 }
 .who {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: center;
 }
-.portrait { flex: none; width: 46px; height: 46px; border-radius: 10px; overflow: hidden; }
+.portrait { flex: none; width: 44px; height: 44px; border-radius: 10px; overflow: hidden; }
+.initial {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  font-size: 17px;
+  font-weight: 650;
+  color: #fff;
+  background: #64748b;
+  border-radius: 10px;
+}
+.initial.role-admin { background: linear-gradient(135deg, #ff7a45, var(--brand)); }
+.initial.role-cs { background: linear-gradient(135deg, #5b8def, var(--accent)); }
 .person { min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
+.person b { font-weight: 650; }
 .meta { color: var(--text-2); }
-.hint { color: #a45809; }
-.actions { display: flex; justify-content: flex-end; gap: 6px 12px; flex-wrap: wrap; }
+.hint { color: var(--warn); }
+.badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.badges .pill { font-weight: 500; }
+.actions { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
 .actions .el-button { margin: 0; }
 .small {
   font-size: 12px;
 }
-.dot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-right: 6px;
-  vertical-align: 1px;
-  background: #c9cdd4;
-  border-radius: 50%;
-}
-.dot.on {
-  background: #00b42a;
+.load {
+  margin-left: 6px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
 }
 .full {
   font-weight: 600;
-  color: #f53f3f;
+  color: var(--bad);
 }
 .game {
   display: inline-block;
-  padding: 0 6px;
+  padding: 0 7px;
   margin: 1px 4px 1px 0;
   font-size: 12px;
   line-height: 20px;
   color: var(--text-2);
-  background: #f2f3f5;
-  border-radius: 3px;
+  background: var(--info-tint);
+  border-radius: 4px;
 }
 </style>

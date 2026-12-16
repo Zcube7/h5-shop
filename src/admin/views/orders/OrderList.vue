@@ -2,11 +2,12 @@
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ChatLineSquare, Download, Search } from '@element-plus/icons-vue'
+import { ChatLineSquare, CopyDocument, Download, Search } from '@element-plus/icons-vue'
 import { REAL_BACKEND } from '@/config'
 import { ADMIN_ORDER_TABS } from '@/constants/order'
 import { formatOrderOption } from '@/utils/format'
 import { preferredBoosterNames } from '@/utils/orderBoosters'
+import { writeClipboard } from '@/utils/writeClipboard'
 import { ordersApi } from '../../api'
 import StatusTag from '../../components/StatusTag.vue'
 import UserCell from '../../components/UserCell.vue'
@@ -134,6 +135,11 @@ async function exportCsv() {
     exporting.value = false
   }
 }
+
+async function copyId(id) {
+  if (await writeClipboard(id)) ElMessage.success('已复制订单号')
+  else ElMessage.warning('复制失败，请手动复制订单号')
+}
 </script>
 
 <template>
@@ -177,7 +183,8 @@ async function exportCsv() {
               <div v-if="row.goods.optionLabel" class="small">{{ formatOrderOption(row.goods) }}</div>
               <div v-if="row.goods.retired" class="muted small">历史商品 · 已下架</div>
               <div class="muted small">
-                <span class="mono">{{ row.id }}</span> · {{ yuan(row.goods.price) }} × {{ row.quantity }} {{ row.goods.unit }}
+                <button type="button" class="order-id mono" :title="'复制订单号 ' + row.id" @click.stop="copyId(row.id)">{{ row.id }}<el-icon><CopyDocument /></el-icon></button>
+                · {{ yuan(row.goods.price) }} × {{ row.quantity }} {{ row.goods.unit }}
               </div>
             </div>
           </div>
@@ -211,14 +218,14 @@ async function exportCsv() {
       </el-table-column>
       <el-table-column label="订单金额" width="110" align="right">
         <template #default="{ row }">
-          <span class="money">{{ yuan(row.amount) }}</span>
+          <span class="money amount">{{ yuan(row.amount) }}</span>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="130">
         <template #default="{ row }">
           <div class="status-cell">
-            <el-tag v-if="row.goods.deliverMode === 'service' && row.status === 'refunding'" type="warning" size="small">售后审核中</el-tag>
-            <el-tag v-else-if="row.goods.deliverMode === 'service' && row.status === 'refunded'" type="info" size="small" title="仅记录售后结果，退款由客服在平台外办理">售后已处理</el-tag>
+            <span v-if="row.goods.deliverMode === 'service' && row.status === 'refunding'" class="pill warn dot">售后审核中</span>
+            <span v-else-if="row.goods.deliverMode === 'service' && row.status === 'refunded'" class="pill dot" title="仅记录售后结果，退款由客服在平台外办理">售后已处理</span>
             <StatusTag v-else :status="row.status" />
             <el-tooltip v-if="row.adminRemark" :content="`后台备注：${row.adminRemark}`" placement="top">
               <el-icon class="remark-icon"><ChatLineSquare /></el-icon>
@@ -264,21 +271,53 @@ async function exportCsv() {
 .tabs :deep(.el-tabs__header) {
   margin-bottom: 14px;
 }
+.tabs :deep(.el-tabs__nav-wrap::after) {
+  height: 1px;
+  background: var(--line-soft);
+}
 .count {
   display: inline-block;
-  min-width: 18px;
+  min-width: 20px;
   padding: 0 6px;
   margin-left: 6px;
   font-size: 12px;
+  font-weight: 600;
   line-height: 18px;
   color: var(--text-2);
   text-align: center;
-  background: #f2f3f5;
-  border-radius: 9px;
+  background: var(--info-tint);
+  border-radius: 6px;
 }
-.count.todo {
+.tabs :deep(.is-active) .count {
+  color: var(--accent);
+  background: var(--accent-tint);
+}
+.count.todo,
+.tabs :deep(.is-active) .count.todo {
   color: #fff;
-  background: #f53f3f;
+  background: #ef4444;
+}
+.amount {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-1);
+}
+.order-id {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  padding: 0;
+  font-size: 12px;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+.order-id:hover {
+  color: var(--accent);
+}
+.order-id .el-icon {
+  opacity: 0.6;
 }
 .table :deep(.el-table__row) {
   cursor: pointer;
@@ -290,7 +329,7 @@ async function exportCsv() {
   font-size: 12px;
 }
 .accepted {
-  color: #16834d;
+  color: var(--good);
 }
 .buyer {
   display: flex;

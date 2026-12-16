@@ -272,7 +272,7 @@ async function rejectReport(o) {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="o in rows" :key="o.id" class="order-row" :data-status="o.status" @click="admin.openOrder(o.id)">
+            <tr v-for="o in rows" :key="o.id" class="order-row" :class="'wait-' + (waitLevel(o.status, waitOf(o)) || 'ok')" :data-status="o.status" @click="admin.openOrder(o.id)">
               <td class="order-info">
                 <div class="product">
                   <img v-if="o.goods.image?.url" :src="o.goods.image.url" alt="" loading="lazy" />
@@ -462,8 +462,14 @@ button.order-id { gap: 5px; margin-top: 5px; color: var(--faint); font-size: 12p
 [data-status="confirming"] { --tone: #6d42bc; --tint: #f2ecff; }
 .wait, .sub, .intent, .share { color: var(--faint); font-size: 12px; margin-top: 6px; }
 .wait { gap: 4px; flex-wrap: wrap; }
-.warn { color: #a45307; }
-.danger, .action-buttons .el-button--danger { color: #c13434; }
+.wait.warn, .wait.danger { width: fit-content; padding: 1px 7px; border-radius: 999px; font-weight: 600; }
+.wait.warn { color: #a45307; background: #fff3de; }
+.wait.danger { color: #c13434; background: #ffecec; }
+.action-buttons .el-button--danger { color: #c13434; }
+/* 等太久的单整行加浅底色，左边一道橙色竖线，扫一眼就能找到 */
+.order-row.wait-danger td { background: #fffaf7; }
+.order-row.wait-danger td:first-child { box-shadow: inset 3px 0 0 #f97316; }
+.order-row.wait-danger:hover td { background: #fff4ec; }
 .buyer :deep(.name) { font-weight: 600; }
 .buyer :deep(.id) { margin-top: 4px; color: var(--faint); }
 .vip { display: inline-block; margin-left: 4px; padding: 0 4px; border-radius: 4px; font-size: 11px; font-weight: 650; line-height: 16px; color: #915512; background: #fff1d6; }
@@ -521,6 +527,9 @@ button.applicants:hover { text-decoration: underline; }
     border-bottom: 1px solid var(--border);
   }
   .order-row td { width: auto; padding: 0; border: none; }
+  /* 卡片布局下底色和竖线画在整张卡片上，不画在每个格子上 */
+  .order-row.wait-danger td, .order-row.wait-danger:hover td { background: none; box-shadow: none; }
+  .order-row.wait-danger { background: #fffaf7; box-shadow: inset 3px 0 0 #f97316; }
   .order-info { grid-area: item; }
   .state { grid-area: state; }
   .payment { grid-area: payment; text-align: right; }

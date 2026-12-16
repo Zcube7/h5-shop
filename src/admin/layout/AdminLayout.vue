@@ -8,7 +8,7 @@ import { ROLE_TEXT, SWITCH_ACCOUNTS } from '@/constants/staff'
 import OrderDrawer from '../views/orders/OrderDrawer.vue'
 import UserDrawer from '../views/users/UserDrawer.vue'
 import { authApi } from '../api'
-import { menuOf } from '../roles'
+import { menuGroupsOf } from '../roles'
 import { useAdminStore } from '../stores/admin'
 import { useAuthStore } from '../stores/auth'
 import { switchTo } from '../utils/demo'
@@ -18,7 +18,8 @@ const router = useRouter()
 const auth = useAuthStore()
 const admin = useAdminStore()
 
-const menu = computed(() => menuOf(auth.role))
+const groups = computed(() => menuGroupsOf(auth.role))
+const initial = computed(() => Array.from(auth.name || '?')[0])
 const badge = (m) => (m.todo === 'work' ? admin.workCount : m.todo === 'orders' ? admin.ordersCount : 0)
 function badgeTitle(m) {
   const { dispatching, awaitingStart, confirming, delivering, refunding } = admin.todo
@@ -89,22 +90,27 @@ async function onCommand(cmd) {
   <el-container class="layout" :class="{ 'dispatch-layout': REAL_BACKEND || route.path === '/work' || auth.role === 'booster' }">
     <el-aside class="aside">
       <div class="brand">
-        <el-icon :size="20"><Shop /></el-icon>
+        <span class="logo"><el-icon :size="18"><Shop /></el-icon></span>
         <span class="ellipsis">{{ admin.shopName || '小店' }}</span>
         <small>后台</small>
       </div>
       <el-menu :default-active="route.meta.menu" router class="menu">
-        <el-menu-item v-for="m in menu" :key="m.path" :index="m.path">
-          <el-icon><component :is="m.icon" /></el-icon>
-          <span>{{ m.title }}</span>
-          <el-badge v-if="m.todo && badge(m)" :value="badge(m)" :max="99" class="menu-badge" :title="badgeTitle(m)" />
-        </el-menu-item>
+        <el-menu-item-group v-for="g in groups" :key="g.key" :title="g.title">
+          <el-menu-item v-for="m in g.items" :key="m.path" :index="m.path">
+            <el-icon><component :is="m.icon" /></el-icon>
+            <span>{{ m.title }}</span>
+            <el-badge v-if="m.todo && badge(m)" :value="badge(m)" :max="99" class="menu-badge" :title="badgeTitle(m)" />
+          </el-menu-item>
+        </el-menu-item-group>
       </el-menu>
     </el-aside>
 
     <el-container class="right">
       <el-header class="header">
-        <span class="page-title">{{ route.meta.title }}</span>
+        <div class="heading">
+          <span class="page-title">{{ route.meta.title }}</span>
+          <span v-if="route.meta.desc" class="page-desc">{{ route.meta.desc }}</span>
+        </div>
         <div class="header-right">
           <el-button v-if="auth.role === 'admin'" link type="primary" @click="openShop">打开商城</el-button>
           <el-dropdown v-if="USE_MOCK && !REAL_BACKEND" trigger="click" @command="onCommand">
@@ -120,9 +126,12 @@ async function onCommand(cmd) {
           </el-dropdown>
           <el-dropdown trigger="click" @command="onCommand">
             <span class="who">
-              <el-tag size="small" effect="plain" :type="auth.role === 'admin' ? 'danger' : auth.role === 'cs' ? 'primary' : 'success'">{{ ROLE_TEXT[auth.role] }}</el-tag>
-              <span class="name ellipsis" :title="auth.name">{{ auth.name }}</span>
-              <el-icon><ArrowDown /></el-icon>
+              <span class="me-avatar" :class="'role-' + auth.role" aria-hidden="true">{{ initial }}</span>
+              <span class="me-text">
+                <span class="name ellipsis" :title="auth.name">{{ auth.name }}</span>
+                <span class="role">{{ ROLE_TEXT[auth.role] }}</span>
+              </span>
+              <el-icon class="caret"><ArrowDown /></el-icon>
             </span>
             <template #dropdown>
               <el-dropdown-menu>
@@ -155,27 +164,80 @@ async function onCommand(cmd) {
   height: 100vh;
   overflow-y: auto;
   background: #fff;
-  border-right: 1px solid #e5e6eb;
+  border-right: 1px solid var(--line);
+  scrollbar-width: thin;
 }
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   height: var(--admin-header-h);
-  padding: 0 20px;
+  padding: 0 18px;
   font-size: 16px;
-  font-weight: 600;
-  color: #ff6034;
-  border-bottom: 1px solid #f2f3f5;
+  font-weight: 650;
+  color: var(--text-1);
+}
+.logo {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  color: #fff;
+  background: linear-gradient(135deg, #ff7a45, var(--brand));
+  border-radius: 8px;
 }
 .brand small {
   flex: none;
-  font-size: 12px;
-  font-weight: normal;
-  color: var(--text-3);
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #c2410c;
+  background: var(--brand-tint);
+  border-radius: 4px;
 }
 .menu {
+  --el-menu-item-height: 40px;
+  --el-menu-hover-bg-color: var(--fill);
+  --el-menu-text-color: var(--text-2);
+  --el-menu-active-color: var(--text-1);
+  padding: 4px 10px 16px;
   border-right: none;
+}
+.menu :deep(.el-menu-item-group__title) {
+  padding: 16px 10px 6px !important;
+  font-size: 12px;
+  font-weight: 600;
+  color: #94a3b8;
+  letter-spacing: 0.04em;
+}
+.menu :deep(.el-menu-item) {
+  position: relative;
+  margin: 2px 0;
+  padding: 0 12px !important;
+  font-size: 14px;
+  border-radius: 8px;
+}
+.menu :deep(.el-menu-item .el-icon) {
+  color: #94a3b8;
+}
+.menu :deep(.el-menu-item.is-active) {
+  font-weight: 650;
+  background: var(--brand-tint);
+}
+.menu :deep(.el-menu-item.is-active .el-icon) {
+  color: var(--brand);
+}
+.menu :deep(.el-menu-item.is-active)::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 0;
+  width: 3px;
+  background: var(--brand);
+  border-radius: 0 3px 3px 0;
 }
 .menu-badge {
   margin-left: auto;
@@ -191,44 +253,97 @@ async function onCommand(cmd) {
   display: flex;
   align-items: center;
   height: var(--admin-header-h);
-  background: #fff;
-  border-bottom: 1px solid #e5e6eb;
+  padding: 0 24px;
+  background: rgba(255, 255, 255, 0.92);
+  border-bottom: 1px solid var(--line);
+  backdrop-filter: saturate(1.4) blur(8px);
+}
+.heading {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
 }
 .page-title {
-  font-size: 16px;
-  font-weight: 600;
+  flex: none;
+  font-size: 17px;
+  font-weight: 650;
+}
+.page-desc {
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--text-3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .header-right {
   display: flex;
-  gap: 20px;
+  flex: none;
+  gap: 18px;
   align-items: center;
   margin-left: auto;
 }
 .who {
   display: flex;
-  gap: 4px;
+  gap: 9px;
   align-items: center;
+  padding: 4px 6px 4px 4px;
   cursor: pointer;
   outline: none;
+  border-radius: 999px;
+  transition: background 0.15s;
+}
+.who:hover,
+.who:focus-visible {
+  background: var(--fill);
+}
+.me-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  font-size: 14px;
+  font-weight: 650;
+  color: #fff;
+  border-radius: 50%;
+  background: #64748b;
+}
+.me-avatar.role-admin { background: linear-gradient(135deg, #ff7a45, var(--brand)); }
+.me-avatar.role-cs { background: linear-gradient(135deg, #5b8def, var(--accent)); }
+.me-avatar.role-booster { background: linear-gradient(135deg, #34b38a, #08775d); }
+.me-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+.me-text .role {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.caret {
+  color: var(--text-3);
 }
 .main {
-  padding: 20px;
+  padding: 24px;
 }
-.name { max-width: min(28vw, 180px); }
+.name { max-width: min(28vw, 180px); font-weight: 600; font-size: 13px; }
 .switch-btn {
   display: flex;
   gap: 4px;
   align-items: center;
-  padding: 4px 10px;
+  padding: 5px 10px;
   font-size: 13px;
   color: var(--text-2);
   cursor: pointer;
   outline: none;
-  border: 1px solid #dcdfe6;
-  border-radius: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
 }
 .switch-btn:hover {
-  color: #ff6034;
+  color: var(--brand);
   border-color: #ffb199;
 }
 .sw-role {
@@ -241,20 +356,28 @@ async function onCommand(cmd) {
   font-size: 12px;
   color: var(--text-3);
 }
+@media (max-width: 1280px) {
+  .page-desc { display: none; }
+}
 @media (max-width: 1180px) {
-  .dispatch-layout { --admin-aside-w: 160px; }
-  .dispatch-layout .main { padding: 14px; }
+  .dispatch-layout { --admin-aside-w: 172px; }
+  .dispatch-layout .main { padding: 16px; }
+  .dispatch-layout .header { padding: 0 16px; }
 }
 @media (max-width: 900px) {
   .dispatch-layout { flex-direction: column; }
   .dispatch-layout .brand { display: none; }
   .dispatch-layout .aside { position: static; width: 100%; height: auto; border: 0; }
-  .dispatch-layout .menu { display: flex; overflow-x: auto; border-bottom: 1px solid #edf0f4; }
-  .dispatch-layout .menu :deep(.el-menu-item) { padding: 0 12px; height: 44px; }
-  .dispatch-layout .menu :deep(.is-active) { background: #eff6ff; }
+  .dispatch-layout .menu { display: flex; padding: 0 6px; overflow-x: auto; border-bottom: 1px solid var(--line-soft); }
+  .dispatch-layout .menu :deep(.el-menu-item-group__title) { display: none; }
+  .dispatch-layout .menu :deep(.el-menu-item-group),
+  .dispatch-layout .menu :deep(.el-menu-item-group > ul) { display: contents; }
+  .dispatch-layout .menu :deep(.el-menu-item) { flex: none; height: 44px; margin: 4px 0; }
+  .dispatch-layout .menu :deep(.el-menu-item.is-active)::before { display: none; }
   .dispatch-layout .menu-badge { margin-left: 6px; }
-  .dispatch-layout .header { padding: 0 12px; height: auto; min-height: 48px; gap: 6px; flex-wrap: wrap; }
+  .dispatch-layout .header { padding: 0 12px; height: auto; min-height: 52px; gap: 6px; flex-wrap: wrap; }
   .dispatch-layout .header-right { gap: 8px; flex-wrap: wrap; }
+  .dispatch-layout .me-text .role { display: none; }
   .dispatch-layout .main { padding: 10px; }
 }
 </style>
