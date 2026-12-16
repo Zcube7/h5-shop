@@ -113,8 +113,8 @@ const service = computed(() => props.goods.deliverMode === 'service')
   padding: 0 8px;
   height: 100%;
   font-size: 13px;
-  color: #bc3d15;
-  background: #fff1eb;
+  color: var(--brand-ink);
+  background: var(--brand-tint);
   border-radius: 6px;
 }
 .single-poster .poster-cover {

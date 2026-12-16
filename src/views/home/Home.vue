@@ -70,7 +70,7 @@ const fetchFeed = (page, size = 10) => getGoodsFeed({ page, size }, { silent: tr
   justify-content: space-between;
   gap: 8px;
   padding: 14px 14px 12px;
-  background: linear-gradient(180deg, #fff1eb, var(--page-bg));
+  background: linear-gradient(180deg, var(--brand-tint), var(--page-bg));
 }
 .logo {
   flex: none;
@@ -89,7 +89,7 @@ const fetchFeed = (page, size = 10) => getGoodsFeed({ page, size }, { silent: tr
   height: 32px;
   object-fit: cover;
   border-radius: 9px;
-  box-shadow: 0 0 0 1px rgba(255, 79, 139, 0.25);
+  box-shadow: 0 0 0 1px rgba(238, 65, 128, 0.25);
 }
 .slogan {
   overflow: hidden;

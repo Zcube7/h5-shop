@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue'
 const props = defineProps({
   name: { type: String, default: '' },
   src: { type: String, default: '' },
-  color: { type: String, default: '#ff6034' },
+  color: { type: String, default: '#ee4180' },
   size: { type: Number, default: 56 },
 })
 const initial = computed(() => Array.from(props.name.trim())[0] || '?')

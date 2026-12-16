@@ -285,7 +285,7 @@ async function toggle(r) {
   background: #64748b;
   border-radius: 10px;
 }
-.initial.role-admin { background: linear-gradient(135deg, #ff7a45, var(--brand)); }
+.initial.role-admin { background: linear-gradient(135deg, var(--brand-2), var(--brand)); }
 .initial.role-cs { background: linear-gradient(135deg, #5b8def, var(--accent)); }
 .person { min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
 .person b { font-weight: 650; }

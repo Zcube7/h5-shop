@@ -598,7 +598,7 @@ async function submit() {
 }
 .game.hit {
   color: #fff;
-  background: #ff6034;
+  background: var(--brand);
 }
 @media (max-width: 600px) {
   :global(.el-dialog.dispatch-dialog) { padding: 12px; }

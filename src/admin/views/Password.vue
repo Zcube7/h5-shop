@@ -85,7 +85,7 @@ async function leave() {
 .password {
   min-height: 100vh; display: grid; place-items: center; padding: 16px;
   background:
-    radial-gradient(900px 420px at 15% -10%, #ffe6da 0%, transparent 60%),
+    radial-gradient(900px 420px at 15% -10%, #ffe0ec 0%, transparent 60%),
     radial-gradient(800px 420px at 110% 110%, #e2ebff 0%, transparent 60%),
     var(--admin-bg);
 }

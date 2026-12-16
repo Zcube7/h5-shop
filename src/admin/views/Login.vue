@@ -150,7 +150,7 @@ const ROLE_PILL = { admin: 'brand', cs: 'accent', booster: 'good' }
   min-height: 100vh;
   padding: 16px;
   background:
-    radial-gradient(900px 420px at 15% -10%, #ffe6da 0%, transparent 60%),
+    radial-gradient(900px 420px at 15% -10%, #ffe0ec 0%, transparent 60%),
     radial-gradient(800px 420px at 110% 110%, #e2ebff 0%, transparent 60%),
     var(--admin-bg);
 }
@@ -178,7 +178,7 @@ const ROLE_PILL = { admin: 'brand', cs: 'accent', booster: 'good' }
   height: 88px;
   object-fit: cover;
   border-radius: 20px;
-  box-shadow: 0 8px 22px rgba(255, 79, 139, 0.28);
+  box-shadow: 0 8px 22px rgba(238, 65, 128, 0.28);
 }
 .switch-note { font-size: 14px; line-height: 1.6; color: #536179; margin: 0 0 18px; }
 .btn {

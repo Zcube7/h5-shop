@@ -156,7 +156,7 @@ onBeforeRouteLeave(() => {
 <style scoped>
 .account {
   min-height: 100dvh;
-  background: linear-gradient(175deg, #ffede2, var(--page-bg) 52%);
+  background: linear-gradient(175deg, var(--brand-tint), var(--page-bg) 52%);
   padding-bottom: 32px;
 }
 .panel {
@@ -179,6 +179,6 @@ nav button[aria-pressed=true] { background: white; color: #bd401c; font-weight: 
 .warning { color: #b6381e; }
 .van-button { margin-top: 18px; }
 .recovery h1 { margin-top: 14px; }
-.recovery code { display: block; padding: 18px 12px; margin: 15px 0 8px; color: #713417; background: #fff6f0; border-radius: 10px; font-size: clamp(13px, 3.5vw, 16px); line-height: 1.5; user-select: all; word-break: break-all; }
+.recovery code { display: block; padding: 18px 12px; margin: 15px 0 8px; color: #831843; background: #fff5f9; border-radius: 10px; font-size: clamp(13px, 3.5vw, 16px); line-height: 1.5; user-select: all; word-break: break-all; }
 .recovery .van-checkbox { margin-top: 28px; font-size: 14px; }
 </style>

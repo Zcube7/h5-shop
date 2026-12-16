@@ -6,8 +6,11 @@
   --admin-aside-w: 216px;
   --admin-header-h: 60px;
 
-  --brand: #ff6034;
-  --brand-tint: #fff2ec;
+  /* 品牌粉，取自玩神电竞 logo */
+  --brand: #ee4180;
+  --brand-2: #ff6b9e;
+  --brand-tint: #ffeef4;
+  --brand-ink: #be185d;
   --accent: #2563eb;
   --accent-tint: #eaf1ff;
 
@@ -168,7 +171,7 @@ body {
 .pill.warn { color: var(--warn); background: var(--warn-tint); }
 .pill.bad { color: var(--bad); background: var(--bad-tint); }
 .pill.accent { color: var(--accent); background: var(--accent-tint); }
-.pill.brand { color: #c2410c; background: var(--brand-tint); }
+.pill.brand { color: var(--brand-ink); background: var(--brand-tint); }
 
 /* 订单状态的颜色。派单台、订单列表、订单详情共用；文字来自 STATUS_META */
 .st-pending, .st-dispatching { --tone: #b45309; --tint: #fff3de; }

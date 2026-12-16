@@ -353,7 +353,7 @@ button.choice {
   overflow-wrap: anywhere;
 }
 .choice:only-child { grid-column: 1 / -1; }
-button.choice[aria-pressed="true"] { border-color: var(--brand); background: #fff4ee; color: #a63207; }
+button.choice[aria-pressed="true"] { border-color: var(--brand); background: var(--brand-tint); color: var(--brand-ink); }
 button.choice:disabled { color: #84888b; background: #f6f6f6; cursor: default; }
 .choice:disabled .money { color: inherit; }
 .check { position: absolute; right: 6px; top: 9px; color: var(--brand); }
@@ -376,7 +376,7 @@ button.choice:disabled { color: #84888b; background: #f6f6f6; cursor: default; }
 .booster-search input::-webkit-search-cancel-button { display: none; }
 .booster-search button { width: 30px; height: 38px; }
 .picked { flex-wrap: wrap; color: #697378; margin-bottom: 10px; font-size: 13px; }
-.picked button:not(.van-button) { max-width: 100%; overflow-wrap: anywhere; padding: 6px 10px; border-radius: 16px; color: #a63207; background: #fff1eb; }
+.picked button:not(.van-button) { max-width: 100%; overflow-wrap: anywhere; padding: 6px 10px; border-radius: 16px; color: var(--brand-ink); background: var(--brand-tint); }
 .no-match { text-align: center; padding: 18px 0; color: #697378; font-size: 13px; }
 .no-match button:not(.van-button) { margin-left: 6px; color: #c93e12; }
 .person:disabled { opacity: .55; }
@@ -387,7 +387,7 @@ button.demo { float: right; color: #c93e12; font-size: 13px; }
 .contact-options { display: flex; align-items: center; gap: 8px; padding: 6px 8px; }
 .contact-options span { width: var(--van-field-label-width); }
 .contact-options button:not(.van-button) { flex: 1; min-height: 34px; padding: 5px; border-radius: 8px; color: #495652; background: #f4f5f6; }
-.contact-options button:not(.van-button)[aria-pressed=true] { background: #fff2e7; color: #b73e0f; box-shadow: inset 0 0 0 1px #f27643; }
+.contact-options button:not(.van-button)[aria-pressed=true] { background: var(--brand-tint); color: var(--brand-ink); box-shadow: inset 0 0 0 1px var(--brand); }
 footer { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid #eceff0; }
 footer p.hint, footer p[role="alert"], .quantity { margin: 0 0 10px; }
 footer p[role="alert"] { color: var(--price); font-size: 13px; }

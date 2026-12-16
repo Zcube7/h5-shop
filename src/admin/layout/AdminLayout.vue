@@ -183,14 +183,14 @@ async function onCommand(cmd) {
   height: 32px;
   object-fit: cover;
   border-radius: 9px;
-  box-shadow: 0 0 0 1px rgba(255, 79, 139, 0.25);
+  box-shadow: 0 0 0 1px rgba(238, 65, 128, 0.25);
 }
 .brand small {
   flex: none;
   padding: 1px 6px;
   font-size: 11px;
   font-weight: 600;
-  color: #c2410c;
+  color: var(--brand-ink);
   background: var(--brand-tint);
   border-radius: 4px;
 }
@@ -307,7 +307,7 @@ async function onCommand(cmd) {
   border-radius: 50%;
   background: #64748b;
 }
-.me-avatar.role-admin { background: linear-gradient(135deg, #ff7a45, var(--brand)); }
+.me-avatar.role-admin { background: linear-gradient(135deg, var(--brand-2), var(--brand)); }
 .me-avatar.role-cs { background: linear-gradient(135deg, #5b8def, var(--accent)); }
 .me-avatar.role-booster { background: linear-gradient(135deg, #34b38a, #08775d); }
 .me-text {
@@ -341,7 +341,7 @@ async function onCommand(cmd) {
 }
 .switch-btn:hover {
   color: var(--brand);
-  border-color: #ffb199;
+  border-color: #ff9fc0;
 }
 .sw-role {
   display: inline-block;

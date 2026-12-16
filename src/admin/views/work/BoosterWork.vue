@@ -532,7 +532,7 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
   background: var(--brand-tint);
 }
 .me-stat.income b {
-  color: #c2410c;
+  color: var(--brand-ink);
 }
 .me-stat.full b {
   color: var(--bad);

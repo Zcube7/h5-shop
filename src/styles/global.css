@@ -7,8 +7,11 @@
   --text-1: #323233;
   --text-2: #646566;
   --text-3: #969799;
-  --brand: #ff6034;
-  --brand-2: #ee0a24;
+  /* 品牌粉，取自玩神电竞 logo；白字对比度 3.7 */
+  --brand: #ee4180;
+  --brand-2: #c72a68;
+  --brand-tint: #ffeef4;
+  --brand-ink: #be185d;
   --price: #ee0a24;
   --radius: 10px;
 
@@ -17,6 +20,8 @@
   --van-sidebar-selected-border-color: var(--brand);
   --van-tabs-bottom-bar-color: var(--brand);
   --van-submit-bar-price-color: var(--price);
+  /* 商品页「下单」和提交订单按钮：品牌粉渐变 */
+  --van-gradient-red: linear-gradient(to right, #ff6b9e, var(--brand));
 }
 
 * {

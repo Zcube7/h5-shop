@@ -60,7 +60,7 @@ const CACHED = ['Home', 'Category', 'BoosterList']
       </keep-alive>
     </router-view>
 
-    <van-tabbar v-if="route.meta.tabbar" route fixed safe-area-inset-bottom active-color="#f44159" inactive-color="#3a404a">
+    <van-tabbar v-if="route.meta.tabbar" route fixed safe-area-inset-bottom active-color="#ee4180" inactive-color="#3a404a">
       <van-tabbar-item to="/home" icon="home-o">推荐</van-tabbar-item>
       <van-tabbar-item to="/category">
         <template #icon>

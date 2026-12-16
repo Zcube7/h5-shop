@@ -109,7 +109,7 @@ const state = computed(() => {
   padding: 1px 7px;
   font-size: 11px;
   font-weight: 650;
-  color: #c2410c;
+  color: var(--brand-ink);
   background: var(--brand-tint);
   border-radius: 999px;
 }
@@ -148,8 +148,8 @@ const state = computed(() => {
 
 /* 有待处理：橙色左边和图标，数字更醒目 */
 .tone-attention {
-  border-color: #ffd5c2;
-  background: linear-gradient(180deg, #fff8f4, #fff 60%);
+  border-color: #ffc4d9;
+  background: linear-gradient(180deg, #fff5f9, #fff 60%);
 }
 .tone-attention .icon {
   color: #fff;
@@ -157,7 +157,7 @@ const state = computed(() => {
 }
 .tone-attention .value {
   font-size: 30px;
-  color: #c2410c;
+  color: var(--brand-ink);
 }
 /* 没有待办：变淡，不抢注意力 */
 .tone-idle {
