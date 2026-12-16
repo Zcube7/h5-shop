@@ -82,8 +82,16 @@ async function leave() {
 
 <style scoped>
 .limit-note { color: #b54708; }
-.password { min-height: 100vh; display: grid; place-items: center; padding: 16px; background: linear-gradient(135deg, #fff1eb, #f3f4f6 60%); }
-.box { width: min(410px, 100%); min-width: 0; padding: 28px 24px; border-radius: 12px; background: white; box-shadow: 0 12px 40px #00000012; }
-h1 { font-size: 21px; margin: 0; }
-p { font-size: 14px; line-height: 1.6; margin: 8px 0 22px; color: #556177; overflow-wrap: anywhere; }
+.password {
+  min-height: 100vh; display: grid; place-items: center; padding: 16px;
+  background:
+    radial-gradient(900px 420px at 15% -10%, #ffe6da 0%, transparent 60%),
+    radial-gradient(800px 420px at 110% 110%, #e2ebff 0%, transparent 60%),
+    var(--admin-bg);
+}
+.box { width: min(410px, 100%); min-width: 0; padding: 30px 28px; border: 1px solid var(--line); border-radius: 16px; background: white; box-shadow: 0 20px 50px rgba(15, 23, 42, 0.08); }
+h1 { font-size: 21px; font-weight: 650; margin: 0; color: var(--text-1); }
+p { font-size: 14px; line-height: 1.6; margin: 8px 0 22px; color: var(--text-2); overflow-wrap: anywhere; }
+p + p { margin-top: -12px; padding: 8px 12px; font-size: 13px; color: var(--warn); background: var(--warn-tint); border-radius: 8px; }
+.el-form .el-button--primary { min-width: 120px; }
 </style>

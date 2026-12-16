@@ -223,11 +223,12 @@ p, time, small, .id { color: #66758c; font-size: 13px; }
 .bar .search + .el-button { margin-left: 0; }
 .guide { margin: 6px 0 14px; color: #536179; }
 .warning { color: #ac371c; }
-.message { text-align: center; color: #607088; margin-top: 14px; padding: 58px 10px; border-radius: 12px; background: #fff; line-height: 3; }
+.message { text-align: center; color: #607088; margin-top: 14px; padding: 58px 10px; border: 1px dashed #d8e0eb; border-radius: 12px; background: #fff; line-height: 3; }
 .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(335px,100%), 1fr)); gap: 14px; align-items: start; }
 .list.single { display: block; max-width: 650px; }
-.offer { padding: 16px; box-shadow: 0 2px 5px #34496805; }
-.offer.named { border-color: #e8bb71; }
+.offer { padding: 16px; box-shadow: var(--shadow); transition: box-shadow .15s; }
+.offer:hover { box-shadow: var(--shadow-hover); }
+.offer.named { border-color: #f2c98a; box-shadow: inset 3px 0 0 #f59e0b, var(--shadow); }
 .top { flex-wrap: wrap; }
 .stage { background: #e5eeff; color: #174fbb; }
 .stage.applied { background: #e2f7f0; color: #04735b; }
@@ -238,14 +239,14 @@ time { margin-left: auto; }
 h3 { font-size: 15px; }
 .desc p { color: #43516a; margin: 3px 0; }
 .amount { text-align: right; }
-.amount b { display: block; font-size: 17px; font-variant-numeric: tabular-nums; }
+.amount b { display: block; font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; color: #17243c; }
 .stats { gap: 20px; }
 .stats b { font-size: 17px; }
 .id { margin-top: 3px; font-size: 12px; }
 .result, .buttons { margin-top: 14px; }
 .result { justify-content: space-between; color: #04735b; }
 .result span { min-width: 0; overflow-wrap: anywhere; }
-.buttons .el-button { flex: 1; margin: 0; min-height: 36px; border-radius: 8px; }
+.buttons .el-button { flex: 1; margin: 0; min-height: 40px; border-radius: 8px; font-size: 14px; }
 .reason { margin-top: 7px; font-size: 12px; }
 :global(.hall-confirm .el-message-box__message p) { white-space: pre-line; }
 @media (max-width: 970px) {

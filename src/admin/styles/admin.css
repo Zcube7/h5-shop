@@ -289,11 +289,30 @@ body {
 }
 
 /* 订单、用户详情抽屉：浅灰底衬白色分组卡片，底部操作栏固定 */
-.order-drawer .el-drawer__body {
+.order-drawer .el-drawer__body,
+.card-drawer .el-drawer__body {
   padding: 14px 16px 20px;
   background: var(--fill);
 }
-.order-drawer .el-drawer__footer {
+.card-drawer .drawer-section {
+  padding: 14px 16px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.card-drawer .drawer-section + .drawer-section {
+  margin-top: 12px;
+}
+.card-drawer .drawer-section h4::before {
+  content: '';
+  flex: none;
+  width: 3px;
+  height: 13px;
+  background: var(--accent);
+  border-radius: 2px;
+}
+.order-drawer .el-drawer__footer,
+.card-drawer .el-drawer__footer {
   padding: 12px 16px;
   background: #fff;
   border-top: 1px solid var(--line);

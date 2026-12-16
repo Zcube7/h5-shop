@@ -87,14 +87,14 @@ async function enter(username) {
     quick.value = ''
   }
 }
-const ROLE_TAG = { admin: 'danger', cs: 'primary', booster: 'success' }
+const ROLE_PILL = { admin: 'brand', cs: 'accent', booster: 'good' }
 </script>
 
 <template>
   <div class="login">
     <div class="box">
       <div class="brand">
-        <el-icon :size="26"><Shop /></el-icon>
+        <span class="logo"><el-icon :size="24"><Shop /></el-icon></span>
         <span>{{ setupRequired ? '创建首位管理员' : hallLink ? '登录打手账号' : '小店管理后台' }}</span>
       </div>
       <p v-if="hallLink && auth.loggedIn && auth.role !== 'booster'" class="switch-note">
@@ -130,7 +130,7 @@ const ROLE_TAG = { admin: 'danger', cs: 'primary', booster: 'success' }
         <div class="demo-title">演示账号，点一下直接进入</div>
         <div class="demo-grid">
           <button v-for="a in SWITCH_ACCOUNTS.filter((a) => !hallLink || a.role === 'booster')" :key="a.username" type="button" class="demo-btn" :disabled="!!quick" @click="enter(a.username)">
-            <el-tag size="small" effect="plain" :type="ROLE_TAG[a.role]">{{ ROLE_TEXT[a.role] }}</el-tag>
+            <span class="pill" :class="ROLE_PILL[a.role]">{{ ROLE_TEXT[a.role] }}</span>
             <span class="demo-name">{{ a.name }}</span>
             <span class="demo-user">{{ a.username }}</span>
           </button>
@@ -148,24 +148,41 @@ const ROLE_TAG = { admin: 'danger', cs: 'primary', booster: 'success' }
   align-items: center;
   justify-content: center;
   min-height: 100vh;
-  background: linear-gradient(135deg, #fff1eb 0%, #f3f4f6 60%);
+  padding: 16px;
+  background:
+    radial-gradient(900px 420px at 15% -10%, #ffe6da 0%, transparent 60%),
+    radial-gradient(800px 420px at 110% 110%, #e2ebff 0%, transparent 60%),
+    var(--admin-bg);
 }
 .box {
-  width: min(420px, 100vw);
+  width: min(420px, 100%);
   padding: 36px 32px 28px;
   background: #fff;
-  border-radius: 12px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.08);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.08);
 }
 .brand {
   display: flex;
-  gap: 10px;
+  flex-direction: column;
+  gap: 12px;
   align-items: center;
   justify-content: center;
   margin-bottom: 28px;
-  font-size: 22px;
-  font-weight: 600;
-  color: #ff6034;
+  font-size: 21px;
+  font-weight: 650;
+  color: var(--text-1);
+}
+.logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  color: #fff;
+  background: linear-gradient(135deg, #ff7a45, var(--brand));
+  border-radius: 14px;
+  box-shadow: 0 8px 20px rgba(255, 96, 52, 0.25);
 }
 .switch-note { font-size: 14px; line-height: 1.6; color: #536179; margin: 0 0 18px; }
 .btn {
@@ -195,12 +212,12 @@ const ROLE_TAG = { admin: 'danger', cs: 'primary', booster: 'success' }
   text-align: left;
   cursor: pointer;
   background: #fff;
-  border: 1px solid #e5e6eb;
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 .demo-btn:hover:not(:disabled) {
-  background: #fff7f3;
-  border-color: #ffb199;
+  background: var(--fill);
+  border-color: #cfd8e6;
 }
 .demo-btn:disabled {
   cursor: wait;

@@ -135,7 +135,7 @@ onUnmounted(() => {
                 <div :class="{ ellipsis: expandedId !== row.id && row.members.length > 2, match: matches(member) }" :title="member.name">{{ member.name }}</div>
                 <div class="meta small">
                   <span>{{ member.rank || '未定级' }}</span>
-                  <el-tag v-if="!member.active" size="small" type="danger" effect="plain">已停用</el-tag>
+                  <span v-if="!member.active" class="pill bad">已停用</span>
                 </div>
               </div>
             </div>

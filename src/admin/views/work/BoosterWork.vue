@@ -8,6 +8,7 @@ import PartnerPanel from './PartnerPanel.vue'
 import { REAL_BACKEND } from '@/config'
 import { boosterFields } from '../../utils/serviceFields'
 import { formatOrderOption } from '@/utils/format'
+import EmptyState from '../../components/EmptyState.vue'
 import BoosterEditor from '../staff/BoosterEditor.vue'
 import { authApi, boosterApi } from '../../api'
 import { useAuthStore } from '../../stores/auth'
@@ -264,7 +265,7 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
           <div class="identity">
             <div class="me-title">
               <b class="ellipsis" :title="data.me.name">{{ data.me.name }}</b>
-              <el-tag v-if="data.me.rank" type="warning" size="small">{{ data.me.rank }}</el-tag>
+              <span v-if="data.me.rank" class="pill brand">{{ data.me.rank }}</span>
             </div>
             <el-button link type="primary" :icon="Edit" :disabled="switching" @click="editing = data.me">编辑个人资料</el-button>
           </div>
@@ -274,25 +275,29 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
             inline-prompt
             active-text="接单中"
             inactive-text="休息"
-            style="--el-switch-on-color: #00b42a"
+            style="--el-switch-on-color: #10b981"
             @change="toggleOnline"
           />
         </div>
-        <div class="me-stat">
-          <span class="muted">本月完成</span>
-          <b>{{ data.month.done }} 单</b>
-        </div>
-        <div class="me-stat">
-          <span class="muted">本月个人收入</span>
-          <b class="money price">{{ yuan(data.month.income) }}</b>
-        </div>
-        <div class="me-stat">
-          <span class="muted">手上 / 上限</span>
-          <b>{{ data.me.active }} / {{ data.me.maxActive }}</b>
+        <div class="me-stats">
+          <div class="me-stat">
+            <span class="muted">本月完成</span>
+            <b class="num">{{ data.month.done }} 单</b>
+          </div>
+          <div class="me-stat income">
+            <span class="muted">本月个人收入</span>
+            <b class="money num">{{ yuan(data.month.income) }}</b>
+          </div>
+          <div class="me-stat" :class="{ full: data.me.active >= data.me.maxActive }">
+            <span class="muted">手上 / 上限</span>
+            <b class="num">{{ data.me.active }} / {{ data.me.maxActive }}</b>
+          </div>
         </div>
         <span class="spacer" />
-        <el-button type="primary" @click="$router.push('/b/hall')">抢单大厅</el-button>
-        <el-button :icon="Refresh" :loading="loading" circle title="刷新" @click="load" />
+        <div class="me-actions">
+          <el-button type="primary" @click="$router.push('/b/hall')">抢单大厅</el-button>
+          <el-button :icon="Refresh" :loading="loading" circle title="刷新" @click="load" />
+        </div>
       </div>
 
       <PartnerPanel class="partners" @changed="refreshOrders" />
@@ -309,9 +314,9 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
 
         <!-- 订单卡片 -->
         <template v-if="tab !== 'income'">
-          <el-empty v-if="!list.length" :description="tab === 'assigned' ? '暂时没有新派给你的单' : '没有订单'" :image-size="80" />
+          <EmptyState v-if="!list.length" :text="tab === 'assigned' ? '暂时没有新派给你的单' : '没有订单'" />
           <div class="cards">
-            <div v-for="o in list" :key="o.id" class="card" :class="{ paused: o.paused }">
+            <div v-for="o in list" :key="o.id" class="card" :class="['st-' + o.status, { paused: o.paused }]">
               <div class="c-head">
                 <img :src="o.goods.image.url" alt="" />
                 <div class="c-title">
@@ -351,7 +356,7 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
               <div class="c-foot">
                 <span v-if="tab === 'completed'" class="muted small">
                   {{ o.status === 'refunded' ? `售后已处理 ${dateTime(o.refundedAt)}，不计收入` : `完成于 ${dateTime(o.completedAt)}` }}
-                  <el-tag v-if="o.status === 'refunding'" size="small" type="warning">售后审核中</el-tag>
+                  <span v-if="o.status === 'refunding'" class="pill warn">售后审核中</span>
                 </span>
                 <span v-else class="wait" :class="waitLevel(o.stage, waitOf(o))">{{ TABS.find((t) => t.key === tab)?.wait }} {{ duration(waitOf(o)) }}</span>
                 <span class="spacer" />
@@ -470,7 +475,7 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
             <div class="r-head">
               <b>第 {{ det.order.reports.length - i }} 次报单</b>
               <span class="muted small">{{ dateTime(r.at) }}</span>
-              <el-tag v-if="r.rejectedAt" size="small" type="danger" effect="plain">已驳回</el-tag>
+              <span v-if="r.rejectedAt" class="pill bad">已驳回</span>
             </div>
             <div>{{ r.text }}</div>
             <div v-if="r.images.length" class="r-imgs">
@@ -504,14 +509,38 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
 .me-title { display: flex; align-items: center; gap: 8px; }
 .identity b { max-width: 190px; }
 .identity .el-button { padding: 0; }
+.me-stats {
+  display: flex;
+  gap: 10px;
+}
 .me-stat {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 13px;
+  min-width: 108px;
+  padding: 8px 14px;
+  font-size: 12px;
+  background: var(--fill);
+  border-radius: 8px;
 }
 .me-stat b {
   font-size: 20px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.me-stat.income {
+  background: var(--brand-tint);
+}
+.me-stat.income b {
+  color: #c2410c;
+}
+.me-stat.full b {
+  color: var(--bad);
+}
+.me-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 .spacer {
   flex: 1;
@@ -532,9 +561,12 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
 .card {
   display: flex;
   flex-direction: column;
-  padding: 12px 14px;
-  border: 1px solid #e5e6eb;
-  border-radius: 8px;
+  padding: 14px 16px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--tone, var(--line));
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 .card.paused {
   background: #fffbf3;
@@ -585,18 +617,18 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
   margin-top: 4px;
 }
 .c-split .money {
-  font-size: 16px;
-  font-weight: 600;
+  font-size: 18px;
+  font-weight: 700;
 }
 .c-alert {
   margin-top: 8px;
 }
 .c-form {
   flex: 1;
-  padding: 8px 10px;
+  padding: 8px 12px;
   margin-top: 10px;
-  background: #f7f8fa;
-  border-radius: 6px;
+  background: var(--fill);
+  border-radius: 8px;
 }
 .kv {
   display: flex;
@@ -617,16 +649,19 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
 }
 .secret {
   font-family: ui-monospace, Consolas, monospace;
-  color: #722ed1;
+  color: #6d42bc;
 }
 .note {
-  color: #b35900;
+  color: var(--warn);
 }
 .c-foot {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
-  margin-top: 10px;
+  padding-top: 10px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line-soft);
 }
 .c-foot .el-button + .el-button {
   margin-left: 0;
@@ -638,13 +673,19 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
   font-size: 12px;
   color: var(--text-2);
 }
-.wait.warn {
+.wait.warn,
+.wait.danger {
+  padding: 1px 8px;
   font-weight: 600;
-  color: #d97b00;
+  border-radius: 999px;
+}
+.wait.warn {
+  color: var(--warn);
+  background: var(--warn-tint);
 }
 .wait.danger {
-  font-weight: 600;
-  color: #f53f3f;
+  color: var(--bad);
+  background: var(--bad-tint);
 }
 .inc-head {
   display: flex;
@@ -687,8 +728,8 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
   border: 1px dashed #c9cdd4;
 }
 .shot-add:hover {
-  color: #ff6034;
-  border-color: #ff6034;
+  color: var(--accent);
+  border-color: var(--accent);
 }
 .det-h {
   margin: 16px 0 8px;
@@ -696,8 +737,8 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
 .report {
   padding: 10px 12px;
   margin-bottom: 8px;
-  background: #f7f8fa;
-  border-radius: 6px;
+  background: var(--fill);
+  border-radius: 8px;
 }
 .r-head {
   display: flex;
@@ -718,15 +759,22 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
 .r-reject {
   margin-top: 6px;
   font-size: 12px;
-  color: #b35900;
+  color: var(--warn);
 }
 @media (max-width: 600px) {
   .panel { padding: 12px; }
   .me { gap: 12px 16px; }
   .me-name { width: 100%; flex-wrap: wrap; }
-  .me-stat { font-size: 12px; }
+  .me-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 100%; }
+  .me-stat { min-width: 0; padding: 8px 10px; }
   .me-stat b { font-size: 16px; }
-  .card { padding: 10px; }
+  .me .spacer { display: none; }
+  .me-actions { width: 100%; }
+  .me-actions .el-button--primary { flex: 1; height: 40px; font-size: 15px; }
+  .card { padding: 12px; }
+  /* 手机上主操作按钮放大，好点 */
+  .c-foot .el-button:not(.is-link) { height: 36px; padding: 0 16px; font-size: 14px; }
+  .c-foot .el-button--primary:not(.is-link) { min-width: 84px; }
   .c-head { align-items: flex-start; }
   .c-title .ellipsis { white-space: normal; }
   .c-split { max-width: 36%; }

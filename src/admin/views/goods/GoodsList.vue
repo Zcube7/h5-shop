@@ -142,7 +142,7 @@ const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' :
       <el-button type="primary" plain @click="search">查询</el-button>
       <span class="spacer" />
       <template v-if="selected.length">
-        <span class="muted">已选 {{ selected.length }} 件</span>
+        <span class="pill accent">已选 {{ selected.length }} 件</span>
         <el-button @click="batchStatus('on')">上架</el-button>
         <el-button @click="batchStatus('off')">下架</el-button>
         <el-button v-if="isAdmin" type="danger" plain @click="remove(selected)">删除</el-button>
@@ -155,6 +155,7 @@ const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' :
       :data="rows"
       row-key="id"
       :default-sort="q.orderBy ? { prop: q.orderBy, order: q.order === 'asc' ? 'ascending' : 'descending' } : undefined"
+      :row-class-name="({ row }) => (row.status === 'on' ? '' : 'is-off')"
       @selection-change="selected = $event"
       @sort-change="onSort"
     >
@@ -174,12 +175,12 @@ const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' :
       <el-table-column label="售价" prop="price" width="122" sortable="custom">
         <template #default="{ row }">
           <template v-if="row.optionCount">
-            <div class="money">{{ yuan(row.minPrice) }} 起</div>
+            <div class="money price-v">{{ yuan(row.minPrice) }} <small>起</small></div>
             <div class="muted small">{{ row.optionCount }} 档价位</div>
           </template>
           <span v-else-if="row.price == null" class="muted">价格见图</span>
           <template v-else>
-            <div class="money">{{ yuan(row.price) }}</div>
+            <div class="money price-v">{{ yuan(row.price) }}</div>
             <div v-if="row.originPrice" class="muted money strike">{{ yuan(row.originPrice) }}</div>
           </template>
         </template>
@@ -187,12 +188,12 @@ const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' :
       <el-table-column v-if="!REAL_BACKEND" label="库存" prop="stock" width="80" sortable="custom">
         <template #default="{ row }">
           <span v-if="row.stock === null" class="muted">不限</span>
-          <span v-else :class="['stock', stockClass(row)]">{{ row.stock === 0 ? '售罄' : int(row.stock) }}</span>
+          <span v-else :class="['stock', stockClass(row), { pill: stockClass(row) }, stockClass(row) === 'out' ? 'bad' : stockClass(row) === 'low' ? 'warn' : '']">{{ row.stock === 0 ? '售罄' : int(row.stock) }}</span>
           <div v-if="row.locked" class="muted small">锁定 {{ row.locked }}</div>
         </template>
       </el-table-column>
       <el-table-column label="销量" prop="sales" width="80" sortable="custom">
-        <template #default="{ row }">{{ int(row.sales) }}</template>
+        <template #default="{ row }"><span class="num">{{ int(row.sales) }}</span></template>
       </el-table-column>
       <el-table-column label="排序" prop="sort" width="124" sortable="custom">
         <template #default="{ row }">
@@ -212,9 +213,7 @@ const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' :
       </el-table-column>
       <el-table-column v-if="!REAL_BACKEND" label="交付" width="90">
         <template #default="{ row }">
-          <el-tag size="small" :type="row.deliverMode === 'manual' ? 'warning' : row.deliverMode === 'fixed' ? 'success' : 'primary'" effect="plain">
-            {{ DELIVER_MODE_TEXT[row.deliverMode] }}
-          </el-tag>
+          <span class="pill" :class="row.deliverMode === 'manual' ? 'warn' : row.deliverMode === 'fixed' ? 'good' : 'accent'">{{ DELIVER_MODE_TEXT[row.deliverMode] }}</span>
         </template>
       </el-table-column>
       <el-table-column label="上架" width="64" fixed="right">
@@ -265,13 +264,22 @@ const stockClass = (row) => (row.stock === null ? '' : row.stock === 0 ? 'out' :
   font-size: 12px;
   text-decoration: line-through;
 }
-.stock.low {
-  font-weight: 600;
-  color: #ff7d00;
+.price-v {
+  font-weight: 650;
+  color: var(--text-1);
 }
-.stock.out {
-  font-weight: 600;
-  color: var(--price);
+.price-v small {
+  font-size: 12px;
+  font-weight: normal;
+  color: var(--text-3);
+}
+.stock {
+  font-variant-numeric: tabular-nums;
+}
+/* 已下架的商品整行变淡，开关仍可直接操作 */
+:deep(.is-off) .goods-cell,
+:deep(.is-off) .price-v {
+  opacity: 0.55;
 }
 .small {
   font-size: 12px;

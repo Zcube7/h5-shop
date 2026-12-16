@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Download, Search } from '@element-plus/icons-vue'
+import { Download, Money, PieChart, Plus, RefreshRight, Search, User, Wallet } from '@element-plus/icons-vue'
 import { FAMILY_SIZES, VIP_NAMES } from '@/constants/vip'
 import { usersApi } from '../../api'
 import MeterBar from '../../components/MeterBar.vue'
@@ -130,12 +130,12 @@ watch(
   <div>
     <div class="tiles">
       <template v-if="ov">
-        <StatTile label="总用户" :value="int(ov.totalUsers)" hint="含从未下单的注册用户" />
-        <StatTile label="近 30 天新增" :value="int(ov.newUsers30)" hint="按注册时间" />
-        <StatTile label="付费用户" :value="int(ov.payingUsers)" hint="至少有 1 笔有效订单" />
-        <StatTile label="付费率" :value="pct(ov.payRate)" hint="付费用户 ÷ 总用户" />
-        <StatTile label="ARPPU" :value="yuanShort(ov.arppu)" hint="付费用户人均累计消费" />
-        <StatTile label="复购率" :value="pct(ov.repeatRate)" hint="买过 2 单以上 ÷ 付费用户" />
+        <StatTile label="总用户" :icon="User" :value="int(ov.totalUsers)" hint="含从未下单的注册用户" />
+        <StatTile label="近 30 天新增" :icon="Plus" :value="int(ov.newUsers30)" hint="按注册时间" />
+        <StatTile label="付费用户" :icon="Wallet" :value="int(ov.payingUsers)" hint="至少有 1 笔有效订单" />
+        <StatTile label="付费率" :icon="PieChart" :value="pct(ov.payRate)" hint="付费用户 ÷ 总用户" />
+        <StatTile label="ARPPU" :icon="Money" :value="yuanShort(ov.arppu)" hint="付费用户人均累计消费" />
+        <StatTile label="复购率" :icon="RefreshRight" :value="pct(ov.repeatRate)" hint="买过 2 单以上 ÷ 付费用户" />
       </template>
     </div>
 
@@ -231,7 +231,7 @@ watch(
         <el-table-column label="用户" min-width="220">
           <template #default="{ row }">
             <UserCell :user="row" :size="30">
-              <template #tag><el-tag v-if="row.isMe" size="small" effect="plain">商城当前用户</el-tag></template>
+              <template #tag><span v-if="row.isMe" class="pill accent">商城当前用户</span></template>
               <template #sub>ID {{ row.id }}<template v-if="row.phone"> · {{ row.phone }}</template></template>
             </UserCell>
           </template>
@@ -240,7 +240,7 @@ watch(
           <template #default="{ row }"><VipTag :level="row.vipLevel" /></template>
         </el-table-column>
         <el-table-column label="累计消费" prop="spent" width="115" align="right" sortable="custom" :sort-orders="['descending', 'ascending']">
-          <template #default="{ row }"><span class="money">{{ yuan(row.spent) }}</span></template>
+          <template #default="{ row }"><span class="money spent">{{ yuan(row.spent) }}</span></template>
         </el-table-column>
         <el-table-column label="有效订单" prop="orders" width="115" align="right" sortable="custom" :sort-orders="['descending', 'ascending']">
           <template #default="{ row }">{{ int(row.spendCount) }}</template>
@@ -259,8 +259,8 @@ watch(
         </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <span v-if="row.status === 'disabled'" class="disabled">已限制下单</span>
-            <span v-else class="muted">正常</span>
+            <span v-if="row.status === 'disabled'" class="pill bad dot">已限制下单</span>
+            <span v-else class="pill good dot">正常</span>
           </template>
         </el-table-column>
       </el-table>
@@ -316,7 +316,8 @@ watch(
 .user-table :deep(.el-table__row) {
   cursor: pointer;
 }
-.disabled {
-  color: #dc3c3d;
+.spent {
+  font-weight: 650;
+  color: var(--text-1);
 }
 </style>

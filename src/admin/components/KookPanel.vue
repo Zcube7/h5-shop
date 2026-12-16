@@ -17,6 +17,7 @@ const GATEWAY = {
   off: ['未启用', 'info'], connecting: ['连接中', 'warning'], retrying: ['重连中', 'warning'],
   online: ['在线', 'success'], unauthorized: ['令牌无效', 'danger'],
 }
+const TONE = { success: 'good', warning: 'warn', danger: 'bad', info: '' }
 const gateway = computed(() => GATEWAY[status.value?.gateway] || ['未知', 'info'])
 const time = (at) => new Date(at).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })
 
@@ -82,10 +83,23 @@ async function retry() {
   <div class="panel">
     <h3 class="panel-title">KOOK 通知 <span class="extra muted">新预约提醒客服，开放报名和派单通知打手，打手可直接在卡片上报名、接单</span></h3>
     <div v-if="status" class="state">
-      <span>机器人令牌：<b :class="status.tokenConfigured ? 'ok' : 'warn'">{{ status.tokenConfigured ? '已配置' : '未配置' }}</b></span>
-      <span>连接：<el-tag size="small" :type="gateway[1]">{{ gateway[0] }}</el-tag></span>
-      <span>待发 <b>{{ status.queued }}</b> · 失败 <b :class="{ warn: status.failed }">{{ status.failed }}</b></span>
-      <el-button v-if="status.failed || status.paused" size="small" @click="retry">重试</el-button>
+      <div class="cell">
+        <span class="label">机器人令牌</span>
+        <span class="pill dot" :class="status.tokenConfigured ? 'good' : 'bad'">{{ status.tokenConfigured ? '已配置' : '未配置' }}</span>
+      </div>
+      <div class="cell">
+        <span class="label">连接</span>
+        <span class="pill dot" :class="TONE[gateway[1]]">{{ gateway[0] }}</span>
+      </div>
+      <div class="cell">
+        <span class="label">待发</span>
+        <b class="num">{{ status.queued }}</b>
+      </div>
+      <div class="cell" :class="{ alert: status.failed }">
+        <span class="label">失败</span>
+        <b class="num">{{ status.failed }}</b>
+      </div>
+      <el-button v-if="status.failed || status.paused" size="small" class="retry" @click="retry">重试</el-button>
     </div>
     <div v-if="status && !status.tokenConfigured" class="hint">
       {{ status.tokenError || '把机器人令牌保存到本店数据目录下的 kook.token 文件，然后重启服务。令牌不经过网页，也不会写进数据库或备份。' }}
@@ -121,10 +135,33 @@ async function retry() {
 </template>
 
 <style scoped>
-.state { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; margin-bottom: 8px; }
-.ok { color: #00b42a; }
-.warn { color: #f53f3f; }
+.state {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 150px)) auto;
+  gap: 10px;
+  align-items: stretch;
+  margin-bottom: 10px;
+}
+.cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--fill);
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+.cell .label { font-size: 12px; color: var(--text-3); }
+.cell b { font-size: 18px; font-weight: 650; line-height: 22px; }
+.cell.alert { background: var(--bad-tint); border-color: #f8caca; }
+.cell.alert b { color: var(--bad); }
+.retry { align-self: center; justify-self: start; }
 .hint { margin: 4px 0; font-size: 12px; color: var(--text-3, #86909c); }
-.error { margin: 4px 0; font-size: 12px; color: #f53f3f; }
+.error { margin: 4px 0; padding: 6px 10px; font-size: 12px; color: var(--bad); background: var(--bad-tint); border-radius: 6px; }
+@media (max-width: 760px) {
+  .state { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .form { margin-top: 12px; }
+.form .hint { width: 100%; }
 </style>

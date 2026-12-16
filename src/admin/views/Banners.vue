@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Bottom, Plus, Top, WarningFilled } from '@element-plus/icons-vue'
+import EmptyState from '../components/EmptyState.vue'
 import ImagePicker from '../components/ImagePicker.vue'
 import { bannersApi, categoriesApi, goodsApi } from '../api'
 
@@ -104,35 +105,31 @@ async function submit() {
       <span class="spacer" />
       <el-button type="primary" :icon="Plus" @click="open()">新增 Banner</el-button>
     </div>
-    <el-table v-loading="loading" :data="rows" row-key="id">
-      <el-table-column label="图片" width="230">
-        <template #default="{ row }">
+    <div v-loading="loading" class="banner-grid">
+      <article v-for="(row, $index) in rows" :key="row.id" class="banner-card" :class="{ hidden: !row.visible }">
+        <div class="pic">
           <img class="thumb" :src="row.image.url" alt="" />
-        </template>
-      </el-table-column>
-      <el-table-column label="标题" prop="title" min-width="140" />
-      <el-table-column label="点击跳转" min-width="220">
-        <template #default="{ row }">
-          <div>{{ row.linkText }}</div>
+          <span class="order">第 {{ $index + 1 }} 张</span>
+          <span v-if="!row.visible" class="pill hidden-tag">已隐藏</span>
+        </div>
+        <div class="info">
+          <div class="title ellipsis" :title="row.title">{{ row.title }}</div>
+          <div class="link muted ellipsis" :title="row.linkText">点击跳转：{{ row.linkText }}</div>
           <div v-if="row.linkWarn" class="warn">
             <el-icon><WarningFilled /></el-icon>{{ row.linkWarn }}，买家点进去看不到
           </div>
-        </template>
-      </el-table-column>
-      <el-table-column label="显示" width="80">
-        <template #default="{ row }">
-          <el-switch :model-value="row.visible" size="small" @change="toggle(row, $event)" />
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="240">
-        <template #default="{ row, $index }">
-          <el-button link :icon="Top" :disabled="$index === 0" @click="move(row, -1)">上移</el-button>
-          <el-button link :icon="Bottom" :disabled="$index === rows.length - 1" @click="move(row, 1)">下移</el-button>
+        </div>
+        <div class="foot">
+          <label class="show"><el-switch :model-value="row.visible" size="small" @change="toggle(row, $event)" />显示</label>
+          <span class="spacer" />
+          <el-button link :icon="Top" :disabled="$index === 0" title="上移" @click="move(row, -1)">上移</el-button>
+          <el-button link :icon="Bottom" :disabled="$index === rows.length - 1" title="下移" @click="move(row, 1)">下移</el-button>
           <el-button link type="primary" @click="open(row)">编辑</el-button>
           <el-button link type="danger" @click="remove(row)">删除</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+        </div>
+      </article>
+      <EmptyState v-if="!loading && !rows.length" class="grid-empty" text="还没有 Banner，点击「新增 Banner」添加" />
+    </div>
 
     <el-dialog v-model="dlg.show" :title="dlg.id ? '编辑 Banner' : '新增 Banner'" width="560px" :close-on-click-modal="false">
       <el-form label-width="80px">
@@ -184,12 +181,89 @@ async function submit() {
 </template>
 
 <style scoped>
+.banner-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+  min-height: 120px;
+}
+.grid-empty {
+  grid-column: 1 / -1;
+}
+.banner-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  transition: box-shadow 0.15s;
+}
+.banner-card:hover {
+  box-shadow: var(--shadow-hover);
+}
+.pic {
+  position: relative;
+  background: var(--fill);
+}
 .thumb {
   display: block;
-  width: 200px;
+  width: 100%;
   aspect-ratio: 750 / 320;
   object-fit: cover;
-  border-radius: 6px;
+}
+.banner-card.hidden .thumb {
+  opacity: 0.45;
+  filter: grayscale(0.6);
+}
+.order {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(15, 23, 42, 0.6);
+  border-radius: 999px;
+}
+.hidden-tag {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.info {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 14px 4px;
+}
+.title {
+  font-weight: 650;
+}
+.link {
+  margin-top: 2px;
+  font-size: 12px;
+}
+.foot {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 8px 14px 10px;
+}
+.foot .el-button {
+  margin-left: 6px;
+}
+.show {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.spacer {
+  flex: 1;
 }
 .warn {
   display: flex;

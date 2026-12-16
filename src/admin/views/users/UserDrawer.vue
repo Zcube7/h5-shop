@@ -271,7 +271,7 @@ const initial = (name) => Array.from(name || '?')[0]
 </script>
 
 <template>
-  <el-drawer v-model="visible" size="640px" append-to-body :before-close="beforeClose" title="用户详情">
+  <el-drawer v-model="visible" size="min(640px, 100vw)" append-to-body :before-close="beforeClose" title="用户详情" class="card-drawer">
     <div v-loading="loading && !user" class="body">
       <template v-if="user">
         <div class="profile">
@@ -280,8 +280,8 @@ const initial = (name) => Array.from(name || '?')[0]
             <div class="name-row">
               <span class="name">{{ user.nickname }}</span>
               <VipTag :level="user.vip.level" />
-              <el-tag v-if="user.isMe" size="small" effect="plain">商城当前用户</el-tag>
-              <el-tag v-if="user.status === 'disabled'" size="small" type="danger" effect="plain">已限制下单</el-tag>
+              <span v-if="user.isMe" class="pill accent">商城当前用户</span>
+              <span v-if="user.status === 'disabled'" class="pill bad dot">已限制下单</span>
             </div>
             <div class="muted meta">
               <span>ID {{ user.id }}</span>
@@ -322,8 +322,8 @@ const initial = (name) => Array.from(name || '?')[0]
           <div class="fixed-members">
             <div v-for="b in showAllMembers ? fixedMembers : fixedMembers.slice(0, 4)" :key="b.id" class="fixed-member">
               <b>{{ b.name }}</b>
-              <el-tag v-if="b.rank" size="small" type="info" effect="plain">{{ b.rank }}</el-tag>
-              <el-tag v-if="!b.active" size="small" type="danger">已停用</el-tag>
+              <span v-if="b.rank" class="pill">{{ b.rank }}</span>
+              <span v-if="!b.active" class="pill bad">已停用</span>
             </div>
           </div>
         </section>
@@ -513,7 +513,12 @@ const initial = (name) => Array.from(name || '?')[0]
   display: flex;
   gap: 14px;
   align-items: flex-start;
-  margin-bottom: 22px;
+  padding: 16px;
+  margin-bottom: 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 .avatar {
   display: inline-flex;
@@ -555,7 +560,7 @@ const initial = (name) => Array.from(name || '?')[0]
 .drawer-section h4 {
   display: flex;
   gap: 8px;
-  align-items: baseline;
+  align-items: center;
 }
 .note,
 .small {

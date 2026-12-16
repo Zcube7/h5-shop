@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { REAL_BACKEND, USE_MOCK } from '@/config'
@@ -126,12 +126,42 @@ async function resetDemo() {
   ElMessage.success('已恢复初始演示数据，请重新登录')
   router.replace({ name: 'login' })
 }
+
+// 左侧分组导航：点击跳到对应卡片，滚动时高亮当前所在的分组
+const anchors = computed(() => [
+  { id: 'set-shop', title: '店铺信息' },
+  { id: 'set-trade', title: '交易规则' },
+  { id: 'set-vip', title: 'VIP 门槛' },
+  ...(REAL_BACKEND && kook.value ? [{ id: 'set-kook', title: 'KOOK 通知' }] : []),
+  ...(USE_MOCK ? [{ id: 'set-demo', title: '演示数据' }] : []),
+])
+const current = ref('set-shop')
+function jump(id) {
+  current.value = id
+  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+function onScroll() {
+  const line = 120
+  let hit = anchors.value[0]?.id
+  for (const a of anchors.value) {
+    const top = document.getElementById(a.id)?.getBoundingClientRect().top
+    if (top != null && top <= line) hit = a.id
+  }
+  if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) hit = anchors.value.at(-1)?.id
+  if (hit) current.value = hit
+}
+onMounted(() => window.addEventListener('scroll', onScroll, { passive: true }))
+onUnmounted(() => window.removeEventListener('scroll', onScroll))
 </script>
 
 <template>
   <div v-loading="!loaded" class="settings">
+    <nav v-if="loaded" class="anchors" aria-label="设置分组">
+      <a v-for="a in anchors" :key="a.id" :href="'#' + a.id" :class="{ on: current === a.id }" @click.prevent="jump(a.id)">{{ a.title }}</a>
+    </nav>
+    <div class="sections">
     <el-form v-if="loaded" ref="formRef" :model="form" :rules="rules" label-width="130px" class="form">
-      <div class="panel">
+      <div id="set-shop" class="panel">
         <h3 class="panel-title">店铺信息</h3>
         <el-form-item label="店铺名称" prop="shopName">
           <el-input v-model="form.shopName" maxlength="12" show-word-limit style="width: 320px" />
@@ -145,7 +175,7 @@ async function resetDemo() {
         </el-form-item>
       </div>
 
-      <div class="panel">
+      <div id="set-trade" class="panel">
         <h3 class="panel-title">交易规则</h3>
         <el-form-item v-if="!REAL_BACKEND" label="虚拟商品付款时限">
           <el-input-number v-model="form.payTimeoutMin" :min="5" :max="120" :step="5" step-strictly controls-position="right" />
@@ -169,7 +199,7 @@ async function resetDemo() {
         </el-form-item>
       </div>
 
-      <div class="panel">
+      <div id="set-vip" class="panel">
         <h3 class="panel-title">VIP 门槛 <span class="extra muted">按累计消费扣除退费后的金额定级。陪玩服务首次开始时计入消费。</span></h3>
         <el-form-item v-for="(rule, i) in vipRules" :key="i" :label="`${VIP_NAMES[i + 1]} 累计满`" :prop="`vipThresholds.${i}`" :rules="rule">
           <MoneyInput v-model="form.vipThresholds[i]" style="width: 200px" />
@@ -180,9 +210,9 @@ async function resetDemo() {
       </div>
     </el-form>
 
-    <KookPanel v-if="REAL_BACKEND && loaded && kook" :initial="kook" />
+    <KookPanel v-if="REAL_BACKEND && loaded && kook" id="set-kook" :initial="kook" />
 
-    <div v-if="USE_MOCK && loaded" class="panel">
+    <div v-if="USE_MOCK && loaded" id="set-demo" class="panel">
       <h3 class="panel-title">演示数据</h3>
       <div class="storage">
         <div class="storage-head">
@@ -200,17 +230,64 @@ async function resetDemo() {
         <el-button type="danger" plain @click="resetDemo">恢复初始数据</el-button>
       </div>
     </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .settings {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
   min-height: 300px;
+}
+.sections {
+  min-width: 0;
+}
+.sections > .panel,
+.form .panel {
+  scroll-margin-top: calc(var(--admin-header-h) + 16px);
+}
+/* 左侧分组导航。外层 el-main 自带滚动容器，sticky 不生效，所以不做吸顶 */
+.anchors {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.anchors a {
+  padding: 7px 12px;
+  font-size: 13px;
+  color: var(--text-2);
+  text-decoration: none;
+  border-radius: 6px;
+}
+.anchors a:hover {
+  background: var(--fill);
+}
+.anchors a.on {
+  font-weight: 650;
+  color: var(--accent);
+  background: var(--accent-tint);
+}
+@media (max-width: 900px) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .anchors {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
 }
 .form .panel + .panel {
   margin-top: 16px;
 }
-.form + .panel {
+.form + .panel,
+.sections > .panel + .panel {
   margin-top: 16px;
 }
 .hint {

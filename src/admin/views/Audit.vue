@@ -192,8 +192,8 @@ h2 { font-size: 16px; margin: 0; }
 .panel-title .el-button { margin-left: auto; }
 .summary, .hint, .extra, .identity span { color: #64748b; font-size: 13px; font-weight: 400; }
 .hint { margin: 0; line-height: 1.6; }
-.empty { margin: 16px 0 0; padding: 12px; text-align: center; background: #f8fafc; color: #64748b; border-radius: 6px; }
-.warning { margin: 0 0 12px; padding: 10px 12px; border-radius: 6px; color: #965300; background: #fff6e5; line-height: 1.6; }
+.empty { margin: 16px 0 0; padding: 28px 12px; text-align: center; background: var(--fill); color: #64748b; border: 1px dashed var(--line); border-radius: 8px; }
+.warning { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; color: var(--warn); background: var(--warn-tint); line-height: 1.6; }
 .limits { padding: 0; margin: 12px 0 0; max-height: 310px; overflow: auto; }
 .limits li {
   display: grid;
@@ -212,7 +212,7 @@ h2 { font-size: 16px; margin: 0; }
 .keyword { flex: 1 1 180px; min-width: 0; }
 .buttons { display: flex; }
 .dates { display: flex; gap: 8px; align-items: center; color: var(--text-2); }
-.dates input { width: 140px; min-width: 0; height: 32px; padding: 0 6px; border: 1px solid #dcdfe6; border-radius: 4px; font: inherit; color: inherit; background: white; }
+.dates input { width: 140px; min-width: 0; height: 32px; padding: 0 8px; border: 1px solid #dcdfe6; border-radius: 6px; font: inherit; color: inherit; background: white; }
 .dates input:focus { outline: 1px solid var(--el-color-primary); }
 @container audit (max-width: 700px) {
   .panel { padding: 14px; }

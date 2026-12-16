@@ -37,20 +37,21 @@ function identity(row) {
 <style scoped>
 .records { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; line-height: 1.5; }
 th, td { padding: 12px 10px; text-align: left; overflow-wrap: anywhere; }
-th { background: #f5f7fa; color: var(--text-2); font-size: 13px; }
+th { background: var(--fill); color: #536178; font-size: 13px; font-weight: 600; }
 th:first-child { width: 160px; }
 th:nth-child(5) { width: 72px; }
 th:last-child { width: 23%; }
-tr { border-bottom: 1px solid #edf0f4; }
-tbody tr:hover { background: #fafcff; }
+tr { border-bottom: 1px solid var(--line-soft); }
+tbody tr:hover { background: #f7faff; }
 strong { font-weight: 500; }
 small { display: block; color: #667388; font-size: 12px; }
 .time, .reason { color: var(--text-2); font-size: 13px; }
 .time { font-variant-numeric: tabular-nums; }
-.result span { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 500; }
-.success { color: #08784c; background: #eaf8f1; }
-.limited { color: #945400; background: #fff3d9; }
-.failed { color: #b42318; background: #fff0ef; }
+.result span { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.result span::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.success { color: var(--good); background: var(--good-tint); }
+.limited { color: var(--warn); background: var(--warn-tint); }
+.failed { color: var(--bad); background: var(--bad-tint); }
 @container audit (max-width: 800px) {
   .records, tbody { display: block; }
   thead { display: none; }
