@@ -1,0 +1,112 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>后台界面改前改后</title>
+<style>
+:root{--bg:#f4f6f9;--card:#fff;--line:#e5e9f0;--t1:#1e293b;--t2:#475569;--t3:#64748b;--accent:#2563eb;--brand:#ff6034;--bt:#fff2ec}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f141b;--card:#171e28;--line:#2a3442;--t1:#e6ebf2;--t2:#b4bfcd;--t3:#8995a6;--bt:#3a2219}}
+:root[data-theme="dark"]{--bg:#0f141b;--card:#171e28;--line:#2a3442;--t1:#e6ebf2;--t2:#b4bfcd;--t3:#8995a6;--bt:#3a2219}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t1);font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:1400px;margin:0 auto;padding:28px 16px 60px}
+h1{margin:0;font-size:24px} .lead{color:var(--t2);margin:6px 0 18px}
+.nav{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:6px;padding:10px 0;background:var(--bg)}
+.nav a{padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--t2);text-decoration:none;font-size:13px}
+.nav a:hover{color:var(--accent);border-color:var(--accent)}
+.page{margin-top:22px;padding:18px 20px;background:var(--card);border:1px solid var(--line);border-radius:12px;scroll-margin-top:60px}
+.page header{display:flex;align-items:center;gap:10px}
+.no{font:600 12px/1 ui-monospace,Menlo,monospace;color:#fff;background:var(--brand);padding:5px 7px;border-radius:6px}
+h2{margin:0;font-size:18px} .grp{margin-left:auto;font-size:12px;color:var(--t3)}
+.changes{margin:12px 0 14px;padding-left:20px;color:var(--t2)} .changes li{margin:2px 0}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+figure{margin:0} figcaption{margin-bottom:6px}
+.tag{display:inline-block;padding:1px 10px;border-radius:999px;font-size:12px;font-weight:600}
+.tag.before{color:var(--t2);background:rgba(100,116,139,.15)} .tag.after{color:#c2410c;background:var(--bt)}
+img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:8px;cursor:zoom-in}
+.lb{position:fixed;inset:0;z-index:10;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.82);cursor:zoom-out}
+.lb.on{display:flex} .lb img{max-width:100%;max-height:100%;width:auto;border:0;cursor:zoom-out}
+.note{margin-top:18px;padding:12px 14px;border:1px dashed var(--line);border-radius:10px;color:var(--t3);font-size:13px}
+@media (max-width:820px){.pair{grid-template-columns:1fr}}
+</style></head><body><div class="wrap">
+<h1>后台界面改前改后对比</h1>
+<p class="lead">同一份数据、同一窗口大小（1440 × 900）下，分别运行改动前（1aa462f）和改动后（e51729e）的版本截图。点图片可放大。</p>
+<nav class="nav"><a href="#p1">概览</a><a href="#p2">派单台</a><a href="#p3">订单列表</a><a href="#p4">订单详情</a><a href="#p5">员工与打手</a><a href="#p6">商品列表</a><a href="#p7">用户</a><a href="#p8">用户详情</a><a href="#p9">Banner</a><a href="#p10">设置</a><a href="#p11">设置 · KOOK 通知</a><a href="#p12">登录与操作日志</a></nav>
+<section id="p1" class="page">
+<header><span class="no">01</span><h2>概览</h2><span class="grp">工作台</span></header>
+<ul class="changes"><li>「待处理」移到最上面；有待办的卡片橙色强调并标「待处理」，为 0 的自动变淡</li><li>指标卡加了图标，涨跌改成小胶囊（持平 / ↑新增）</li><li>打手排行加头像、在线小圆点和名次徽章；客服派单改成带首字母头像的列表</li><li>侧边栏按「工作台 / 人员 / 商品 / 系统」分组，当前页左侧有橙色竖条；顶栏加一句页面说明和头像</li></ul>
+<div class="pair">
+<figure><figcaption><span class="tag before">改前</span></figcaption><img loading="lazy" src="img/01-before.jpg" alt="概览 改前"></figure>
+<figure><figcaption><span class="tag after">改后</span></figcaption><img loading="lazy" src="img/01-after.jpg" alt="概览 改后"></figure>
+</div></section><section id="p2" class="page">
+<header><span class="no">02</span><h2>派单台</h2><span class="grp">工作台</span></header>
+<ul class="changes"><li>整体保留原来的设计</li><li>等待超过 2 小时的订单整行加浅橙底色，左侧一道橙色竖线</li><li>手机宽度下整张卡片一起变色</li></ul>
+<div class="pair">
+<figure><figcaption><span class="tag before">改前</span></figcaption><img loading="lazy" src="img/02-before.jpg" alt="派单台 改前"></figure>
+<figure><figcaption><span class="tag after">改后</span></figcaption><img loading="lazy" src="img/02-after.jpg" alt="派单台 改后"></figure>
+</div></section><section id="p3" class="page">
+<header><span class="no">03</span><h2>订单列表</h2><span class="grp">工作台</span></header>
+<ul class="changes"><li>订单金额加粗变黑</li><li>状态改成带底色的胶囊</li><li>订单号旁边多了复制按钮，点一下就复制</li><li>标签页的数量：当前页蓝色，有待办的红色</li></ul>
+<div class="pair">
+<figure><figcaption><span class="tag before">改前</span></figcaption><img loading="lazy" src="img/03-before.jpg" alt="订单列表 改前"></figure>
+<figure><figcaption><span class="tag after">改后</span></figcaption><img loading="lazy" src="img/03-after.jpg" alt="订单列表 改后"></figure>
+</div></section><section id="p4" class="page">
+<header><span class="no">04</span><h2>订单详情</h2><span class="grp">工作台</span></header>
+<ul class="changes"><li>顶部摘要卡：状态胶囊 + 大号金额 + 一句当前说明</li><li>新增进度条：下单 → 派单 → 接单 → 服务 → 完成，每一步带时间</li><li>每个分组改成独立小卡片，标题前有蓝色竖条</li><li>「仅客服和管理员」「打手可见」等改成柔和胶囊</li><li>底部操作按钮栏固定，内容再长也不用滚到底</li></ul>
+<div class="pair">
+<figure><figcaption><span class="tag before">改前</span></figcaption><img loading="lazy" src="img/04-before.jpg" alt="订单详情 改前"></figure>
+<figure><figcaption><span class="tag after">改后</span></figcaption><img loading="lazy" src="img/04-after.jpg" alt="订单详情 改后"></figure>
+</div></section><section id="p5" class="page">
+<header><span class="no">05</span><h2>员工与打手</h2><span class="grp">人员</span></header>
+<ul class="changes"><li>管理员、客服也有首字母头像（打手保留原头像）</li><li>KOOK 绑定状态改成小标：已绑定绿色、未绑定橙色</li><li>角色、接单状态改成胶囊</li><li>操作从一堆文字链接收成「一个主按钮 + 更多」；停用在菜单里显示为红字，确认弹窗不变</li></ul>
+<div class="pair">
+<figure><figcaption><span class="tag before">改前</span></figcaption><img loading="lazy" src="img/05-before.jpg" alt="员工与打手 改前"></figure>
+<figure><figcaption><span class="tag after">改后</span></figcaption><img loading="lazy" src="img/05-after.jpg" alt="员工与打手 改后"></figure>
+</div></section><section id="p6" class="page">
+<header><span class="no">06</span><h2>商品列表</h2><span class="grp">商品</span></header>
+<ul class="changes"><li>售价加粗，多档价格显示「起」</li><li>库存告急 / 售罄用胶囊标出（演示模式可见）</li><li>已下架的商品整行变淡，开关仍可直接操作</li></ul>
+<div class="pair">
+<figure><figcaption><span class="tag before">改前</span></figcaption><img loading="lazy" src="img/06-before.jpg" alt="商品列表 改前"></figure>
+<figure><figcaption><span class="tag after">改后</span></figcaption><img loading="lazy" src="img/06-after.jpg" alt="商品列表 改后"></figure>
+</div></section><section id="p7" class="page">
+<header><span class="no">07</span><h2>用户</h2><span class="grp">人员</span></header>
+<ul class="changes"><li>顶部 6 个指标卡加了图标</li><li>累计消费加粗</li><li>状态改成胶囊：正常绿色、已限制下单红色</li></ul>
+<div class="pair">
+<figure><figcaption><span class="tag before">改前</span></figcaption><img loading="lazy" src="img/07-before.jpg" alt="用户 改前"></figure>
+<figure><figcaption><span class="tag after">改后</span></figcaption><img loading="lazy" src="img/07-after.jpg" alt="用户 改后"></figure>
+</div></section><section id="p8" class="page">
+<header><span class="no">08</span><h2>用户详情</h2><span class="grp">人员</span></header>
+<ul class="changes"><li>和订单详情一样：浅灰底上排白色分组卡片</li><li>顶部用户信息单独成卡片</li><li>标签统一成胶囊</li></ul>
+<div class="pair">
+<figure><figcaption><span class="tag before">改前</span></figcaption><img loading="lazy" src="img/08-before.jpg" alt="用户详情 改前"></figure>
+<figure><figcaption><span class="tag after">改后</span></figcaption><img loading="lazy" src="img/08-after.jpg" alt="用户详情 改后"></figure>
+</div></section><section id="p9" class="page">
+<header><span class="no">09</span><h2>Banner</h2><span class="grp">商品</span></header>
+<ul class="changes"><li>表格改成带大缩略图的卡片网格，左上角标出第几张</li><li>隐藏的 Banner 图片变灰并标「已隐藏」</li><li>显示开关、上移、下移、编辑、删除都在卡片底部</li></ul>
+<div class="pair">
+<figure><figcaption><span class="tag before">改前</span></figcaption><img loading="lazy" src="img/09-before.jpg" alt="Banner 改前"></figure>
+<figure><figcaption><span class="tag after">改后</span></figcaption><img loading="lazy" src="img/09-after.jpg" alt="Banner 改后"></figure>
+</div></section><section id="p10" class="page">
+<header><span class="no">10</span><h2>设置</h2><span class="grp">系统</span></header>
+<ul class="changes"><li>左侧加分组导航：店铺信息 / 交易规则 / VIP 门槛 / KOOK 通知，点击直接跳到对应位置</li></ul>
+<div class="pair">
+<figure><figcaption><span class="tag before">改前</span></figcaption><img loading="lazy" src="img/10-before.jpg" alt="设置 改前"></figure>
+<figure><figcaption><span class="tag after">改后</span></figcaption><img loading="lazy" src="img/10-after.jpg" alt="设置 改后"></figure>
+</div></section><section id="p11" class="page">
+<header><span class="no">11</span><h2>设置 · KOOK 通知</h2><span class="grp">系统</span></header>
+<ul class="changes"><li>顶部状态改成四格：机器人令牌、连接、待发、失败，用颜色小圆点区分</li><li>有失败条数时那一格变红</li><li>开关下面的说明换到单独一行，不再挤在开关旁边</li><li>（截图用的是不含令牌的数据副本，所以两边都显示「未配置」）</li></ul>
+<div class="pair">
+<figure><figcaption><span class="tag before">改前</span></figcaption><img loading="lazy" src="img/11-before.jpg" alt="设置 · KOOK 通知 改前"></figure>
+<figure><figcaption><span class="tag after">改后</span></figcaption><img loading="lazy" src="img/11-after.jpg" alt="设置 · KOOK 通知 改后"></figure>
+</div></section><section id="p12" class="page">
+<header><span class="no">12</span><h2>登录与操作日志</h2><span class="grp">系统</span></header>
+<ul class="changes"><li>结果标签（成功 / 失败）改成带小圆点的圆角胶囊</li><li>空状态、提示条的颜色和圆角统一</li></ul>
+<div class="pair">
+<figure><figcaption><span class="tag before">改前</span></figcaption><img loading="lazy" src="img/12-before.jpg" alt="登录与操作日志 改前"></figure>
+<figure><figcaption><span class="tag after">改后</span></figcaption><img loading="lazy" src="img/12-after.jpg" alt="登录与操作日志 改后"></figure>
+</div></section>
+<p class="note">没有截图的页面：打手的「我的接单」「抢单大厅」需要打手账号登录；登录页、修改密码页在已登录状态下会跳走。这几页的改动见说明：打手页个人数据改成小卡片、订单卡片顶部按状态着色、手机上主按钮放大；登录和修改密码页加了品牌图标和柔和背景。</p>
+</div>
+<div class="lb" id="lb"><img alt=""></div>
+<script>
+const lb=document.getElementById('lb'),li=lb.querySelector('img');
+document.querySelectorAll('.pair img').forEach(i=>i.addEventListener('click',()=>{li.src=i.src;lb.classList.add('on')}));
+lb.addEventListener('click',()=>lb.classList.remove('on'));
+document.addEventListener('keydown',e=>{if(e.key==='Escape')lb.classList.remove('on')});
+</script></body></html>

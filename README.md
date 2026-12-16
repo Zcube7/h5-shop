@@ -166,6 +166,8 @@ npm run start:local
 
 ## 开发、演示和发布
 
+较大改动的说明和界面改前改后截图记在 [docs/changes](docs/changes/README.md)。
+
 | 命令 | 行为 |
 | --- | --- |
 | `npm run start:local` | 构建真实版并启动本机服务 |
