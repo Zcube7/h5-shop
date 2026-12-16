@@ -7,6 +7,7 @@ import { SHOP_CATEGORIES } from '@/constants/catalog'
 import { STATUS_META } from '@/constants/order'
 import { formatOrderOption } from '@/utils/format'
 import BoosterAvatar from '@/components/BoosterAvatar.vue'
+import RankTag from '../../components/RankTag.vue'
 import { authApi, boosterApi } from '../../api'
 import { dateTime, yuan } from '../../utils/fmt'
 import PartnerPanel from './PartnerPanel.vue'
@@ -128,7 +129,7 @@ async function act(order, mode) {
       <section v-if="me" class="self">
         <div class="portrait"><BoosterAvatar :id="me.id" :name="me.name" :avatar="me.avatar" /></div>
         <div class="identity">
-          <b>{{ me.name }}</b><span v-if="me.rank" class="rank">{{ me.rank }}</span>
+          <b>{{ me.name }}</b><RankTag :rank="me.rank" class="rank" />
           <p>手上 {{ me.active }} / {{ me.maxActive }} 单</p>
         </div>
         <el-switch :model-value="me.online" :disabled="!!busy" inline-prompt active-text="接单中" inactive-text="休息" @change="toggleOnline" />
@@ -208,7 +209,7 @@ async function act(order, mode) {
 .portrait { flex: none; width: 42px; height: 42px; border-radius: 12px; overflow: hidden; }
 .identity, .desc { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .identity b { font-size: 16px; }
-.rank, .target, .stage { border-radius: 5px; background: #fff2da; color: #925305; padding: 2px 7px; font-size: 12px; white-space: nowrap; font-weight: 600; }
+.target, .stage { border-radius: 5px; background: #fff2da; color: #925305; padding: 2px 7px; font-size: 12px; white-space: nowrap; font-weight: 600; }
 .rank { margin-left: 7px; }
 h3, p { margin: 0; }
 p, time, small, .id { color: #66758c; font-size: 13px; }

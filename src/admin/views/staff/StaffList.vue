@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ChatLineSquare, Download, Plus, Search } from '@element-plus/icons-vue'
 import BoosterAvatar from '@/components/BoosterAvatar.vue'
+import RankTag from '../../components/RankTag.vue'
 import BoosterEditor from './BoosterEditor.vue'
 import StaffAccount from './StaffAccount.vue'
 import { REAL_BACKEND } from '@/config'
@@ -280,7 +281,7 @@ async function toggle(r) {
     </div>
 
     <el-table v-loading="loading" :data="shown" row-key="id" :empty-text="emptyText">
-      <el-table-column :label="isAdmin ? '员工与打手' : '打手资料'" min-width="182">
+      <el-table-column :label="isAdmin ? '员工与打手' : '打手资料'" min-width="220">
         <template #default="{ row }">
           <div class="who">
             <div v-if="row.role === 'booster'" class="portrait">
@@ -288,14 +289,15 @@ async function toggle(r) {
             </div>
             <div v-else class="initial" :class="'role-' + row.role" aria-hidden="true">{{ Array.from(row.name || '?')[0] }}</div>
             <div class="person">
-              <b>{{ row.name }}</b>
+              <div class="name-line">
+                <b>{{ row.name }}</b>
+                <RankTag v-if="row.role === 'booster'" :rank="row.rank" />
               <el-tooltip v-if="isAdmin && row.internalNote" :content="'内部备注：' + row.internalNote" placement="top">
                 <el-icon class="note-icon" aria-label="有内部备注"><ChatLineSquare /></el-icon>
               </el-tooltip>
-              <div v-if="row.employeeNo" class="small mono employee-no">工号 {{ row.employeeNo }}</div>
-              <div v-if="row.role === 'booster'" class="small meta">
-                {{ [row.gender === 'male' ? '男神' : row.gender === 'female' ? '女神' : '', row.rank].filter(Boolean).join(' · ') }}
               </div>
+              <div v-if="row.employeeNo" class="small mono employee-no">工号 {{ row.employeeNo }}</div>
+              <div v-if="row.role === 'booster' && row.gender" class="small meta">{{ row.gender === 'male' ? '男神' : '女神' }}</div>
               <div v-if="isAdmin" class="muted small mono">{{ row.username }}</div>
               <div v-if="REAL_BACKEND && isAdmin" class="badges">
                 <span class="pill" :class="row.kookId ? 'good' : 'warn'" :title="row.kookId ? 'KOOK 用户 ID ' + row.kookId : ''">{{ row.kookId ? 'KOOK ' + row.kookId : '未绑定 KOOK' }}</span>
@@ -400,8 +402,13 @@ async function toggle(r) {
 .filters .spacer {
   flex: 1;
 }
+.name-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+}
 .note-icon {
-  margin-left: 6px;
   vertical-align: -2px;
   color: var(--warn);
   cursor: help;

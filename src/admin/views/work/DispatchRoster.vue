@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { Link } from '@element-plus/icons-vue'
 import BoosterAvatar from '@/components/BoosterAvatar.vue'
+import RankTag from '../../components/RankTag.vue'
 import { rosterPairs } from '../../utils/dispatchBoard'
 
 const props = defineProps({ boosters: { type: Array, default: () => [] } })
@@ -43,7 +44,7 @@ const people = computed(() => props.boosters.map((b) => {
         <span class="info">
           <span class="identity">
             <b class="name">{{ b.name }}</b>
-            <span v-if="b.rank" class="rank">{{ b.rank }}</span>
+            <RankTag :rank="b.rank" size="small" />
           </span>
           <span class="load">
             <span class="state">{{ states[b.state] }}</span>
@@ -154,7 +155,6 @@ button:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
 .info { min-width: 0; white-space: nowrap; }
 .identity, .load { display: flex; align-items: center; gap: 5px; }
 .name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; line-height: 20px; }
-.rank { padding: 0 4px; border-radius: 4px; color: #516077; background: #eef2f7; font-size: 11px; line-height: 17px; }
 .load { margin-top: 4px; color: #57677f; font-size: 12px; line-height: 17px; gap: 4px; }
 .state { color: var(--status); font-weight: 500; }
 .partnerships, .pairs, .pair, .pair-label { display: flex; align-items: center; }
