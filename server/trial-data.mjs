@@ -35,11 +35,17 @@ function alreadyPrepared(file) {
   })
 }
 
-function trialStaff(source, boosters) {
+export function trialStaff(source, boosters) {
   // 只查询这几项，不读取原登录名、密码哈希、头像、个人介绍和联系方式。
   // KOOK 账号随打手一起带过去；内测账号首次登录改密前，KOOK 按钮仍不能操作。
-  const find = source.prepare("SELECT s.doc->>'name' AS name, s.doc->>'kookId' AS kookId, p.doc->>'$.profile.rank' AS rank, p.doc->>'games' AS games " +
-    "FROM staff s JOIN booster_profiles p ON p.staff_id=s.id WHERE s.role='booster' AND s.doc->>'name'=?")
+  // 源库可能还是 v3（字段在 doc 里），也可能已升级到 v4（字段是列，专区在 booster_games）。只读，不替源库升级。
+  const legacy = source.prepare('PRAGMA user_version').get().user_version < 4
+  const find = source.prepare(legacy
+    ? "SELECT s.doc->>'name' AS name, s.doc->>'kookId' AS kookId, p.doc->>'$.profile.rank' AS rank, p.doc->>'games' AS games " +
+      "FROM staff s JOIN booster_profiles p ON p.staff_id=s.id WHERE s.role='booster' AND s.doc->>'name'=?"
+    : 'SELECT s.name, s.kook_id AS kookId, p.rank, ' +
+      '(SELECT json_group_array(category_id ORDER BY position) FROM booster_games g WHERE g.staff_id=s.id) AS games ' +
+      "FROM staff s JOIN booster_profiles p ON p.staff_id=s.id WHERE s.role='booster' AND s.name=?")
   const records = [
     { username: 'owner', name: '内测管理员', role: 'admin' },
     { username: 'support', name: '内测客服', role: 'cs' },
@@ -53,8 +59,9 @@ function trialStaff(source, boosters) {
     names.add(name)
     const rows = find.all(name)
     if (rows.length !== 1) throw new Error('源店铺需有且仅有一名打手「' + name + '」')
-    const games = JSON.parse(rows[0].games)
-    if (!Array.isArray(games) || games.some(g => typeof g !== 'string')) throw new Error('打手专区数据无效')
+    const parsed = JSON.parse(rows[0].games)
+    if (!Array.isArray(parsed) || parsed.some(g => typeof g !== 'string')) throw new Error('打手专区数据无效')
+    const games = [...new Set(parsed)]
     const kookId = /^\d{1,20}$/.test(rows[0].kookId || '') ? { kookId: rows[0].kookId } : {}
     records.push({ username, name, role: 'booster', games, ...kookId, profile: { rank: rows[0].rank || '', gender: '', bio: '', avatar: '' } })
   }

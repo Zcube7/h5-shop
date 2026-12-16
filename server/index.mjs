@@ -6,7 +6,7 @@ import { ApiError } from '../src/api/errors.js'
 import { createApi } from './api.mjs'
 import { dataDir, openDatabase, project } from './database.mjs'
 import { createKookBot } from './kook.mjs'
-import { acquireLock, scheduleBackups } from './maintenance.mjs'
+import { acquireLock, backupBeforeUpgrade, scheduleBackups } from './maintenance.mjs'
 
 // Local-only operation. Never bind to all interfaces, even when an environment variable is set.
 process.env.TZ = 'Asia/Shanghai'
@@ -111,6 +111,7 @@ export async function startServer({ root = dataDir(), port = 4197, autoBackup = 
   const unlock = acquireLock(root)
   let db, stopBackup, origin
   try {
+    backupBeforeUpgrade(root)
     db = openDatabase(root)
     const api = createApi(db)
     db.kook = createKookBot({ db, api, publicOrigin, ...kook })

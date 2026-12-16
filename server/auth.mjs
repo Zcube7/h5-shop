@@ -5,6 +5,7 @@ import { makeStaff, SESSION_MS } from '../src/mock/staff.js'
 import { fail, textLen, trimStr } from '../src/mock/util.js'
 import { digest } from './media.mjs'
 import { checkCredential } from './audit.mjs'
+import { insertUser, userFromRow } from './people.mjs'
 
 const randomHex = n => randomBytes(n).toString('hex')
 const normalize = value => trimStr(value).toLowerCase()
@@ -63,8 +64,8 @@ export function createAuth(db, ctx, meView) {
       .get(digest(token), realm, Date.now())
     if (!r) return null
     if (realm === 'staff') return db.load('staff').find(st => st.id === r.subject && st.status === 'active') || null
-    const user = sql.prepare('SELECT doc FROM users WHERE id=?').get(r.subject)
-    return user && JSON.parse(user.doc)
+    const user = sql.prepare('SELECT * FROM users WHERE id=?').get(r.subject)
+    return user && userFromRow(user)
   }
 
   function session(meta, subject) {
@@ -137,8 +138,7 @@ export function createAuth(db, ctx, meView) {
       const id = String(sql.prepare('SELECT coalesce(max(CAST(id AS INTEGER)),20000)+1 AS id FROM users').get().id)
       const buyer = { ...DEFAULT_PROFILE, id, username, nickname, joinedAt: Date.now() }
       const recoveryCode = randomHex(16)
-      sql.prepare('INSERT INTO users(id,doc,password_hash,recovery_hash) VALUES(?,?,?,?)')
-        .run(id, JSON.stringify(buyer), hashPassword(d.password), digest(recoveryCode))
+      insertUser(sql, buyer, hashPassword(d.password), digest(recoveryCode))
       session(m, id)
       return { ...fields(buyer), recoveryCode }
     },
@@ -146,7 +146,7 @@ export function createAuth(db, ctx, meView) {
       const row = userRow(d.username)
       checkCredential(sql, 'buyer', row, normalize(d.username), () => valid(d.password, row?.password_hash), '买家登录密码错误')
       session(m, row.id)
-      return fields(JSON.parse(row.doc))
+      return fields(userFromRow(row))
     },
     'POST /auth/logout': logout,
     'POST /auth/password': (d, m) => {

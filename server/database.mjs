@@ -7,6 +7,8 @@ import { buildCatalog, DEFAULT_SETTINGS, normalizeRealGoods } from '../src/mock/
 import { mediaRepository } from './media.mjs'
 import { orderRepository } from './orders.mjs'
 import { appendAudit } from './audit.mjs'
+import { migratePeople } from './people-v4.mjs'
+import { STAFF_SELECT, staffFromRow, updateUser, userFromRow, writeStaff } from './people.mjs'
 import { DAY } from '../src/mock/util.js'
 
 export const project = fileURLToPath(new URL('../', import.meta.url))
@@ -25,9 +27,12 @@ export function externalDir(path) {
 const json = JSON.stringify
 const readDoc = row => JSON.parse(row.doc)
 const present = (field, value) => value === undefined ? {} : { [field]: value }
-const version = 3
+// v4：人员分层（员工账号 + 打手档案与专区，买家单独一层），字段拆成真正的列。
+export const SCHEMA_VERSION = 4
+const version = SCHEMA_VERSION
 
-export function openDatabase(path = dataDir()) {
+/** hooks 仅供测试：afterSwap 在 v4 换表后调用，用来模拟升级中途失败。 */
+export function openDatabase(path = dataDir(), hooks = {}) {
   const root = externalDir(path)
   const sql = new DatabaseSync(join(root, 'shop.sqlite'))
   sql.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;')
@@ -74,12 +79,11 @@ export function openDatabase(path = dataDir()) {
           if (!family.has(r.user_id)) family.set(r.user_id, [])
           family.get(r.user_id).push(r.staff_id)
         }
-        return sql.prepare('SELECT id,doc FROM users').all().map(r => ({
-          ...readDoc(r), ...present('familyIds', family.get(r.id)),
+        return sql.prepare('SELECT * FROM users ORDER BY rowid').all().map(r => ({
+          ...userFromRow(r), ...present('familyIds', family.get(r.id)),
         }))
       }
-      case 'staff': return sql.prepare('SELECT s.doc,s.password_hash,p.doc AS profile FROM staff s LEFT JOIN booster_profiles p ON p.staff_id=s.id').all()
-        .map(row => ({ ...readDoc(row), passwordHash: row.password_hash, ...JSON.parse(row.profile || '{}') }))
+      case 'staff': return sql.prepare(STAFF_SELECT + ' ORDER BY s.rowid').all().map(staffFromRow)
       case 'partners': return sql.prepare('SELECT * FROM partners ORDER BY rowid').all()
         .map(r => ({ from: r.sender, to: r.recipient, accepted: !!r.accepted }))
       case 'orders': return orders.load()
@@ -113,17 +117,14 @@ export function openDatabase(path = dataDir()) {
       if (original.get(row.id) === json(row)) continue
       if (key === 'users') {
         if (row.avatar) row.avatar = media.save(row.avatar, 'avatar', row.id)
-        const { familyIds = [], ...doc } = row
-        if (!sql.prepare('UPDATE users SET doc=? WHERE id=?').run(json(doc), row.id).changes) throw new Error('用户不存在')
+        const { familyIds = [] } = row
+        if (!updateUser(sql, row)) throw new Error('用户不存在')
         sql.prepare('DELETE FROM vip_family WHERE user_id=?').run(row.id)
         const put = sql.prepare('INSERT INTO vip_family VALUES(?,?,?)')
         familyIds.forEach((id, i) => put.run(row.id, id, i))
       } else if (key === 'staff') {
-        const { passwordHash, salt, games, online, maxActive, profile, ...doc } = row
-        if (profile?.avatar) profile.avatar = media.save(profile.avatar, 'avatar', row.id)
-        sql.prepare('INSERT INTO staff(id,doc,password_hash) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET doc=excluded.doc,password_hash=excluded.password_hash')
-          .run(row.id, json(doc), passwordHash ?? null)
-        sql.prepare('INSERT OR REPLACE INTO booster_profiles VALUES(?,?)').run(row.id, json({ games, online, maxActive, profile }))
+        if (row.profile?.avatar) row.profile.avatar = media.save(row.profile.avatar, 'avatar', row.id)
+        writeStaff(sql, row)
       } else if (key === 'goods') {
         for (const img of [row.image, ...(row.images || [])]) {
           if (img?.url && !img.ph) img.url = media.save(img.url, 'goods', row.id)
@@ -141,31 +142,49 @@ export function openDatabase(path = dataDir()) {
     appendAudit(sql, { actor, action, target, outcome, error })
   }
   try {
-    transaction(() => {
-      const current = sql.prepare('PRAGMA user_version').get().user_version
-      if (current > version) throw new Error('数据库由新版程序创建，请先升级服务')
-      if (current === 0) {
-        sql.exec(readFileSync(new URL('schema.sql', import.meta.url), 'utf8'))
-        const { categories, banners, goods } = buildCatalog(Date.now() - 200 * DAY)
-        save('categories', categories)
-        save('banners', banners)
-        for (const g of goods) {
-          if (g.poster && !g.deliver.form?.length) g.deliver.form = [{ label: '游戏区服', required: false, visible: 'booster' }]
-          normalizeRealGoods(g)
+    // 先在事务外读版本号；每一步在自己的事务里再确认一次，避免重复执行。
+    const current = sql.prepare('PRAGMA user_version').get().user_version
+    if (current > version) throw new Error('数据库由新版程序创建，请先升级服务')
+    if (current < 3) {
+      transaction(() => {
+        const now = sql.prepare('PRAGMA user_version').get().user_version
+        if (now === 0) {
+          sql.exec(readFileSync(new URL('schema.sql', import.meta.url), 'utf8'))
+          const { categories, banners, goods } = buildCatalog(Date.now() - 200 * DAY)
+          save('categories', categories)
+          save('banners', banners)
+          for (const g of goods) {
+            if (g.poster && !g.deliver.form?.length) g.deliver.form = [{ label: '游戏区服', required: false, visible: 'booster' }]
+            normalizeRealGoods(g)
+          }
+          save('goods', goods)
+          save('settings', { ...DEFAULT_SETTINGS, contact: '', notice: '陪玩服务由客服在平台外收款。请勿填写游戏密码。' })
         }
-        save('goods', goods)
-        save('settings', { ...DEFAULT_SETTINGS, contact: '', notice: '陪玩服务由客服在平台外收款。请勿填写游戏密码。' })
+        if (now < 2) {
+          sql.exec(readFileSync(new URL('audit-v2.sql', import.meta.url), 'utf8'))
+          sql.exec('PRAGMA user_version=2')
+        }
+        if (now < 3) {
+          sql.exec(readFileSync(new URL('kook-v3.sql', import.meta.url), 'utf8'))
+          sql.exec('PRAGMA user_version=3')
+        }
+        if (now === 0) audit('store.initialized')
+      })
+    }
+    if (current < 4) {
+      // 重建人员表要在事务外关闭外键检查（事务内设置无效），全部校验通过后才提交。
+      sql.exec('PRAGMA foreign_keys=OFF')
+      try {
+        transaction(() => {
+          if (sql.prepare('PRAGMA user_version').get().user_version >= 4) return
+          migratePeople(sql, hooks)
+          sql.exec('PRAGMA user_version=4')
+        })
+      } finally {
+        sql.exec('PRAGMA foreign_keys=ON')
       }
-      if (current < 2) {
-        sql.exec(readFileSync(new URL('audit-v2.sql', import.meta.url), 'utf8'))
-        sql.exec('PRAGMA user_version=2')
-      }
-      if (current < 3) {
-        sql.exec(readFileSync(new URL('kook-v3.sql', import.meta.url), 'utf8'))
-        sql.exec('PRAGMA user_version=3')
-      }
-      if (current === 0) audit('store.initialized')
-    })
+      if (sql.prepare('PRAGMA foreign_keys').get().foreign_keys !== 1) throw new Error('外键检查未能恢复')
+    }
   } catch (error) { sql.close(); throw error }
   return {
     root, sql, media, load, save, transaction, audit,

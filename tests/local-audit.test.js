@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { hashPassword } from '../server/auth.mjs'
+import { DEFAULT_SETTINGS } from '../src/mock/seed.js'
 import { localShop } from './local-helpers.js'
 
 const audit = '/admin/audit'
@@ -206,35 +211,53 @@ describe('本机管理员日志与登录限制', () => {
     now = state.globalUntil
     expect((await guest.post('/auth/login', account)).username).toBe(account.username)
   }, 30000)
+})
+
+describe('从 V1 数据库升级', () => {
+  let shop
+  afterEach(async () => { await shop?.close() })
 
   it('V1 日志升级只补结构，保留旧记录并标明历史失败原因缺失，重启不重复迁移', async () => {
-    // 只在本用例的临时库还原旧版六列日志，保留管理员和会话，再走实际启动迁移。
-    const { sql } = shop.db
-    shop.db.transaction(() => {
-      sql.exec([
-        // 先撤掉 V3 的 KOOK 结构，才能完整还原 V1。
-        'DROP TABLE kook_clicks', 'DROP TABLE kook_cards', 'DROP TABLE kook_outbox',
-        'DROP INDEX staff_kook', 'ALTER TABLE staff DROP COLUMN kook_id',
-        'DROP TABLE auth_failures', 'DROP INDEX audit_by_time',
-        ...['reason', 'role', 'display_name', 'username'].map(col => 'ALTER TABLE audit_logs DROP COLUMN ' + col),
-        'PRAGMA user_version=1',
-      ].join(';'))
-      sql.prepare('INSERT INTO audit_logs(at,actor,action,outcome) VALUES(?,?,?,?)')
-        .run(now - 1, 'guest', 'POST /admin/login', 400)
-    })
-    const rows = 'SELECT id,at,actor,action,target,outcome FROM audit_logs ORDER BY id'
-    const old = sql.prepare(rows).all()
-    await shop.restart()
+    const password = randomUUID()
+    const at = Date.now() - 60_000
+    // 用 V1 的建表语句造一个真正的旧库：员工、占位打手档案和旧版六列日志。
+    const prepare = (root) => {
+      mkdirSync(join(root, 'uploads'), { mode: 0o700 })
+      const sql = new DatabaseSync(join(root, 'shop.sqlite'))
+      try {
+        sql.exec(readFileSync(new URL('../server/schema.sql', import.meta.url), 'utf8'))
+        sql.prepare('INSERT INTO settings VALUES(1,?)').run(JSON.stringify(DEFAULT_SETTINGS))
+        const admin = { id: 's1001', username: 'auditadmin', name: '店主', role: 'admin', status: 'active', contact: '', createdAt: at, lastLoginAt: null, mustChangePassword: false }
+        sql.prepare('INSERT INTO staff(id,doc,password_hash) VALUES(?,?,?)').run(admin.id, JSON.stringify(admin), hashPassword(password))
+        sql.prepare('INSERT INTO booster_profiles VALUES(?,?)').run(admin.id, JSON.stringify({ games: [], online: false, maxActive: 3 }))
+        const log = sql.prepare('INSERT INTO audit_logs(at,actor,action,target,outcome) VALUES(?,?,?,?,?)')
+        log.run(at, 'staff:s1001', 'POST /admin/setup', null, 200)
+        log.run(at + 1, 'guest', 'POST /admin/login', null, 400)
+        sql.exec('PRAGMA user_version=1')
+      } finally { sql.close() }
+    }
+    shop = await localShop({ prepare })
+    const backups = () => readdirSync(join(shop.root, 'backups')).filter(name => name.startsWith('upgrade-'))
+    expect(backups()).toHaveLength(1)
+    const rows = 'SELECT id,at,actor,action,target,outcome FROM audit_logs WHERE at<? ORDER BY id'
+    const old = shop.db.sql.prepare(rows).all(at + 2)
+    expect(old).toHaveLength(2)
+    expect(shop.db.sql.prepare('PRAGMA user_version').get().user_version).toBe(4)
+    const admin = shop.client()
+    await admin.post('/admin/login', { username: 'auditadmin', password })
     const log = await admin.get(audit)
-    expect(log.total).toBe(old.length)
     expect(log.limits).toEqual([])
-    expect(log.list.find(e => e.action === 'POST /admin/login')).toMatchObject({
-      actor: '访客', outcome: 400, reason: '旧版未记录具体原因',
+    expect(log.list.find(e => e.action === 'POST /admin/login' && e.outcome === 400)).toMatchObject({
+      actor: '访客', reason: '旧版未记录具体原因',
     })
+    // 旧日志只记了员工编号，升级后按新的员工列显示账号和姓名。
     expect(log.list.find(e => e.action === 'POST /admin/setup')).toMatchObject({
-      username: 'auditadmin', role: 'admin', outcome: 200, reason: '',
+      actor: '店主', username: 'auditadmin', role: 'admin', outcome: 200, reason: '',
     })
+    expect(shop.db.load('staff')).toMatchObject([{ id: 's1001', role: 'admin', games: [] }])
+    expect(shop.db.sql.prepare('SELECT count(*) AS n FROM booster_profiles').get().n).toBe(0)
     await shop.restart()
-    expect(shop.db.sql.prepare(rows).all()).toEqual(old)
+    expect(shop.db.sql.prepare(rows).all(at + 2)).toEqual(old)
+    expect(backups()).toHaveLength(1)
   }, 30000)
 })

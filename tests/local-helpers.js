@@ -50,7 +50,8 @@ function browser(shop) {
 }
 
 // options 原样传给 startServer，例如注入假的 KOOK 接口。
-export async function localShop(options = {}) {
+// prepare(root) 在首次启动前调用，可以先放入旧版本的数据库，检验真实的升级路径。
+export async function localShop({ prepare, ...options } = {}) {
   const temp = realpathSync(tmpdir())
   const root = mkdtempSync(join(temp, 'h5-shop-test-'))
   // 默认不读取本机环境里的 KOOK 令牌，测试不会连接真实 KOOK。
@@ -63,6 +64,7 @@ export async function localShop(options = {}) {
   }
   let server
   try {
+    prepare?.(root)
     server = await start()
   } catch (error) {
     cleanup()

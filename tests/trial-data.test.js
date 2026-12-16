@@ -152,7 +152,7 @@ it('无法唯一匹配打手或图片校验失败时不留下可启动的内测�
   expect(() => prepareTrial({ sourceRoot, root, boosters })).toThrow(/图片校验失败/)
   expect(existsSync(join(root, 'shop.sqlite'))).toBe(false)
   expect(readdirSync(join(root, 'uploads'))).toEqual([])
-  source.sql.exec("UPDATE staff SET doc=json_set(doc,'$.name','测试乙') WHERE id='old2'")
+  source.sql.exec("UPDATE staff SET name='测试乙' WHERE id='old2'")
   expect(() => prepareTrial({ sourceRoot, root, boosters })).toThrow(/测试乙/)
   expect(existsSync(join(root, 'shop.sqlite'))).toBe(false)
 })

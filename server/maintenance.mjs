@@ -6,14 +6,14 @@ import {
 import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
-import { dataDir, externalDir, openDatabase } from './database.mjs'
+import { dataDir, externalDir, openDatabase, SCHEMA_VERSION } from './database.mjs'
 import { fileName } from './media.mjs'
 
 const DAY = 86_400_000
 const BEIJING = 8 * 3_600_000
 const dateOf = at => new Date(at + BEIJING).toISOString().slice(0, 10)
 const autoId = /^auto-\d{4}-\d{2}-\d{2}$/
-const otherId = /^(manual|safety)-\d{4}-\d{2}-\d{2}-\d{6}-[a-f0-9]{8}$/
+const otherId = /^(manual|safety|upgrade)-\d{4}-\d{2}-\d{2}-\d{6}-[a-f0-9]{8}$/
 const database = 'shop.sqlite'
 class InvalidData extends Error {}
 
@@ -163,6 +163,20 @@ function snapshot(root, kind, at = Date.now()) {
 
 export const backup = root => withMaintenance(root, dir => snapshot(dir, 'manual'))
 
+// 升级数据库结构前先拍一份并校验。只读判断版本：新建的空库和已是最新版本的库不备份。
+function upgradeSnapshot(dir) {
+  const live = join(dir, database)
+  if (!existsSync(live)) return null
+  const current = readDatabase(dir, sql => sql.prepare('PRAGMA user_version').get().user_version)
+  if (current <= 0 || current >= SCHEMA_VERSION) return null
+  const id = snapshot(dir, 'upgrade')
+  checkBackup(backupPath(dir, id), id)
+  return id
+}
+
+/** 服务启动前调用：需要升级时先备份，备份失败就抛错，不再打开数据库。 */
+export const backupBeforeUpgrade = root => withMaintenance(root, upgradeSnapshot)
+
 export function dailyBackup(root, at = Date.now()) {
   return withMaintenance(root, dir => {
     const id = snapshot(dir, 'auto', at)
@@ -280,6 +294,7 @@ async function main([command, id, ...extra]) {
     const { recoverAdmin } = await import('./auth.mjs')
     const password = withMaintenance(root, dir => {
       regular(join(dir, database))
+      upgradeSnapshot(dir)
       const db = openDatabase(dir)
       try { return recoverAdmin(db, id) } finally { db.close() }
     }, true)

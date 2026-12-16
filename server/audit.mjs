@@ -15,8 +15,8 @@ const realms = { staff: '员工登录与改密', buyer: '买家登录与改密',
 
 function account(sql, realm, id) {
   return realm === 'staff'
-    ? sql.prepare("SELECT username, role, doc->>'name' AS name FROM staff WHERE id=?").get(id)
-    : sql.prepare("SELECT username, 'buyer' AS role, doc->>'nickname' AS name FROM users WHERE id=?").get(id)
+    ? sql.prepare('SELECT username, role, name FROM staff WHERE id=?').get(id)
+    : sql.prepare("SELECT username, 'buyer' AS role, nickname AS name FROM users WHERE id=?").get(id)
 }
 
 // 每次失败与对应日志在同一个事务中入库。只保存已识别账号的资料，不记录未匹配的输入。
@@ -138,7 +138,7 @@ function listLogs(sql, data) {
     "SELECT a.id, a.at, a.actor AS raw_actor, a.action, a.outcome, coalesce(a.target,'') AS target," +
     " coalesce(a.username,s.username,u.username,'') AS username," +
     " coalesce(a.role,s.role,CASE WHEN u.id IS NOT NULL THEN 'buyer' WHEN a.actor IN ('system','local') THEN 'system' ELSE 'guest' END) AS role," +
-    " coalesce(a.display_name,s.doc->>'name',u.doc->>'nickname',CASE a.actor WHEN 'system' THEN '系统' WHEN 'local' THEN '本机维护' WHEN 'guest' THEN '访客' ELSE a.actor END) AS actor," +
+    " coalesce(a.display_name,s.name,u.nickname,CASE a.actor WHEN 'system' THEN '系统' WHEN 'local' THEN '本机维护' WHEN 'guest' THEN '访客' ELSE a.actor END) AS actor," +
     " coalesce(a.reason, CASE WHEN a.outcome=429 THEN '尝试次数过多（旧版记录）' WHEN a.outcome>=400 THEN '旧版未记录具体原因' ELSE '' END) AS reason" +
     " FROM audit_logs a LEFT JOIN staff s ON a.actor LIKE 'staff:%' AND s.id=substr(a.actor,7)" +
     " LEFT JOIN users u ON a.actor LIKE 'buyer:%' AND u.id=substr(a.actor,7)" +
