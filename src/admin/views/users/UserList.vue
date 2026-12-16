@@ -44,6 +44,10 @@ function tierRange(level) {
 
 // 等级高的排在上面
 const levels = computed(() => [...(ov.value?.levels || [])].reverse())
+// 顾客名册里还没注册商城的顾客：人数类统计把他们算进来，消费类指标不算
+const roster = computed(() => ov.value?.roster || { pending: 0, byLevel: [] })
+const people = computed(() => (ov.value?.totalUsers || 0) + roster.value.pending)
+const levelPeople = (row) => row.users + (roster.value.byLevel[row.level] || 0)
 
 // ---------- 用户列表 ----------
 const saved = { keyword: '', vip: '', active: '', status: '', birthday: '', hasPhone: '', range: null, orderBy: 'spent', order: 'desc', page: 1, size: 20 }
@@ -138,10 +142,15 @@ watch(
   <div>
     <div class="tiles">
       <template v-if="ov">
-        <StatTile label="总用户" :icon="User" :value="int(ov.totalUsers)" hint="含从未下单的注册用户" />
+        <StatTile
+          label="总用户"
+          :icon="User"
+          :value="int(people)"
+          :hint="roster.pending ? `商城注册 ${int(ov.totalUsers)} · 名册未注册 ${int(roster.pending)}` : '含从未下单的注册用户'"
+        />
         <StatTile label="近 30 天新增" :icon="Plus" :value="int(ov.newUsers30)" hint="按注册时间" />
         <StatTile label="付费用户" :icon="Wallet" :value="int(ov.payingUsers)" hint="至少有 1 笔有效订单" />
-        <StatTile label="付费率" :icon="PieChart" :value="pct(ov.payRate)" hint="付费用户 ÷ 总用户" />
+        <StatTile label="付费率" :icon="PieChart" :value="pct(ov.payRate)" hint="付费用户 ÷ 商城注册用户" />
         <StatTile label="ARPPU" :icon="Money" :value="yuanShort(ov.arppu)" hint="付费用户人均累计消费" />
         <StatTile label="复购率" :icon="RefreshRight" :value="pct(ov.repeatRate)" hint="买过 2 单以上 ÷ 付费用户" />
       </template>
@@ -150,7 +159,10 @@ watch(
     <div v-if="ov" class="panel">
       <h3 class="panel-title">
         VIP 分层（{{ levels.length - 1 }} 档会员）
-        <span class="extra muted">陪玩服务首次开始时计入消费，已扣除退费 · 全部用户合计 {{ yuan(ov.totalSpent) }} · 点一行筛选下方列表</span>
+        <span class="extra muted">
+          <template v-if="roster.pending">人数含名册未注册 {{ roster.pending }} 人 · </template>
+          陪玩服务首次开始时计入消费，已扣除退费 · 全部用户合计 {{ yuan(ov.totalSpent) }} · 点一行筛选下方列表
+        </span>
       </h3>
       <el-table :data="levels" class="tier-table" @row-click="pickLevel">
         <el-table-column label="等级及消费门槛" min-width="210">
@@ -164,9 +176,10 @@ watch(
         <el-table-column label="小窝上限" width="86" align="right">
           <template #default="{ row }">{{ row.level ? `${FAMILY_SIZES[row.level]} 人` : '—' }}</template>
         </el-table-column>
-        <el-table-column label="人数" width="95" align="right">
+        <el-table-column label="人数" width="120" align="right">
           <template #default="{ row }">
-            {{ int(row.users) }}<span class="muted small"> · {{ pct(ov.totalUsers ? row.users / ov.totalUsers : 0, 0) }}</span>
+            {{ int(levelPeople(row)) }}<span class="muted small"> · {{ pct(people ? levelPeople(row) / people : 0, 0) }}</span>
+            <div v-if="roster.byLevel[row.level]" class="muted small">名册 {{ roster.byLevel[row.level] }} 人</div>
           </template>
         </el-table-column>
         <el-table-column label="累计消费合计" width="130" align="right">

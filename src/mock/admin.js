@@ -10,7 +10,7 @@ import { familyList, lockedFamily } from './vipFamily.js'
 import { publicImage, resolveImage } from './placeholder.js'
 import { fakeCardValues, kookSettings, normalizeRealGoods, realFormField } from './seed.js'
 import { bySort } from './shop.js'
-import { activityOf, cardStatsByGoods, dashboardSummary, EMPTY_SUMMARY, summarizeByUser, userSpendDetail, usersOverview, vipLevelOf, vipProgress } from './stats.js'
+import { activityOf, cardStatsByGoods, dashboardSummary, EMPTY_SUMMARY, rosterOverview, summarizeByUser, userSpendDetail, usersOverview, vipLevelOf, vipProgress } from './stats.js'
 import { ALNUM, fail, inRange, nextId, paginate, textLen, toCsv, toInt, trimStr } from './util.js'
 import { staffOrderView, viewContext } from './views.js'
 
@@ -908,7 +908,14 @@ export function adminRoutes(ctx, svc) {
     // ===== 用户 =====
     'GET /admin/families': (d) => familyList(ctx, d),
 
-    'GET /admin/users/overview': () => usersOverview(ctx.load('users'), ctx.load('orders'), ctx.settings().vipThresholds, now()),
+    // 人数类统计另附顾客名册里未注册的顾客；消费类指标只按商城买家计算。
+    'GET /admin/users/overview': () => {
+      const thresholds = ctx.settings().vipThresholds
+      return {
+        ...usersOverview(ctx.load('users'), ctx.load('orders'), thresholds, now()),
+        roster: rosterOverview(ctx.load('customers'), thresholds.length),
+      }
+    },
 
     // 筛选：keyword（昵称 / ID / 手机）、vip（0~6）、active（active30 | silent30 | never）、status、joinedFrom / joinedTo
     // 排序：orderBy = spent | orders | lastAt | joinedAt，order = asc | desc

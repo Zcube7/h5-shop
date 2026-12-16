@@ -224,6 +224,23 @@ export function usersOverview(users, orders, thresholds, now) {
   }
 }
 
+/**
+ * 顾客名册里还没关联商城账号的顾客：按名册等级分层计数。已关联的已经算在商城买家里，不重复计。
+ * byLevel[i] = 等级 i（0 = 普通）的未注册人数。
+ */
+export function rosterOverview(customers, maxLevel) {
+  const pending = customers.filter((c) => !c.userId)
+  const byLevel = Array.from({ length: maxLevel + 1 }, () => 0)
+  for (const c of pending) byLevel[Math.min(Math.max(c.vipFloor || 0, 0), maxLevel)] += 1
+  return {
+    total: customers.length,
+    linked: customers.length - pending.length,
+    pending: pending.length,
+    pendingVip: pending.filter((c) => c.vipFloor > 0).length,
+    byLevel,
+  }
+}
+
 /** 单个用户的消费详情：近 6 个月每月消费、常买分类 Top 3 */
 export function userSpendDetail(userOrders, categories, now) {
   const months = []

@@ -30,6 +30,19 @@ describe('名册接口', () => {
     expect(env.admin('GET', '/admin/customers/list', { kind: 'regular' }).total).toBe(0)
   })
 
+  it('用户概览附带名册里未注册的人数，按等级分层；已关联的不重复计', () => {
+    expect(env.admin('GET', '/admin/users/overview').roster).toEqual({ total: 0, linked: 0, pending: 0, pendingVip: 0, byLevel: [0, 0, 0, 0, 0, 0, 0] })
+    const top = add('虎尊', 6)
+    add('板板甲', 0)
+    add('板板乙', 0)
+    add('小帅', 3)
+    env.admin('POST', '/admin/customers/link', { id: top.id, userId: ME })
+    const ov = env.admin('GET', '/admin/users/overview')
+    expect(ov.roster).toEqual({ total: 4, linked: 1, pending: 3, pendingVip: 1, byLevel: [2, 0, 0, 1, 0, 0, 0] })
+    // 消费类指标仍只按商城买家计算。
+    expect(ov.totalUsers).toBe(env.read('users').length)
+  })
+
   it('未关联的名册不影响任何买家', () => {
     add('板板甲', 0)
     add('大客户', 5)
