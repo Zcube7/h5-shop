@@ -22,6 +22,8 @@ const quote = ref(null)
 const quoting = ref(false)
 const submitting = ref(false)
 const done = ref(null)
+// 网络中断后原样重试时沿用同一个请求编号，服务端据此去重，不会建出两张单；内容改了才换新编号。
+let lastAttempt = null
 
 const form = reactive({
   customer: null, // 名册 id，或新顾客的 KOOK 昵称（字符串）
@@ -136,13 +138,18 @@ async function submit() {
   }
   submitting.value = true
   try {
-    const res = await assistedApi.create({
+    const payload = {
       ...(isNew.value ? { kookName: customerName.value } : { customerId: picked.value.id }),
       goodsId: form.goodsId, optionId: form.optionId, quantity: form.quantity, preferredBoosterIds: form.boosterIds,
       expectedAmount: amount.value, contactType: form.contactType, contact: form.contact.trim(), gameId: form.gameId.trim(),
-      teamCode: form.teamCode.trim(), remark: form.remark.trim(), form: form.form.map((v) => String(v || '').trim()),
-    })
-    done.value = { id: res.id, amount: res.amount, name: res.customer.kookName }
+      teamCode: form.teamCode.trim(), adminRemark: form.remark.trim(), form: form.form.map((v) => String(v || '').trim()),
+    }
+    const signature = JSON.stringify(payload)
+    if (lastAttempt?.signature !== signature) lastAttempt = { signature, key: crypto.randomUUID() }
+    const res = await assistedApi.create(payload, { idempotencyKey: lastAttempt.key })
+    lastAttempt = null
+    // 重试命中已建好的订单时，服务端返回订单详情，顾客名取买家昵称。
+    done.value = { id: res.id, amount: res.amount, name: res.customer?.kookName || res.buyer?.nickname || customerName.value }
     ElMessage.success('已提交订单')
   } catch (err) {
     // 价格或限购变了：重新报价，让客服确认后再提交。
@@ -255,8 +262,9 @@ loadGoods()
         <el-form-item v-for="(f, i) in quote?.goods.form || []" :key="f.label" :label="f.label" :required="f.required">
           <el-input v-model="form.form[i]" maxlength="50" style="width: 300px" />
         </el-form-item>
-        <el-form-item label="备注">
-          <el-input v-model="form.remark" maxlength="50" show-word-limit placeholder="仅客服可见，比如期望开局时间" style="width: 420px" />
+        <el-form-item label="后台备注">
+          <el-input v-model="form.remark" maxlength="200" show-word-limit placeholder="比如期望开局时间、顾客特殊要求" style="width: 420px" />
+          <div class="muted small field-hint">只有客服和管理员能看到，顾客和打手都看不到。要让打手知道的事，派单时写在派单备注里。</div>
         </el-form-item>
       </el-form>
       <p class="muted small">联系方式、游戏 ID、组队码不会出现在 KOOK 卡片上；接单打手在服务开始后才能看到游戏 ID 和组队码。</p>
@@ -339,6 +347,11 @@ loadGoods()
 .unit,
 .hint-inline {
   margin-left: 10px;
+}
+.field-hint {
+  width: 100%;
+  line-height: 1.5;
+  margin-top: 4px;
 }
 .bar {
   display: flex;

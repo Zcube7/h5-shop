@@ -53,6 +53,8 @@ export function staffActions(o, me) {
   else if (o.status === S.REFUNDING) a.push('review')
   if (o.status === S.DELIVERING && o.goods.deliverMode === 'card') a.push('deliver')
   if (canCancel(o)) a.push('cancel')
+  // 服务开始过的陪玩单，客服可以替顾客登记售后（结果仍走审核）。
+  if (o.offlineService && o.firstStartedAt != null && (o.status === S.COMPLETED || SERVICE_STATUSES.includes(o.status))) a.push('aftersale')
   if (admin && !o.offlineService && (o.status === S.DELIVERING || o.status === S.COMPLETED || SERVICE_STATUSES.includes(o.status))) a.push('refund')
   if (admin && isService(o) && (SERVICE_STATUSES.includes(o.status) || o.status === S.COMPLETED || o.status === S.REFUNDING)) a.push('split')
   a.push('remark')

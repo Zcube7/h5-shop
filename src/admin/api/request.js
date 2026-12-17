@@ -12,12 +12,13 @@ let redirecting = false
  * @param {'GET'|'POST'} method
  * @param {string} path 不带 /admin 前缀，比如 '/goods/list'
  * @param {object} [data]
- * @param {{silent?: boolean, restoring?: boolean}} [opts] 首次恢复 Cookie 会话时由路由守卫处理跳转。
+ * @param {{silent?: boolean, restoring?: boolean, idempotencyKey?: string}} [opts] 首次恢复 Cookie 会话时由路由守卫处理跳转。
+ *   idempotencyKey：网络中断后原样重试时沿用同一个请求编号，服务端据此去重（例如代客下单）。
  */
-export async function request(method, path, data, { silent = false, restoring = false } = {}) {
+export async function request(method, path, data, { silent = false, restoring = false, idempotencyKey } = {}) {
   const auth = useAuthStore()
   try {
-    return await send(method, `/admin${path}`, data, REAL_BACKEND ? {} : { token: auth.token, delay: 100 + Math.random() * 200 })
+    return await send(method, `/admin${path}`, data, REAL_BACKEND ? { idempotencyKey } : { token: auth.token, delay: 100 + Math.random() * 200 })
   } catch (err) {
     if (err?.code === 401 && path !== '/login' && !restoring) {
       auth.clear()

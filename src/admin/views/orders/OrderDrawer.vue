@@ -95,7 +95,7 @@ function has(action) {
   if ((action === 'confirm' || action === 'rejectReport') && (!admin.canReviewReports || order.value.status !== 'confirming')) return false
   return (ALIAS[action] || [action]).some((key) => order.value.actions?.includes(key))
 }
-const anyAction = computed(() => ['cancel', 'refund', 'deliver', 'review', 'dispatch', 'withdraw', 'confirm', 'rejectReport', 'release', 'start'].some(has))
+const anyAction = computed(() => ['cancel', 'refund', 'aftersale', 'deliver', 'review', 'dispatch', 'withdraw', 'confirm', 'rejectReport', 'release', 'start'].some(has))
 const isService = computed(() => order.value?.goods.deliverMode === 'service')
 const hallOpen = computed(() => order.value?.status === 'dispatching' && (!order.value.offlineService || order.value.releasedAt != null))
 const aftersaleNote = '系统只记录售后结果，退款由客服在平台外办理，不会自动退款。'
@@ -137,7 +137,7 @@ const headline = computed(() => {
     case 'completed':
       return `${o.goods.deliverMode === 'service' ? '已完成' : '已交付'} · ${dateTime(o.deliveredAt)}`
     case 'refunding':
-      return `买家已申请售后，等待审核。申请前为「${STATUS_META[o.refundFrom]?.text || '已完成'}」。`
+      return `已申请售后，等待审核。申请前为「${STATUS_META[o.refundFrom]?.text || '已完成'}」。`
     case 'refunded':
       return `已登记售后结果 · ${dateTime(o.refundedAt)}`
     case 'cancelled':
@@ -231,6 +231,17 @@ async function refund() {
     inputValidator: optionalReason,
   })
   if (r) run(() => ordersApi.refund(o.id, r.value, o.version), '已登记退款，请在线下处理款项')
+}
+
+// 顾客在 KOOK 上找客服要售后（或订单记在不能登录的代管账号下）：客服代为登记，之后照常审核。
+async function aftersale() {
+  const o = order.value
+  const r = await ask('prompt', '代登记售后', `替顾客登记售后，订单进入「售后审核中」，服务暂停。之后照常由「同意售后 / 拒绝售后」处理。原因会显示在订单记录里。`, {
+    confirmButtonText: '登记售后',
+    inputPlaceholder: '例如：顾客在 KOOK 反馈打手中途离开，要求退款',
+    inputValidator: (v) => (!textLen(v) ? '请填写售后原因' : optionalReason(v)),
+  })
+  if (r) run(() => ordersApi.aftersale(o.id, r.value, o.version), '已登记售后，请在审核里处理')
 }
 
 async function approve() {
@@ -575,6 +586,7 @@ async function openBuyer() {
         <el-button v-if="has('cancel')" :loading="busy" @click="cancelOrder">取消订单</el-button>
         <ReservationAction v-if="visible && (has('release') || has('start'))" :order="order" :disabled="busy || savingRemark || loading" @done="onServiceUpdated" />
         <el-button v-if="has('refund')" type="danger" plain :loading="busy" @click="refund">登记退款</el-button>
+        <el-button v-if="has('aftersale')" type="warning" plain :loading="busy" @click="aftersale">代登记售后</el-button>
         <el-button v-if="has('review')" :loading="busy" @click="reject">拒绝售后</el-button>
         <el-button v-if="has('review')" type="primary" :loading="busy" @click="approve">同意售后</el-button>
         <el-button v-if="has('deliver')" type="primary" :loading="busy" @click="openDeliver">发货</el-button>

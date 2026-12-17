@@ -36,6 +36,7 @@ export const actionLabels = {
   'POST /admin/orders/confirm': '确认服务完成',
   'POST /admin/orders/reject-report': '驳回报单',
   'POST /admin/orders/review': '审核售后申请',
+  'POST /admin/orders/aftersale': '客服代登记售后',
   'POST /admin/orders/remark': '修改订单备注',
   'POST /admin/orders/split': '调整订单类型与分成',
 

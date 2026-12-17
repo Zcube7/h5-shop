@@ -139,9 +139,9 @@ export function assistedRoutes(ctx, svc) {
       const buyer = buyerOf(customer, list)
       const order = svc.createOrder(buyer.id, {
         goodsId: d.goodsId, quantity: d.quantity, optionId: d.optionId, preferredBoosterIds: d.preferredBoosterIds ?? [],
-        expectedAmount: d.expectedAmount, form: d.form, remark: d.remark,
+        expectedAmount: d.expectedAmount, form: d.form,
         contactType: d.contactType || 'kook', contact: d.contact ?? customer.kookName, gameId: d.gameId, teamCode: d.teamCode,
-      }, { assisted: me })
+      }, { assisted: me, adminRemark: d.adminRemark })
       return { id: order.id, amount: order.amount, customer: customerView(customer) }
     },
   }

@@ -156,3 +156,112 @@ it('买家在商城下单时不能选 KOOK 作为联系方式', async () => {
   })
   expect(result).toMatchObject({ code: 400, message: '请选择 QQ 或微信' })
 })
+
+// —— 代客下单上线前的四项修正 ——
+async function placeFor(cs, admin, kookName, extra = {}) {
+  const p11 = await offer(cs)
+  return cs.post(create, {
+    kookName, goodsId: 'top-02', optionId: 'p11', quantity: 1, expectedAmount: p11.price, form: ['PC 国服'], gameId: 'g', teamCode: 't', ...extra,
+  }, key())
+}
+// 派给打手 a → 接单 → 开始服务，返回最新详情。
+async function serveBy(cs, a, id) {
+  const fresh = await cs.get('/admin/orders/detail', { id })
+  await cs.post('/admin/orders/dispatch', { orderId: id, version: fresh.version, boosterIds: [a.id] })
+  const assigned = await a.get('/admin/booster/order', { id })
+  await a.post('/admin/booster/accept', { orderId: id, version: assigned.version })
+  const ready = await cs.get('/admin/orders/detail', { id })
+  await cs.post('/admin/orders/start', { orderId: id, expectedAssignment: { status: ready.status, stateAt: ready.stateAt, ids: [a.id] } })
+  return cs.get('/admin/orders/detail', { id })
+}
+
+it('客服代登记售后：只限服务开始过的陪玩单，商城关闭也能登记，之后照常审核', async () => {
+  const { admin, cs, a } = await setup()
+  await admin.post('/admin/settings', { shopOpen: false, refundEnabled: false })
+  const { id } = await placeFor(cs, admin, '售后顾客')
+  const before = await cs.get('/admin/orders/detail', { id })
+  expect(before.actions).not.toContain('aftersale')
+  expect((await cs.request('/admin/orders/aftersale', { method: 'POST', body: { orderId: id, reason: '不想要了' } })))
+    .toMatchObject({ code: 409, message: '服务还没开始，请先撤回派单再取消订单' })
+
+  const serving = await serveBy(cs, a, id)
+  expect(serving.status).toBe('serving')
+  expect(serving.actions).toContain('aftersale')
+  expect((await cs.request('/admin/orders/aftersale', { method: 'POST', body: { orderId: id, reason: '' } })).code).toBe(400)
+  expect((await a.request('/admin/orders/aftersale', { method: 'POST', body: { orderId: id, reason: '打手自己申请' } })).code).toBe(403)
+
+  // “允许申请售后”关着、商城也关着，客服照样能替顾客登记。
+  const refunding = await cs.post('/admin/orders/aftersale', { orderId: id, reason: '顾客在 KOOK 反馈打手中途离开', version: serving.version })
+  expect(refunding).toMatchObject({ status: 'refunding', refundFrom: 'serving', refundReason: '顾客在 KOOK 反馈打手中途离开' })
+  expect(refunding.actions).toContain('review')
+  expect(refunding.events.at(-1)).toMatchObject({ text: '客服代登记售后：顾客在 KOOK 反馈打手中途离开', by: '客服 客服甲' })
+  expect((await a.get('/admin/booster/order', { id })).paused).toBe(true)
+
+  const done = await cs.post('/admin/orders/review', { orderId: id, approve: true })
+  expect(done.status).toBe('refunded')
+  const log = await admin.get('/admin/audit', { keyword: '客服代登记售后' })
+  expect(log.list[0]).toMatchObject({ label: '客服代登记售后', outcome: 200, target: id })
+})
+
+it('代客下单的备注存为后台备注：买家和打手都看不到；同一请求编号重试不会重复建单', async () => {
+  const { admin, cs, a } = await setup()
+  const buyer = shop.client()
+  const me = await buyer.post('/auth/register', credentials('buyer_e'))
+  const { id: rosterId } = await admin.post('/admin/customers/save', { kookName: '已注册顾客', vipFloor: 0 })
+  await admin.post('/admin/customers/link', { id: rosterId, userId: me.id })
+  const p11 = await offer(cs, rosterId)
+  const input = { customerId: rosterId, goodsId: 'top-02', optionId: 'p11', quantity: 1, expectedAmount: p11.price, form: ['PC 国服'], gameId: 'g', teamCode: 't', adminRemark: '顾客要求晚上 10 点后开局' }
+
+  // 网络中断后原样重试：同一个编号只建一张单；编号相同但内容变了，拒绝。
+  const k = key()
+  const first = await cs.post(create, input, k)
+  const retry = await cs.post(create, input, k)
+  expect(retry.id).toBe(first.id)
+  expect((await cs.request(create, { method: 'POST', body: { ...input, gameId: 'other' }, headers: k })).code).toBe(409)
+  expect(shop.db.load('orders').filter((o) => o.userId === me.id)).toHaveLength(1)
+
+  const staff = await cs.get('/admin/orders/detail', { id: first.id })
+  expect(staff).toMatchObject({ adminRemark: '顾客要求晚上 10 点后开局', remark: '' })
+  const mine = await buyer.get('/orders/detail', { id: first.id })
+  expect(mine.remark).toBe('')
+  expect(JSON.stringify(mine)).not.toContain('晚上 10 点')
+  await serveBy(cs, a, first.id)
+  expect(JSON.stringify(await a.get('/admin/booster/order', { id: first.id }))).not.toContain('晚上 10 点')
+  expect((await cs.request(create, { method: 'POST', body: { ...input, adminRemark: '长'.repeat(201) }, headers: key() })).code).toBe(400)
+})
+
+it('订单导出：只有计入收入的单才有打手分成，按人拆开；取消、退款、进行中的单分成为 0', async () => {
+  const { admin, cs, a } = await setup()
+  const cancelled = await placeFor(cs, admin, '取消顾客')
+  await cs.post('/admin/orders/cancel', { orderId: cancelled.id, reason: '顾客不要了' })
+
+  const completed = await placeFor(cs, admin, '完成顾客')
+  await serveBy(cs, a, completed.id)
+  await a.post('/admin/booster/report', { orderId: completed.id, text: '已完成', images: [] })
+  await admin.post('/admin/orders/confirm', { orderId: completed.id })
+
+  const refunded = await placeFor(cs, admin, '退款顾客')
+  await serveBy(cs, a, refunded.id)
+  await cs.post('/admin/orders/aftersale', { orderId: refunded.id, reason: '中途离开' })
+  await cs.post('/admin/orders/review', { orderId: refunded.id, approve: true })
+
+  const serving = await placeFor(cs, admin, '进行中顾客')
+  await serveBy(cs, a, serving.id)
+
+  const csv = await cs.get('/admin/orders/export')
+  expect(csv.count).toBe(4)
+  const lines = csv.text.replace(/^\uFEFF/, '').trim().split(/\r?\n/)
+  const head = lines[0].split(',')
+  expect(head).toEqual(expect.arrayContaining(['订单金额', '计入打手收入', '打手分成合计', '每人分成']))
+  expect(head).not.toContain('实付')
+  const col = (name) => head.indexOf(name)
+  const row = (id) => lines.find((l) => l.startsWith(id)).split(',')
+  const detail = await cs.get('/admin/orders/detail', { id: completed.id })
+  const share = Math.round(detail.amount * detail.ratio / 100)
+  const money = (cents) => (cents / 100).toFixed(2)
+  expect([row(completed.id)[col('计入打手收入')], row(completed.id)[col('打手分成合计')], row(completed.id)[col('每人分成')]])
+    .toEqual(['是', money(share), `小林 ${money(share)}`])
+  for (const o of [cancelled, refunded, serving]) {
+    expect([row(o.id)[col('计入打手收入')], row(o.id)[col('打手分成合计')], row(o.id)[col('每人分成')]]).toEqual(['否', '0.00', ''])
+  }
+})

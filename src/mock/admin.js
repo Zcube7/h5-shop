@@ -10,7 +10,7 @@ import { familyList, lockedFamily } from './vipFamily.js'
 import { publicImage, resolveImage } from './placeholder.js'
 import { fakeCardValues, kookSettings, normalizeRealGoods, realFormField } from './seed.js'
 import { bySort } from './shop.js'
-import { activityOf, cardStatsByGoods, dashboardSummary, EMPTY_SUMMARY, rosterOverview, summarizeByUser, userSpendDetail, usersOverview, vipLevelOf, vipProgress } from './stats.js'
+import { activityOf, boosterSplit, cardStatsByGoods, dashboardSummary, EMPTY_SUMMARY, isIncomeOrder, rosterOverview, splitAmount, summarizeByUser, userSpendDetail, usersOverview, vipLevelOf, vipProgress } from './stats.js'
 import { ALNUM, fail, inRange, nextId, paginate, textLen, toCsv, toInt, trimStr } from './util.js'
 import { staffOrderView, viewContext } from './views.js'
 
@@ -32,6 +32,7 @@ export const ADMIN_ROUTE_ROLES = {
   'POST /admin/orders/cancel': STAFF,
   'POST /admin/orders/deliver': STAFF,
   'POST /admin/orders/review': STAFF,
+  'POST /admin/orders/aftersale': STAFF,
   'POST /admin/orders/remark': STAFF,
   'GET /admin/users/detail': STAFF,
   'GET /admin/families': STAFF,
@@ -860,7 +861,9 @@ export function adminRoutes(ctx, svc) {
       return { dispatchers: options(dispatchers), boosters: options(boosters) }
     },
 
-    // 账号密码（仅服务中可见的字段）不导出
+    // 账号密码（仅服务中可见的字段）不导出。
+    // 打手分成只给计入收入的单（管理员确认完成、没有退款），按人拆开，和后台收入统计同一口径；
+    // 取消、退款、还没完成的单分成记 0，汇总这一列就是该发的数。
     'GET /admin/orders/export': (d) => {
       const users = ctx.load('users')
       const nick = new Map(users.map((u) => [u.id, u.nickname]))
@@ -889,12 +892,14 @@ export function adminRoutes(ctx, svc) {
         assignedBoosterIds(o).map((id) => staffName.get(id)).filter(Boolean).join('、'),
         o.orderTypeName,
         o.goods.deliverMode === 'service' ? `${o.ratio}%` : '',
-        o.goods.deliverMode === 'service' ? yuan(Math.round((o.amount * o.ratio) / 100)) : '',
+        isIncomeOrder(o) ? '是' : '否',
+        o.goods.deliverMode === 'service' ? yuan(isIncomeOrder(o) ? splitAmount(o) : 0) : '',
+        isIncomeOrder(o) ? assignedBoosterIds(o).map((id) => `${staffName.get(id) || '原打手'} ${yuan(boosterSplit(o, id))}`).join('、') : '',
         formatTime(o.deliveredAt),
       ])
       return csvFile(
         '订单.csv',
-        ['订单号', '状态', '商品', '单价', '数量', '实付', '买家ID', '买家昵称', '下单时间', '付款时间', '退款时间', '买家留言', '后台备注', '下单信息', '负责客服', '打手', '订单类型', '分成比例', '打手分成', '完成时间'],
+        ['订单号', '状态', '商品', '单价', '数量', '订单金额', '买家ID', '买家昵称', '下单时间', '付款时间', '退款时间', '买家留言', '后台备注', '下单信息', '负责客服', '打手', '订单类型', '分成比例', '计入打手收入', '打手分成合计', '每人分成', '完成时间'],
         rows,
       )
     },
@@ -904,6 +909,7 @@ export function adminRoutes(ctx, svc) {
     'POST /admin/orders/deliver': ({ orderId, groups, fromStock }, meta) => orderDetail(svc.adminDeliver(orderId, { groups, fromStock }, meta.me).id, meta.me),
     'POST /admin/orders/refund': ({ orderId, reason }, meta) => orderDetail(svc.adminRefund(orderId, reason, meta.me).id, meta.me),
     'POST /admin/orders/review': ({ orderId, approve, reason }, meta) => orderDetail(svc.reviewRefund(orderId, !!approve, reason, meta.me).id, meta.me),
+    'POST /admin/orders/aftersale': ({ orderId, reason }, meta) => orderDetail(svc.staffRequestRefund(orderId, reason, meta.me).id, meta.me),
     'POST /admin/orders/remark': ({ orderId, remark }, meta) => orderDetail(svc.adminRemark(orderId, remark).id, meta.me),
 
     // ===== 用户 =====

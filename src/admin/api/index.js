@@ -130,6 +130,8 @@ export const ordersApi = {
   deliver: (orderId, payload, version) => post('/orders/deliver', { orderId, ...payload, version }),
   refund: (orderId, reason, version) => post('/orders/refund', { orderId, reason, version }),
   review: (orderId, approve, reason, version) => post('/orders/review', { orderId, approve, reason, version }),
+  /** 客服代顾客登记售后（服务开始过的陪玩单），之后照常审核 */
+  aftersale: (orderId, reason, version) => post('/orders/aftersale', { orderId, reason, version }),
   remark: (orderId, remark, version) => post('/orders/remark', { orderId, remark, version }),
 }
 
@@ -173,7 +175,7 @@ export const assistedApi = {
   customers: (keyword) => get('/assisted/customers', { keyword }, { silent: true }),
   goods: () => get('/assisted/goods'),
   quote: (goodsId, customerId) => get('/assisted/quote', { goodsId, customerId }),
-  create: (data) => post('/orders/create', data),
+  create: (data, opts) => post('/orders/create', data, opts),
 }
 
 export const kookApi = {

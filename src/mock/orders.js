@@ -374,10 +374,11 @@ export function createOrderService(ctx) {
 
   // ---------- 买家操作 ----------
   // assisted：客服代客下单时传入下单的员工。订单仍记在顾客的买家账号下，另记下单的员工。
+  // adminRemark：代客下单时客服写的内部备注，只有后台能看到（买家留言 remark 买家自己能看到）。
   function createOrder(userId, {
     goodsId, quantity = 1, remark = '', form, optionId = '', preferredBoosterId, preferredBoosterIds, expectedAmount, deferPayment,
     contactType, contact, gameId, teamCode,
-  } = {}, { assisted = null } = {}) {
+  } = {}, { assisted = null, adminRemark = '' } = {}) {
     const user = ctx.load('users').find((u) => u.id === userId)
     if (!user) fail(ERR.NOT_FOUND, '用户不存在')
     if (user.status === 'disabled') fail(ERR.FORBIDDEN, '账号已被限制下单，请联系客服')
@@ -393,6 +394,7 @@ export function createOrderService(ctx) {
     const qty = Number(quantity)
     if (!Number.isInteger(qty) || qty < min || qty > g.limit) fail(ERR.BAD_REQUEST, `购买数量需在 ${min} ~ ${g.limit} 之间`)
     if (textLen(remark) > 50) fail(ERR.BAD_REQUEST, '备注最多 50 个字')
+    if (textLen(adminRemark) > 200) fail(ERR.BAD_REQUEST, '后台备注最多 200 个字')
     const orders = ctx.load('orders')
     const t = now()
     const settings = ctx.settings()
@@ -446,6 +448,7 @@ export function createOrderService(ctx) {
       preferredBooster: preferredBoosters[0] || null,
       ...(assisted && { assistedBy: { id: assisted.id, name: assisted.name } }),
       remark: trimStr(remark),
+      adminRemark: trimStr(adminRemark),
       form: formValues,
       createdAt: t,
       expireAt: offlineService ? null : t + settings.payTimeoutMin * MINUTE,
@@ -547,6 +550,27 @@ export function createOrderService(ctx) {
       o.refundRejectReason = ''
       o.refundRejectedAt = null
       addEvent(o, t, `${o.offlineService ? '申请售后' : '申请退款'}：${o.refundReason}`)
+    })
+  }
+
+  // 客服代顾客登记售后：顾客在 KOOK 上找客服，或订单记在不能登录的代管账号下。
+  // 只登记，结果仍走「审核售后」。不受“允许申请售后”开关和期限限制，原因必填。
+  function staffRequestRefund(orderId, reason = '', by = null) {
+    return mutate(orderId, null, (o) => {
+      if (!o.offlineService) fail(ERR.STATE, '只有陪玩服务单可以代登记售后')
+      expectStatus(o, S.COMPLETED, ...SERVICE_STATUSES)
+      if (o.firstStartedAt == null) fail(ERR.STATE, '服务还没开始，请先撤回派单再取消订单')
+      const r = trimStr(reason)
+      if (!r) fail(ERR.BAD_REQUEST, '请填写售后原因')
+      if (textLen(r) > 50) fail(ERR.BAD_REQUEST, '售后原因最多 50 个字')
+      const t = now()
+      o.refundFrom = o.status
+      transition(o, S.REFUNDING)
+      o.refundRequestedAt = t
+      o.refundReason = r
+      o.refundRejectReason = ''
+      o.refundRejectedAt = null
+      addEvent(o, t, `客服代登记售后：${r}`, { by, buyer: `客服已为你登记售后：${r}` })
     })
   }
 
@@ -920,6 +944,7 @@ export function createOrderService(ctx) {
     start,
     cancel,
     requestRefund,
+    staffRequestRefund,
     cancelRefund,
     reviewRefund,
     adminRefund,
