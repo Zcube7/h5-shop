@@ -38,6 +38,9 @@ const customerRows = computed(() => [
   ...(plan.value?.customers.update || []).map((c) => ({ ...c, action: 'update' })),
 ])
 const bindCount = computed(() => staffRows.value.filter((r) => bindOn[r.staffId] && pick[r.staffId]).length)
+function selectCustomers(mode) {
+  for (const c of customerRows.value) customerOn[c.id] = !c.problem && (mode === 'all' || (mode === 'vip' && c.vipFloor > 0))
+}
 const customerCount = computed(() => customerRows.value.filter((c) => customerOn[c.id] && !c.problem).length)
 
 function actionText(c) {
@@ -195,7 +198,12 @@ async function apply() {
       <div class="panel">
         <h3 class="panel-title">
           顾客名册
-          <span class="extra muted">已对上且无变化 {{ plan.customers.same }} 人</span>
+          <span class="extra">
+            <span class="muted">已对上且无变化 {{ plan.customers.same }} 人 · 勾选：</span>
+            <el-button link type="primary" size="small" @click="selectCustomers('all')">全部</el-button>
+            <el-button link type="primary" size="small" @click="selectCustomers('vip')">只要有等级的</el-button>
+            <el-button link type="primary" size="small" @click="selectCustomers('none')">全不选</el-button>
+          </span>
         </h3>
         <el-table :data="customerRows" row-key="id" size="small" empty-text="名册已和 KOOK 一致">
           <el-table-column width="44">
@@ -211,6 +219,7 @@ async function apply() {
           <el-table-column label="KOOK 成员" min-width="220">
             <template #default="{ row }">
               {{ who(row) }}
+              <span v-if="row.kind !== 'customer'" class="muted small"> · 也是{{ KIND[row.kind] }}<template v-if="row.rank">（{{ row.rank }}）</template></span>
               <div v-if="row.changes?.rename" class="muted small">名册原昵称：{{ row.from.kookName }}</div>
               <div v-if="row.problem" class="hint small">{{ row.problem }}，已跳过</div>
             </template>
@@ -230,17 +239,18 @@ async function apply() {
 
       <div v-if="plan.unmatchedStaff.length || plan.unknown.length || plan.rosterAway.length" class="panel">
         <h3 class="panel-title">只列不改</h3>
-        <p v-if="plan.unmatchedStaff.length" class="small">
-          <b>系统里没有的员工（{{ plan.unmatchedStaff.length }}）：</b>
-          {{ plan.unmatchedStaff.map((m) => `${m.nickname}（${m.tag}）`).join('、') }}
-          <span class="muted">· 可用 npm run kook:import 补建</span>
-        </p>
-        <p v-if="plan.unknown.length" class="small">
-          <b>无法识别身份（{{ plan.unknown.length }}）：</b>{{ plan.unknown.map((m) => m.nickname).join('、') }}
-        </p>
-        <p v-if="plan.rosterAway.length" class="small">
-          <b>名册里有、但不在此服务器（{{ plan.rosterAway.length }}）：</b>{{ plan.rosterAway.map((c) => c.kookName).join('、') }}
-        </p>
+        <details v-if="plan.unmatchedStaff.length" class="small">
+          <summary><b>KOOK 上是员工、系统里没有（{{ plan.unmatchedStaff.length }}）</b><span class="muted"> · 需要的话先在「员工与打手」里新建，再回来读取</span></summary>
+          <p>{{ plan.unmatchedStaff.map((m) => `${m.nickname}（${m.tag}）`).join('、') }}</p>
+        </details>
+        <details v-if="plan.rosterAway.length" class="small">
+          <summary><b>名册里有、但在此服务器找不到（{{ plan.rosterAway.length }}）</b><span class="muted"> · 已离开，或改了昵称</span></summary>
+          <p>{{ plan.rosterAway.map((c) => c.kookName).join('、') }}</p>
+        </details>
+        <details v-if="plan.unknown.length" class="small">
+          <summary><b>没有员工或顾客角色（{{ plan.unknown.length }}）</b></summary>
+          <p>{{ plan.unknown.map((m) => m.nickname).join('、') }}</p>
+        </details>
       </div>
 
       <div class="bar">
@@ -306,6 +316,17 @@ async function apply() {
 }
 .pill + .pill {
   margin-left: 4px;
+}
+details + details {
+  margin-top: 8px;
+}
+details summary {
+  cursor: pointer;
+}
+details p {
+  margin: 6px 0 0 16px;
+  line-height: 1.7;
+  word-break: break-all;
 }
 .empty {
   padding: 40px 20px;

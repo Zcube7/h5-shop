@@ -82,6 +82,24 @@ describe('预览', () => {
   })
 })
 
+describe('员工同时是顾客', () => {
+  it('打手带 𝒗 角色：照常列为员工，名册按顾客角色对上和新增；只带板板的员工不新增；同名多人跳过', () => {
+    const members = normalizeMembers([
+      member('301', '玩神✨Yz', ['2', '3']), member('302', '玩神✨新星', ['1', '7']), member('303', '玩神✨板', ['1', '4']),
+      member('304', '重名', ['9']), member('305', '重名', ['4']),
+    ], roles)
+    expect(members[0]).toMatchObject({ kind: 'booster', rank: '明星', customer: { tag: '𝒗3 ⋆ 玩小帅', vipFloor: 3 } })
+    const plan = memberPlan(members, [], [customer(1, '玩神✨Yz', 4, { kookTag: '𝒗4 ⋆ 玩大仙' }), customer(2, '重名', 1), customer(3, '玩神✨板', 0)])
+    const update = Object.fromEntries(plan.customers.update.map((u) => [u.id, u]))
+    expect(update['301']).toMatchObject({ customerId: 1, kind: 'booster', tag: '𝒗3 ⋆ 玩小帅', vipFloor: 3, changes: { setId: true, relevel: true } })
+    expect(update['303']).toMatchObject({ customerId: 3, vipFloor: 0, changes: { setId: true, relevel: false } })
+    expect(plan.customers.create.map((c) => [c.id, c.vipFloor])).toEqual([['302', 6]])
+    expect([update['304'].problem, update['305'].problem]).toEqual(['KOOK 上有多位「重名」，请在名册里手动核对', 'KOOK 上有多位「重名」，请在名册里手动核对'])
+    expect(plan.unmatchedStaff.map((m) => m.id)).toEqual(['301', '302', '303'])
+    expect(plan.counts).toMatchObject({ staffRoles: 3, customerRoles: 5 })
+  })
+})
+
 // —— 完整流程：假的 KOOK 接口，支持 GET、分页和限流 ——
 function fakeKook(pages, { limited = false } = {}) {
   const json = (body, init) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' }, ...init })

@@ -20,6 +20,16 @@ export function classifyMember(nickname, roleNames) {
   return best
 }
 
+/** 顾客角色（𝒗 等级、板板）：员工也可能同时是顾客，单独取等级最高的一个，没有则为 null。 */
+export function customerRole(nickname, roleNames) {
+  let best = null
+  for (const tag of roleNames) {
+    const c = classify({ nickname, tag })
+    if (c.kind === 'customer' && (!best || c.vipFloor > best.vipFloor)) best = { tag, vipFloor: c.vipFloor }
+  }
+  return best
+}
+
 /** 导入时写进内部备注的 KOOK 原昵称 */
 export const originalNickname = (note) => String(note || '').match(/KOOK 原昵称：(.+?)；/)?.[1] ?? ''
 
@@ -30,7 +40,7 @@ export function normalizeMembers(items, roleNames) {
     const roles = (m.roles || []).map((id) => roleNames.get(String(id))).filter(Boolean)
     return {
       id: String(m.id), nickname, username: String(m.username || ''), identifyNum: String(m.identify_num || ''),
-      roles, ...classifyMember(nickname, roles),
+      roles, ...classifyMember(nickname, roles), customer: customerRole(nickname, roles),
     }
   })
 }
@@ -73,19 +83,24 @@ export function memberPlan(members, staff, customers) {
     .filter((m) => (m.kind === 'cs' || m.kind === 'booster') && !boundTo.has(m.id) && !proposed.has(m.id))
     .map(memberView)
 
-  // 名册：先按 KOOK ID 找，再按昵称找还没记 ID 的。
+  // 名册：先按 KOOK ID 找，再按昵称找还没记 ID 的。员工同时有顾客角色的也算（等级取顾客角色）；
+  // 但只带「板板」的员工不新增进名册，名册里已有的照常更新。
   const create = []
   const update = []
+  const matched = new Set()
   let same = 0
-  for (const m of members.filter((x) => x.kind === 'customer')) {
+  for (const m of members.filter((x) => x.customer)) {
+    const view = { ...memberView(m), tag: m.customer.tag, vipFloor: m.customer.vipFloor }
     const c = customers.find((x) => x.kookId === m.id) || customers.find((x) => !x.kookId && x.kookName === m.nickname)
     if (!c) {
+      if (m.kind !== 'customer' && !m.customer.vipFloor) continue
       const taken = customers.find((x) => x.kookName === m.nickname)
-      create.push({ ...memberView(m), problem: taken ? `名册里的「${m.nickname}」已对应其他 KOOK 账号` : '' })
+      create.push({ ...view, problem: taken ? `名册里的「${m.nickname}」已对应其他 KOOK 账号` : '' })
       continue
     }
+    matched.add(c.id)
     const changes = {
-      setId: !c.kookId, rename: c.kookName !== m.nickname, retag: c.kookTag !== m.tag, relevel: c.vipFloor !== m.vipFloor,
+      setId: !c.kookId, rename: c.kookName !== m.nickname, retag: c.kookTag !== view.tag, relevel: c.vipFloor !== view.vipFloor,
     }
     if (!Object.values(changes).some(Boolean)) {
       same += 1
@@ -93,18 +108,22 @@ export function memberPlan(members, staff, customers) {
     }
     const clash = changes.rename && customers.some((x) => x !== c && x.kookName === m.nickname)
     update.push({
-      ...memberView(m), customerId: c.id, linked: !!c.userId, changes,
+      ...view, customerId: c.id, linked: !!c.userId, changes,
       from: { kookName: c.kookName, kookTag: c.kookTag, vipFloor: c.vipFloor },
       problem: clash ? `名册里已有另一位「${m.nickname}」` : '',
     })
   }
-  const present = new Set(members.map((m) => m.id))
-  const rosterAway = customers.filter((c) => c.kookId && !present.has(c.kookId)).map((c) => ({ id: c.id, kookName: c.kookName }))
+  // 同一条名册按昵称对上了多位同名成员：无法判断是谁，都跳过。
+  const hits = new Map()
+  for (const u of update) if (u.changes.setId) hits.set(u.customerId, (hits.get(u.customerId) || 0) + 1)
+  for (const u of update) if (hits.get(u.customerId) > 1) u.problem = `KOOK 上有多位「${u.from.kookName}」，请在名册里手动核对`
+  // 名册里有、但这台服务器上找不到的（离开了服务器，或改了昵称又还没记 KOOK ID）
+  const rosterAway = customers.filter((c) => !matched.has(c.id)).map((c) => ({ id: c.id, kookName: c.kookName }))
   const unknown = members.filter((m) => m.kind === 'unknown').map(memberView)
   const counts = {
     members: members.length,
     staffRoles: members.filter((m) => m.kind === 'cs' || m.kind === 'booster').length,
-    customerRoles: members.filter((m) => m.kind === 'customer').length,
+    customerRoles: members.filter((m) => m.customer).length,
     unknown: unknown.length,
   }
   return { counts, staff: rows, unmatchedStaff, unknown, customers: { create, update, same }, rosterAway }
