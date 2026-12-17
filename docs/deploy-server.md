@@ -100,10 +100,13 @@
    WantedBy=multi-user.target
    ```
 
-8. **Caddyfile**：自动申请并续期 HTTPS 证书。访问口令的失败限速按访客 IP 计算，所以要把真实 IP 传过去：
+8. **Caddyfile**：自动申请并续期 HTTPS 证书。访问口令的失败限速按访客 IP 计算，所以要把真实 IP 传过去。
+   `/assets/` 下的脚本和样式交给 Caddy 压缩（体积约减到三分之一）；服务端已让这些带哈希的文件长期缓存。接口响应不压缩。
 
    ```
    admin.example.cn {
+     @assets path /assets/*
+     encode @assets zstd gzip
      reverse_proxy 127.0.0.1:4199 {
        header_up CF-Connecting-IP {remote_host}
      }

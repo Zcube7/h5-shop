@@ -30,15 +30,20 @@ async function save() {
   if (busy.value) return
   busy.value = true
   rateLimit.value = ''
+  let changed = false
   try {
     if (!(await formRef.value.validate().catch(() => false))) return
     const me = await authApi.changePassword(fields.oldPassword, fields.newPassword)
+    changed = true
     auth.set(me)
     ElMessage.success('密码已更新')
-    router.replace(target.value)
+    // 等工作台页面下载完、跳转成功再放开按钮。网络慢时按钮一直转圈，不会被再点一次。
+    await router.replace(target.value)
   } catch (err) {
     if (err?.code === 429) rateLimit.value = err.message
   } finally {
+    // 密码已经改好但没跳走（例如网络中断）：清空表单，免得拿旧密码再提交一次报「原密码错误」。
+    if (changed) formRef.value?.resetFields()
     busy.value = false
   }
 }

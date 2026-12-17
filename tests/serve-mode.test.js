@@ -168,6 +168,24 @@ describe('不用访问口令（SHOP_ACCESS=off）', () => {
   })
 })
 
+describe('页面文件缓存', () => {
+  it('带哈希的构建产物让浏览器长期缓存，入口页、无哈希文件和找不到的文件不缓存', async () => {
+    await seedOwner()
+    app = await startServe({ root, env: { ...env, SHOP_ACCESS: 'off' }, port: 0, autoBackup: false, kook: { env: {} } })
+    const html = await send('/admin.html')
+    expect(html.headers['cache-control']).toBe('no-store')
+    const script = html.text.match(/\.\/(assets\/[\w.-]+\.js)"/)[1]
+    const asset = await send('/' + script)
+    expect(asset.status).toBe(200)
+    expect(asset.headers['cache-control']).toBe('private, max-age=31536000, immutable')
+    expect((await send('/brand/favicon.png')).headers['cache-control']).toBe('no-store')
+    const missing = await send('/assets/missing-AbCd1234.js')
+    expect(missing.status).toBe(404)
+    expect(missing.headers['cache-control']).toBe('no-store')
+    expect((await send('/api/admin/me')).headers['cache-control']).toBe('no-store')
+  })
+})
+
 describe('关闭商城', () => {
   it('关闭后买家接口和商城首页都不可用，店铺信息和后台照常；重新打开后恢复', async () => {
     const shop = await localShop()

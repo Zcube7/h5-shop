@@ -71,6 +71,11 @@ const CLOSED_PAGE = `<!doctype html>
 </body>
 </html>`
 
+// Vite 构建产物的文件名带内容哈希（如 admin-DiHCWM6I.js），内容一变文件名就变，可以放心让浏览器长期缓存。
+// 页面入口 html、brand/products/vip 等原样拷贝的文件没有哈希，仍然每次重新取。
+const HASHED_ASSET = /^\/assets\/[\w.-]+-[\w-]{8}\.[a-z0-9]+$/
+const ASSET_CACHE = 'private, max-age=31536000, immutable'
+
 async function page(req, res, pathname, closed = false) {
   const file = pathname === '/' ? '/index.html' : pathname
   if (!/^\/(?:(?:index|admin)\.html|(?:assets|brand|products|vip)\/(?:[\w-]+\/)*[\w.-]+\.[a-z0-9]+)$/.test(file) || !mime[extname(file)]) {
@@ -87,6 +92,7 @@ async function page(req, res, pathname, closed = false) {
   })
   res.setHeader('Content-Type', mime[extname(file)])
   res.setHeader('Content-Security-Policy', CSP)
+  if (HASHED_ASSET.test(file)) res.setHeader('Cache-Control', ASSET_CACHE)
   res.end(req.method === 'HEAD' ? undefined : data)
 }
 

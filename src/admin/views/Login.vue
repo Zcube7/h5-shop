@@ -62,7 +62,8 @@ async function submit() {
     useAdminStore().$reset()
     auth.set(r)
     const target = hallLink.value && r.role !== 'booster' ? homeOf(r.role) : redirect.value || homeOf(r.role)
-    router.replace(auth.mustChangePassword ? { name: 'password', query: { redirect: target } } : target)
+    // 等目标页面下载完、跳转成功再放开登录按钮，网络慢时不会被重复点击。
+    await router.replace(auth.mustChangePassword ? { name: 'password', query: { redirect: target } } : target)
   } catch (err) {
     if (err?.code === 429) rateLimit.value = err.message
     if (setupRequired.value && err?.code === 409) {
