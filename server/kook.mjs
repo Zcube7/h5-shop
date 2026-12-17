@@ -8,6 +8,7 @@ import { createClickHandler } from './kook-actions.mjs'
 import { applyMemberSync, memberPlan, normalizeMembers } from './kook-members.mjs'
 import { refOf, renderCard, testCard } from './kook-cards.mjs'
 import { createGateway, KOOK_API } from './kook-gateway.mjs'
+import { createWelcomeHandler } from './kook-welcome.mjs'
 
 const POLL_MS = 5000
 const BATCH = 20
@@ -15,10 +16,13 @@ const BACKOFF = [10e3, 60e3, 5 * 60e3, 30 * 60e3, 30 * 60e3]
 export const MAX_ATTEMPTS = BACKOFF.length + 1
 
 export class KookError extends Error {
-  constructor(message, { retryAt, auth } = {}) {
+  constructor(message, { retryAt, auth, status, code } = {}) {
     super(message)
+    this.name = 'KookError'
     this.retryAt = retryAt
     this.auth = !!auth
+    this.status = status
+    this.code = code
   }
 }
 
@@ -32,7 +36,38 @@ export function readToken(root, env = process.env) {
   return { token }
 }
 
+function decodeImage(dataUrl) {
+  const match = typeof dataUrl === 'string' && /^data:image\/(jpeg|png|webp|gif);base64,([a-zA-Z0-9+/]+={0,2})$/.exec(dataUrl)
+  if (!match) fail(400, '请上传 8MB 以内的有效 JPG、PNG、WebP 或 GIF 图片')
+  const [, type, raw] = match
+  const data = Buffer.from(raw, 'base64')
+  const valid = data.length >= 16 && data.length <= 8 * 1024 * 1024 && data.toString('base64') === raw && (
+    (type === 'png' && data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a')
+    || (type === 'jpeg' && data.subarray(0, 3).toString('hex') === 'ffd8ff')
+    || (type === 'webp' && data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP')
+    || (type === 'gif' && ['GIF87a', 'GIF89a'].includes(data.toString('ascii', 0, 6)))
+  )
+  if (!valid) fail(400, '请上传 8MB 以内的有效 JPG、PNG、WebP 或 GIF 图片')
+  return { data, mime: 'image/' + type, filename: 'welcome.' + (type === 'jpeg' ? 'jpg' : type) }
+}
+
 export function kookClient({ token, fetch, now = Date.now }) {
+  async function parseResponse(res) {
+    if (res.status === 429) {
+      const reset = Number(res.headers.get('x-rate-limit-reset'))
+      throw new KookError('KOOK 限流', { retryAt: now() + (Number.isFinite(reset) && reset > 0 ? reset * 1000 : 60e3) })
+    }
+    const json = await res.json().catch(() => null)
+    const codeSuffix = json?.code != null ? ` (code ${json.code})` : ''
+    if (res.status === 401 || res.status === 403 || [401, 403, 40100, 40101, 40102, 40103, 40300].includes(json?.code)) {
+      throw new KookError(`令牌无效或机器人没有权限：${json?.message || res.status}${codeSuffix}`, { auth: true, status: res.status, code: json?.code })
+    }
+    if (!res.ok || !json || json.code !== 0) {
+      throw new KookError(`KOOK 返回错误：${json?.message || res.status}${codeSuffix}`, { status: res.status, code: json?.code })
+    }
+    return json.data
+  }
+
   async function request(method, path, body, query) {
     let res
     try {
@@ -48,20 +83,28 @@ export function kookClient({ token, fetch, now = Date.now }) {
     } catch (error) {
       throw new KookError('无法连接 KOOK：' + (error.cause?.code || error.name))
     }
-    if (res.status === 429) {
-      const reset = Number(res.headers.get('x-rate-limit-reset'))
-      throw new KookError('KOOK 限流', { retryAt: now() + (Number.isFinite(reset) && reset > 0 ? reset * 1000 : 60e3) })
-    }
-    const json = await res.json().catch(() => null)
-    if (res.status === 401 || res.status === 403 || [401, 403, 40100, 40101, 40102, 40103, 40300].includes(json?.code)) {
-      throw new KookError('令牌无效或机器人没有频道权限：' + (json?.message || res.status), { auth: true })
-    }
-    if (!res.ok || !json || json.code !== 0) throw new KookError('KOOK 返回错误：' + (json?.message || res.status))
-    return json.data
+    return parseResponse(res)
   }
+
   const call = (path, body) => request('POST', path, body)
   // 只读接口：服务器列表、服务器信息（含角色名称）、成员列表
   call.get = (path, query) => request('GET', path, undefined, query)
+  call.upload = async (path, { data, mime, filename }) => {
+    const form = new FormData()
+    form.append('file', new Blob([data], { type: mime }), filename)
+    let res
+    try {
+      res = await fetch(KOOK_API + path, {
+        method: 'POST',
+        headers: { Authorization: 'Bot ' + token },
+        body: form,
+        signal: AbortSignal.timeout(30000),
+      })
+    } catch (error) {
+      throw new KookError('无法连接 KOOK：' + (error.cause?.code || error.name))
+    }
+    return parseResponse(res)
+  }
   return call
 }
 
@@ -94,7 +137,7 @@ export async function loadGuildMembers(call, { guildId, settings }) {
 
 export function createKookBot({
   db, api, root = db.root, publicOrigin = () => null, env = process.env,
-  fetch = globalThis.fetch, WebSocket = globalThis.WebSocket, now = Date.now, log = console, timers = globalThis,
+  fetch = globalThis.fetch, WebSocket = globalThis.WebSocket, now = Date.now, log = console, timers = globalThis, welcomePaceMs,
 }) {
   const { sql } = db
   const { token, error: tokenError } = readToken(root, env)
@@ -109,6 +152,7 @@ export function createKookBot({
   const staffById = () => new Map(db.load('staff').map((s) => [s.id, s]))
   const env_ = () => ({ staffById: staffById(), origin: publicOrigin() || null, kook: settings() })
   const call = token ? kookClient({ token, fetch, now }) : null
+  const welcome = call ? createWelcomeHandler({ db, call, now, log, timers, ...(welcomePaceMs !== undefined && { paceMs: welcomePaceMs }) }) : null
   // 按钮还能用的卡片，以及每种卡片的最新一轮，都跟随订单状态更新，例如开放报名后订单又被取消。
   // 更早轮次的卡片（改派前的派单、退回后重新开放前的报名）失效后保持原样。
   const following = (card, o) => !card.closed || card.ref === refOf(card.kind, o)
@@ -245,6 +289,7 @@ export function createKookBot({
         available: true, tokenConfigured: !!token, tokenError: tokenError || '', enabled: k.enabled,
         gateway: state.gateway, paused: state.paused, queued: count('queued'), failed: count('failed'),
         lastError: state.lastError || last?.last_error || '', lastTest: state.lastTest,
+        welcome: welcome ? welcome.status() : { enabled: k.welcomeEnabled, pending: 0, sent: 0, blocked: 0, failed: 0, lastError: '', lastTest: null },
       }
     },
     // 只能在请求事务内调用：把失败的消息放回队列，并解除暂停。
@@ -255,6 +300,60 @@ export function createKookBot({
     test() {
       if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
       setImmediate(() => test().catch((error) => log.error('KOOK 测试失败', error.message)))
+    },
+    testWelcome(userId) {
+      if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
+      if (!/^\d{1,20}$/.test(userId || '')) fail(400, '请先绑定你的 KOOK 账号，或输入要接收测试私信的 KOOK 用户 ID')
+      const k = settings()
+      if (!String(k.welcomeContent || '').trim() && !String(k.welcomeImage || '').trim()) fail(400, '请先填写欢迎文案或配图链接')
+      setImmediate(() => welcome.sendTest(userId).catch((error) => log.error('KOOK 欢迎私信测试失败', error.message)))
+    },
+    uploadAsset(dataUrl) {
+      if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
+      const file = decodeImage(dataUrl)
+      return {
+        __async: async () => {
+          try {
+            const data = await call.upload('/asset/create', file)
+            if (typeof data?.url !== 'string' || !/^https:\/\/\S+$/.test(data.url)) {
+              fail(502, 'KOOK 未返回有效的图片链接')
+            }
+            return { url: data.url }
+          } catch (error) {
+            if (error instanceof KookError) fail(502, error.message)
+            throw error
+          }
+        },
+      }
+    },
+    listEmojis(guildId = '') {
+      if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
+      const k = settings()
+      const target = String(guildId || '').trim() || k.welcomeGuildId || k.guildId
+      if (target && !/^\d{1,20}$/.test(target)) fail(400, '服务器 ID 格式不正确')
+      if (!target) return { guildId: '', items: [] }
+      return {
+        __async: async () => {
+          try {
+            const data = await call.get('/guild-emoji/list', { guild_id: target, page_size: 50 })
+            const items = (data?.items || []).map((e) => {
+              const id = String(e.id || '')
+              const name = String(e.name || 'emoji')
+              return {
+                id,
+                name,
+                code: `(emj)${name}(emj)[${id}]`,
+                src: `https://img.kookapp.cn/emojis/${id}.png`,
+                gifSrc: `https://img.kookapp.cn/emojis/${id}.gif`,
+              }
+            })
+            return { guildId: target, items }
+          } catch (error) {
+            if (error instanceof KookError) fail(502, error.message)
+            throw error
+          }
+        },
+      }
     },
     // 在请求事务里只登记状态，提交后在后台读取，页面轮询 members()。
     fetchMembers(guildId = '') {
@@ -276,6 +375,7 @@ export function createKookBot({
     close() {
       closed = true
       timers.clearInterval(poll)
+      welcome?.close()
       gateway?.close()
       db.setOrderHook(null)
     },
@@ -287,7 +387,7 @@ export function createKookBot({
     poll = timers.setInterval(drain, POLL_MS)
     poll.unref?.()
     const onClick = createClickHandler({ db, api, reply, testCards, now, log })
-    gateway = createGateway({ token, fetch, WebSocket, onClick, onStatus: (s) => { state.gateway = s }, log, timers, debug: env.SHOP_KOOK_DEBUG === '1' })
+    gateway = createGateway({ token, fetch, WebSocket, onClick, onJoin: welcome?.onJoin, onStatus: (s) => { state.gateway = s }, log, timers, debug: env.SHOP_KOOK_DEBUG === '1' })
     bot.kick()
   }
   return bot
@@ -299,6 +399,13 @@ export function kookRoutes(db) {
   return {
     'GET /admin/kook/status': () => bot().status(),
     'POST /admin/kook/test': () => { bot().test(); return true },
+    'POST /admin/kook/welcome/test': (d, meta) => {
+      const target = String(d?.userId ?? '').trim() || String(meta?.me?.kookId || '')
+      bot().testWelcome(target)
+      return true
+    },
+    'POST /admin/kook/asset': (d) => bot().uploadAsset(d?.dataUrl),
+    'GET /admin/kook/emojis': (d) => bot().listEmojis(d?.guildId),
     'POST /admin/kook/retry': () => ({ count: bot().retry() }),
 
     // KOOK 成员同步：开始读取 → 轮询预览 → 应用所选。成员资料只在内存里。

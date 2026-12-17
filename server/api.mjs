@@ -143,6 +143,9 @@ export function createApi(db) {
           const target = path === '/admin/audit/unlock' ? result.target : targetId || result?.id || null
           db.audit(via ? via + ':' + label : label, target)
         }
+        if (result && typeof result === 'object' && typeof result.__async === 'function') {
+          return { after: result.__async, cookie: meta.cookie }
+        }
         return { data: result ?? null, cookie: meta.cookie }
       }, record)
     } catch (error) {

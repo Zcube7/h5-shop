@@ -28,6 +28,22 @@ export const DEFAULT_ORDER_TYPES = [
   { id: 't2', name: '类型2', ratio: 20 },
 ]
 
+export const DEFAULT_WELCOME_CONTENT = [
+  '(emj)8d196200(emj)[3076809726117191/3MQegCBtau00k00k]  **KOOK 260217 玩神电竞陪玩店** (emj)8d196200(emj)[3076809726117191/3MQegCBtau00k00k] ',
+  ' ',
+  '(emj)08818d03(emj)[3076809726117191/ZDaFXwlzFz00n00n]  **下单请点击** (emj)08818d03(emj)[3076809726117191/ZDaFXwlzFz00n00n]  [24h客服接待](https://kook.vip/dp991X)',
+  ' ',
+  '(emj)5f52828d(emj)[3076809726117191/BTYCEm1KMD00k00k]  **游戏价目表** (emj)5f52828d(emj)[3076809726117191/BTYCEm1KMD00k00k]  [游戏价目表](https://kook.vip/9Myt6z)',
+  ' ',
+  '**客服**                                   **在线时间**',
+  '(emj)8d96b3b7(emj)[3076809726117191/Obqje7HeNp00k00k] 饼子/豆子/呆呆子         (emj)e2fbd1bd(emj)[3076809726117191/0B31kVrmAF00k00k] 24H客服接待喵~',
+  '(emj)8d96b3b7(emj)[3076809726117191/Obqje7HeNp00k00k] 团子/丸子                     (emj)e2fbd1bd(emj)[3076809726117191/0B31kVrmAF00k00k] 随时刷新出没，可留言/售后喵~',
+  '',
+  '是小玩发送的该消息喵~有需要可以点击上方客服接待或者扫码添加客服企业微信进行点单喵~',
+].join('\n')
+
+export const DEFAULT_WELCOME_IMAGE = 'https://img.kookapp.cn/assets/2026-10/09/H2bZiZamGx0u00mo.png'
+
 export const DEFAULT_SETTINGS = {
   shopName: '玩神电竞',
   contact: '客服微信 xd-kefu（每天 10:00–02:00）',
@@ -39,7 +55,10 @@ export const DEFAULT_SETTINGS = {
   lowStock: 5,
   vipThresholds: DEFAULT_VIP_THRESHOLDS,
   orderTypes: DEFAULT_ORDER_TYPES,
-  kook: { enabled: false, csChannelId: '', boosterChannelId: '', mentionAll: true, guildId: '' }, // guildId：「KOOK 成员」页读取的服务器
+  kook: {
+    enabled: false, csChannelId: '', boosterChannelId: '', mentionAll: true, guildId: '', // guildId：「KOOK 成员」页读取的服务器
+    welcomeEnabled: false, welcomeGuildId: '', welcomeContent: DEFAULT_WELCOME_CONTENT, welcomeImage: DEFAULT_WELCOME_IMAGE,
+  },
 }
 
 /** 旧店铺没有 kook 字段，按默认值补齐。 */

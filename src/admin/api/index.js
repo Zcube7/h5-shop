@@ -181,6 +181,9 @@ export const assistedApi = {
 export const kookApi = {
   status: () => get('/kook/status'),
   test: () => post('/kook/test'),
+  testWelcome: (userId = '') => post('/kook/welcome/test', { userId }),
+  uploadAsset: (dataUrl) => post('/kook/asset', { dataUrl }),
+  emojis: (guildId = '') => get('/kook/emojis', guildId ? { guildId } : undefined, { silent: true }),
   retry: () => post('/kook/retry'),
   /** 成员同步：开始读取（guildId 可选）→ 轮询 members() → apply({ fetchedAt, bind, customers }) */
   fetchMembers: (guildId) => post('/kook/members/fetch', { guildId }),

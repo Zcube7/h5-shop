@@ -1,0 +1,181 @@
+// KOOK 新人进服欢迎私信：监听 joined_guild 事件，按 (guild_id, user_id) 持久化去重后发一次私信卡片。
+import { kookSettings } from '../src/mock/seed.js'
+import { welcomeCard } from './kook-cards.mjs'
+
+const STALE_MS = 10 * 60e3
+const MAX_429_RETRIES = 4
+const MAX_429_WAIT_MS = 120e3
+const BLOCKED_CODES = new Set([403, 40300])
+
+function isBlockedError(error) {
+  if (error?.name !== 'KookError') return false
+  if (error.status === 403 || BLOCKED_CODES.has(error.code)) return true
+  return /私信|拒收|拉黑|屏蔽/.test(error.message || '')
+}
+
+export function createWelcomeHandler({ db, call, now = Date.now, log = console, timers = globalThis, paceMs = 1000 }) {
+  const { sql } = db
+  const { setTimeout, clearTimeout } = timers
+  const state = { lastError: '', lastTest: null }
+  const pendingTimers = new Set()
+  let selfId = null
+  let closed = false
+  let lastSendAt = 0
+  let queue = Promise.resolve()
+
+  // 启动时收尾上一次异常退出或重启中断的 pending 记录，不自动重发，宁可漏发也不重复。
+  sql.prepare("UPDATE kook_welcomes SET status='failed',last_error='重启中断，不确定是否送达' WHERE status='pending'").run()
+
+  function sleep(ms) {
+    return new Promise((resolve) => {
+      if (closed) return resolve()
+      const handle = setTimeout(() => {
+        pendingTimers.delete(handle)
+        resolve()
+      }, ms)
+      pendingTimers.add(handle)
+    })
+  }
+
+  async function getSelfId() {
+    if (selfId !== null) return selfId
+    try {
+      const me = await call.get('/user/me')
+      if (me?.id != null) selfId = String(me.id)
+    } catch {
+      // 忽略拉取自身 ID 失败，避免影响正常用户接收欢迎私信。
+    }
+    return selfId
+  }
+
+  async function isBotUser(guildId, userId) {
+    try {
+      const user = await call.get('/user/view', { user_id: userId, guild_id: guildId })
+      return user?.bot === true
+    } catch {
+      return false
+    }
+  }
+
+  function finishRow(guildId, userId, status, attempts, lastError = null, sentAt = null) {
+    sql.prepare('UPDATE kook_welcomes SET status=?,attempts=?,sent_at=?,last_error=? WHERE guild_id=? AND user_id=?')
+      .run(status, attempts, sentAt, lastError, guildId, userId)
+  }
+
+  async function sendWithRateLimit(userId, content) {
+    let attempts = 0
+    while (true) {
+      if (closed) return { cancelled: true, attempts }
+      if (paceMs > 0 && lastSendAt > 0) {
+        const gap = paceMs - (now() - lastSendAt)
+        if (gap > 0) await sleep(gap)
+        if (closed) return { cancelled: true, attempts }
+      }
+      attempts += 1
+      lastSendAt = now()
+      try {
+        await call('/direct-message/create', { type: 10, target_id: userId, content })
+        return { cancelled: false, attempts }
+      } catch (error) {
+        if (error?.name === 'KookError' && error.retryAt != null && attempts <= MAX_429_RETRIES && !closed) {
+          const delay = Math.max(100, Math.min(error.retryAt - now(), MAX_429_WAIT_MS))
+          await sleep(delay)
+          continue
+        }
+        error.attempts = attempts
+        throw error
+      }
+    }
+  }
+
+  async function deliver(guildId, userId) {
+    if (closed) return
+    const botId = await getSelfId()
+    if (closed) return
+    if ((botId && userId === botId) || (await isBotUser(guildId, userId))) {
+      return finishRow(guildId, userId, 'skipped', 0, '跳过机器人账号')
+    }
+    if (closed) return
+    const k = kookSettings(db.load('settings'))
+    const content = welcomeCard({ content: k.welcomeContent, image: k.welcomeImage })
+    if (!content) return finishRow(guildId, userId, 'skipped', 0, '欢迎内容为空')
+
+    try {
+      const res = await sendWithRateLimit(userId, content)
+      if (res.cancelled) return
+      finishRow(guildId, userId, 'sent', res.attempts, null, now())
+    } catch (error) {
+      const attempts = error.attempts || 1
+      state.lastError = error.message
+      const status = isBlockedError(error) ? 'blocked' : 'failed'
+      finishRow(guildId, userId, status, attempts, error.message)
+      log.warn('KOOK 新人欢迎私信发送失败', status, error.message)
+    }
+  }
+
+  async function onJoin(event) {
+    if (closed) return
+    const eventId = String(event?.msg_id ?? '')
+    const guildId = String(event?.target_id ?? '')
+    const body = event?.extra?.body || {}
+    const userId = String(body.user_id ?? '')
+    const joinedAt = Number(body.joined_at)
+    if (!/^[\w-]{1,64}$/.test(eventId) || !/^\d{1,20}$/.test(guildId) || !/^\d{1,20}$/.test(userId)) return
+
+    const k = kookSettings(db.load('settings'))
+    if (!k.welcomeEnabled) return
+    // 必须明确匹配配置的欢迎服务器，不自动沿用成员同步的 guildId，避免本机误对正式服发私信。
+    if (!k.welcomeGuildId || guildId !== k.welcomeGuildId) return
+    if (Number.isFinite(joinedAt) && joinedAt > 0 && now() - joinedAt > STALE_MS) {
+      log.warn('忽略过期的 KOOK 新人进服事件（请检查本机时钟同步）', JSON.stringify({ guildId, userId, joinedAt, now: now() }))
+      return
+    }
+
+    // 同一服务器同一用户只占用一次发送名额，重启后或退服重进都不重复发送。
+    const claimed = db.transaction(() => sql.prepare(
+      "INSERT OR IGNORE INTO kook_welcomes(guild_id,user_id,event_id,status,created_at) VALUES(?,?,?,'pending',?)",
+    ).run(guildId, userId, eventId, now()).changes === 1)
+    if (!claimed) return
+
+    queue = queue.then(() => deliver(guildId, userId)).catch((error) => {
+      log.error('KOOK 欢迎队列异常', error.message)
+    })
+    await queue
+  }
+
+  async function sendTest(userId) {
+    const at = now()
+    try {
+      const k = kookSettings(db.load('settings'))
+      const content = welcomeCard({ content: k.welcomeContent, image: k.welcomeImage })
+      if (!content) throw new Error('请先填写欢迎文案或配图链接')
+      await call('/direct-message/create', { type: 10, target_id: userId, content })
+      state.lastTest = { at, ok: true, message: '已发送测试私信' }
+    } catch (error) {
+      state.lastTest = { at, ok: false, message: error.message }
+    }
+  }
+
+  function status() {
+    const k = kookSettings(db.load('settings'))
+    const counts = sql.prepare("SELECT sum(status='pending') AS pending, sum(status='sent') AS sent, sum(status='blocked') AS blocked, sum(status='failed') AS failed FROM kook_welcomes").get()
+    const last = sql.prepare("SELECT last_error FROM kook_welcomes WHERE status IN ('blocked','failed') AND last_error IS NOT NULL ORDER BY created_at DESC LIMIT 1").get()
+    return {
+      enabled: k.welcomeEnabled,
+      pending: Number(counts?.pending || 0),
+      sent: Number(counts?.sent || 0),
+      blocked: Number(counts?.blocked || 0),
+      failed: Number(counts?.failed || 0),
+      lastError: state.lastError || last?.last_error || '',
+      lastTest: state.lastTest,
+    }
+  }
+
+  function close() {
+    closed = true
+    for (const handle of pendingTimers) clearTimeout(handle)
+    pendingTimers.clear()
+  }
+
+  return { onJoin, sendTest, status, close }
+}
