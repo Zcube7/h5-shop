@@ -28,23 +28,34 @@ export function readPort(value) {
   return port
 }
 
+/** SHOP_ACCESS：留空或 on 时先输访问口令；off 时不用口令，直接用员工账号登录（仍只走 HTTPS）。 */
+export function readAccessMode(value) {
+  const v = String(value ?? '').trim().toLowerCase()
+  if (v === '' || v === 'on') return true
+  if (v === 'off') return false
+  throw new Error('SHOP_ACCESS 只能是 on 或 off')
+}
+
 // port、autoBackup 只给测试覆盖；正式启动一律读环境变量。
 export async function startServe({ root = dataDir(), env = process.env, kook, port, autoBackup = true } = {}) {
   const origin = readOrigin(env.SHOP_PUBLIC_ORIGIN)
   port ??= readPort(env.SHOP_PORT)
-  const access = readAccess(root)
-  if (!access) throw new Error('还没有访问口令，请先运行 npm run access:rotate')
-  const gate = createGate({ codeDigest: access.digest, key: access.key, expiresAt: null, copy: ACCESS_COPY, text: ACCESS_TEXT })
-  const app = await startServer({ root, port, autoBackup, gate, publicOrigin: () => origin, kook })
+  let gate = null
+  if (readAccessMode(env.SHOP_ACCESS)) {
+    const access = readAccess(root)
+    if (!access) throw new Error('还没有访问口令，请先运行 npm run access:rotate；不需要口令时设置 SHOP_ACCESS=off')
+    gate = createGate({ codeDigest: access.digest, key: access.key, expiresAt: null, copy: ACCESS_COPY, text: ACCESS_TEXT })
+  }
+  const app = await startServer({ root, port, autoBackup, gate, secure: true, publicOrigin: () => origin, kook })
   if (!app.db.load('staff').length) {
-    gate.close()
+    gate?.close()
     await app.close()
     throw new Error('店里还没有员工账号。线上不开放初次建店，请先恢复备份，或在本机用 npm run serve:local 建好管理员')
   }
   return {
-    ...app, publicOrigin: origin,
+    ...app, publicOrigin: origin, accessCode: !!gate,
     async close() {
-      gate.close()
+      gate?.close()
       await app.close()
     },
   }
@@ -53,6 +64,7 @@ export async function startServe({ root = dataDir(), env = process.env, kook, po
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   startServe().then(app => {
     console.log('线上服务已启动 ' + app.publicOrigin + '/admin.html（本机监听 ' + app.origin + '）\n数据 ' + app.db.root)
+    console.log(app.accessCode ? '访问口令：已开启' : '访问口令：已关闭，直接用员工账号登录')
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => app.close())
   }).catch(error => {
     console.error('启动失败', error.message)

@@ -10,7 +10,7 @@ import { ACCESS_FILE, readAccess, rotateAccess } from '../server/access.mjs'
 import { SCHEMA_VERSION } from '../server/database.mjs'
 import { startServer } from '../server/index.mjs'
 import { migratePeople } from '../server/people-v4.mjs'
-import { readOrigin, readPort, startServe } from '../server/serve.mjs'
+import { readAccessMode, readOrigin, readPort, startServe } from '../server/serve.mjs'
 import { legacyDatabase, sampleV3 } from './fixtures/legacy-db.js'
 import { localShop } from './local-helpers.js'
 
@@ -135,6 +135,36 @@ describe('线上入口', () => {
     expect((await send('/admin.html', { body: new URLSearchParams({ code }).toString() })).status).toBe(403)
     const renewed = await enter(next)
     expect((await send('/api/admin/me', { cookie: renewed + '; ' + session })).json().data.username).toBe('owner')
+  })
+})
+
+describe('不用访问口令（SHOP_ACCESS=off）', () => {
+  it('直接用员工账号登录，但仍只接受转发来的 HTTPS 请求，初次建店照样关闭', async () => {
+    expect(readAccessMode('')).toBe(true)
+    expect(readAccessMode('ON')).toBe(true)
+    expect(readAccessMode('off')).toBe(false)
+    expect(() => readAccessMode('no')).toThrow(/SHOP_ACCESS/)
+    const password = await seedOwner()
+    // 没有生成过口令文件也能启动。
+    app = await startServe({ root, env: { ...env, SHOP_ACCESS: 'off' }, port: 0, autoBackup: false, kook: { env: {} } })
+    expect(app.accessCode).toBe(false)
+
+    const page = await send('/admin.html')
+    expect(page.status).toBe(200)
+    expect(page.text).not.toContain('访问口令')
+    expect(page.headers['x-robots-tag']).toContain('noindex')
+    expect((await send('/api/admin/me')).json().code).toBe(401)
+    expect((await send('/api/admin/setup', { body: {} })).json()).toMatchObject({ code: 403, message: '此功能仅限本机使用' })
+    expect((await send('/api/admin/me', { headers: { host: 'evil.test' } })).json().code).toBe(403)
+    expect((await send('/api/admin/me', { headers: { 'x-forwarded-proto': 'http' } })).json().code).toBe(403)
+    expect((await send('/api/admin/login', { body: { username: 'owner', password }, headers: { origin: 'https://evil.test' } })).json().code).toBe(403)
+
+    const login = await send('/api/admin/login', { body: { username: 'owner', password }, headers: { 'idempotency-key': randomUUID() } })
+    expect(login.json().code).toBe(0)
+    const [pair, ...flags] = login.headers['set-cookie'][0].split(/;\s*/)
+    expect(pair).toMatch(/^__Host-shop_staff=/)
+    expect(flags).toEqual(expect.arrayContaining(['Path=/', 'Secure', 'HttpOnly']))
+    expect((await send('/api/admin/me', { cookie: pair })).json().data.username).toBe('owner')
   })
 })
 

@@ -90,6 +90,8 @@
    Environment=SHOP_PUBLIC_ORIGIN=https://admin.example.cn
    Environment=SHOP_DATA_DIR=/var/lib/h5shop
    Environment=SHOP_PORT=4199
+   # 不用访问口令、直接用员工账号登录时加上这一行（香港服务器 2026-12-17 起是这样）
+   Environment=SHOP_ACCESS=off
    ExecStart=/usr/bin/node --no-warnings server/serve.mjs
    Restart=always
    RestartSec=5

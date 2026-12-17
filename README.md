@@ -183,7 +183,7 @@ npm run start:local
 | `npm run serve:local` | 启动本机服务，使用现有 `dist-local/` 和同源 `/api/` |
 | `npm run trial` | 构建共享前端，启动 4198 内测服务及临时邀请隧道 |
 | `npm run serve:trial` | 复用已有 `dist-local/` 启动内测服务及临时邀请隧道 |
-| `npm run serve:public` | 线上入口：读 `SHOP_PUBLIC_ORIGIN`、`SHOP_PORT`（默认 4199）、`SHOP_DATA_DIR`，只监听本机，由隧道或 Caddy 转发 HTTPS，先验证访问口令 |
+| `npm run serve:public` | 线上入口：读 `SHOP_PUBLIC_ORIGIN`、`SHOP_PORT`（默认 4199）、`SHOP_DATA_DIR`，只监听本机，由隧道或 Caddy 转发 HTTPS。默认先输访问口令再登录，设置 `SHOP_ACCESS=off` 可去掉访问口令、直接用员工账号登录 |
 | `npm run dev` | 启动浏览器本地演示，端口 4194 |
 | `npm run dev:shared` | 启动本机多浏览器联调演示，端口 4196 |
 | `npm test` | 运行 Vitest 测试 |

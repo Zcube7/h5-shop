@@ -91,8 +91,10 @@ async function page(req, res, pathname, closed = false) {
 }
 
 // 本机和隧道使用不同的监听端口。每一端只认自己的固定来源，转发头不能提升访问权限。
-export function shopHandler(api, getOrigin, { gate, panel } = {}) {
-  const prefix = gate ? '__Host-' : panel ? 'trial_' : ''
+// secure：线上 HTTPS 模式（隧道或 Caddy 转发）。gate 是可选的访问口令，开着时也一定是 HTTPS 模式。
+export function shopHandler(api, getOrigin, { gate, panel, secure = false } = {}) {
+  const https = !!(gate || secure)
+  const prefix = https ? '__Host-' : panel ? 'trial_' : ''
   return async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -103,16 +105,23 @@ export function shopHandler(api, getOrigin, { gate, panel } = {}) {
       if (!['GET', 'POST', 'HEAD'].includes(req.method)) throw new ApiError(405, '不支持的请求方式')
       const site = req.headers['sec-fetch-site']
       const entry = req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && !req.url.startsWith('/api/')
-      if (!origin || (gate ? 'https://' : 'http://') + req.headers.host !== origin
-        || (gate && req.headers['x-forwarded-proto'] !== 'https')
+      if (!origin || (https ? 'https://' : 'http://') + req.headers.host !== origin
+        || (https && req.headers['x-forwarded-proto'] !== 'https')
         || (!entry && site && !['same-origin', 'none'].includes(site))
         || ((req.headers.origin || req.method === 'POST') && req.headers.origin !== origin)) {
-        throw new ApiError(403, gate ? '请从网站的 HTTPS 地址访问' : '请从本机商城或管理后台访问')
+        throw new ApiError(403, https ? '请从网站的 HTTPS 地址访问' : '请从本机商城或管理后台访问')
       }
       const url = new URL(req.url, origin)
       if (url.origin !== origin) throw new ApiError(403, '无效地址')
       if (panel && url.pathname.startsWith('/_trial')) return await panel(req, res, url)
       if (gate && !await gate.authorize(req, res, url)) return
+      if (https && !gate) {
+        // 不用访问口令时，同样关掉内测控制页和初次建店，并且不让搜索引擎收录。
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive')
+        if (url.pathname.startsWith('/_trial') || (url.pathname === '/api/admin/setup' && req.method !== 'GET')) {
+          throw new ApiError(403, '此功能仅限本机使用')
+        }
+      }
       if (!url.pathname.startsWith('/api/')) {
         if (req.method === 'POST') throw new ApiError(405, '请求方式错误')
         return await page(req, res, url.pathname, api.shopOpen?.() === false)
@@ -125,7 +134,7 @@ export function shopHandler(api, getOrigin, { gate, panel } = {}) {
         return res.end(result.file.data)
       }
       if (result.cookie) {
-        const cookie = gate ? result.cookie.replace('Path=/api;', 'Path=/; Secure;') : result.cookie
+        const cookie = https ? result.cookie.replace('Path=/api;', 'Path=/; Secure;') : result.cookie
         res.setHeader('Set-Cookie', prefix + cookie)
       }
       const data = result.after ? await result.after() : result.data
@@ -141,8 +150,8 @@ export function shopHandler(api, getOrigin, { gate, panel } = {}) {
 }
 
 // publicOrigin：外部能打开的地址（内测隧道或线上域名），KOOK 卡片用它生成链接。本机版没有，卡片不带链接。
-// gate：线上模式。监听地址仍是本机回环，只接受转发来的 HTTPS 请求，并先验证访问口令。
-export async function startServer({ root = dataDir(), port = 4197, autoBackup = true, panel, publicOrigin, gate, kook = {} } = {}) {
+// secure：线上模式。监听地址仍是本机回环，只接受转发来的 HTTPS 请求；gate 是可选的访问口令。
+export async function startServer({ root = dataDir(), port = 4197, autoBackup = true, panel, publicOrigin, gate, secure = false, kook = {} } = {}) {
   const unlock = acquireLock(root)
   let db, stopBackup, origin
   try {
@@ -150,7 +159,7 @@ export async function startServer({ root = dataDir(), port = 4197, autoBackup = 
     db = openDatabase(root)
     const api = createApi(db)
     db.kook = createKookBot({ db, api, publicOrigin, ...kook })
-    const server = createServer(gate ? shopHandler(api, publicOrigin, { gate }) : shopHandler(api, () => origin, { panel }))
+    const server = createServer(gate || secure ? shopHandler(api, publicOrigin, { gate, secure: true }) : shopHandler(api, () => origin, { panel }))
     if (autoBackup) stopBackup = scheduleBackups(db)
     await new Promise((ok, fail) => {
       server.once('error', fail)
