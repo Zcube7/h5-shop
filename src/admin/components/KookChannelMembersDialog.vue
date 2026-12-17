@@ -21,6 +21,9 @@ const visible = computed({
 })
 
 const loading = ref(false)
+// 操作后的静默刷新：不盖遮罩，只让被操作那一行的按钮和「刷新成员」按钮转圈。
+const syncing = ref(false)
+let loadSeq = 0
 const actingUserId = ref('')
 const savingStaffId = ref('')
 const activeTab = ref('members')
@@ -93,20 +96,27 @@ function memberLabel(m) {
   return `${m.nickname}（${tag}）`
 }
 
-async function load(refresh = false) {
+async function load(refresh = false, { quiet = false } = {}) {
   if (!props.channelId) return
-  loading.value = true
-  loadError.value = ''
+  // 连续操作时只采用最后一次请求的结果，避免旧结果覆盖新结果。
+  const seq = ++loadSeq
+  const busy = quiet && data.value ? syncing : loading
+  busy.value = true
+  if (busy === loading) loadError.value = ''
   try {
     const res = await kookApi.channelMembers(props.channelId, props.kind, refresh)
+    if (seq !== loadSeq) return
     data.value = res
+    loadError.value = ''
     if (res?.channel?.id && res?.channel?.name) {
       emit('updated', { id: res.channel.id, name: res.channel.name, isPrivate: res.channel.isPrivate })
     }
   } catch (err) {
-    loadError.value = err?.message || '读取频道成员失败'
+    if (seq !== loadSeq) return
+    if (busy === syncing) ElMessage.warning('成员列表刷新失败，可点「刷新成员」重试')
+    else loadError.value = err?.message || '读取频道成员失败'
   } finally {
-    loading.value = false
+    busy.value = false
   }
 }
 
@@ -138,7 +148,7 @@ async function changeUserPermission(userId, action, { confirmTitle = '', confirm
     await kookApi.updateChannelUser({ channelId: props.channelId, userId, action })
     if (action === 'allow' && addUserId.value === userId) addUserId.value = ''
     ElMessage.success(successText || '频道成员权限已更新')
-    await load(false)
+    await load(false, { quiet: true })
   } catch {
     // 请求层已提示错误
   } finally {
@@ -158,7 +168,7 @@ async function onBindStaff(row, val) {
     await staffApi.setKook(row.id, next)
     ElMessage.success(next ? `已为「${row.name}」绑定 KOOK 账号` : `已解除「${row.name}」的 KOOK 绑定`)
     admin.changed()
-    await load(false)
+    await load(false, { quiet: true })
   } catch {
     // 请求层已提示错误
   } finally {
@@ -184,7 +194,7 @@ async function onBindStaff(row, val) {
         </span>
         <span v-if="data?.channel?.guildName" class="muted small">服务器：{{ data.channel.guildName }}</span>
       </div>
-      <el-button size="small" :icon="Refresh" :loading="loading" @click="load(true)">刷新成员</el-button>
+      <el-button size="small" :icon="Refresh" :loading="loading || syncing" @click="load(true)">刷新成员</el-button>
     </div>
 
     <div v-if="loadError" class="error-box">{{ loadError }}</div>

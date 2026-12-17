@@ -7,9 +7,15 @@ export const PERM_VIEW_CHANNEL = 1 << 11
 export const PERM_SEND_MESSAGE = 1 << 12
 export const PERM_DEFAULT_ACCESS = PERM_VIEW_CHANNEL | PERM_SEND_MESSAGE
 
-const GUILD_CACHE_TTL = 2 * 60e3
+// 服务器成员名单（玩神电竞约 900 人）要翻很多页，是频道成员对话框里最慢的一步：
+// 10 分钟内直接用缓存；过期后先用旧名单，同时在后台重新拉取；超过 1 小时的旧名单不再使用，等拉完再返回。
+const GUILD_CACHE_TTL = 10 * 60e3
+const GUILD_STALE_LIMIT = 60 * 60e3
 const MAX_CACHED_GUILDS = 5
-const MAX_USER_PAGES = 40
+// 每页 100 人（KOOK 上限），第一页拿到总页数后最多 3 页同时拉，避免触发 KOOK 限流。
+const USER_PAGE_SIZE = 100
+const USER_PAGE_CONCURRENCY = 3
+const MAX_USER_PAGES = 20
 const MAX_CHANNEL_PAGES = 5
 
 const STAFF_ROLES_BY_KIND = {
@@ -302,34 +308,66 @@ export function computeChannelMembers({
   }
 }
 
-/** 读取指定频道详情、权限覆盖、服务器成员并计算频道成员与员工绑定状态。 */
-export async function loadChannelMembers(call, { channelId, kind = '', staff = [], cache = new Map(), refresh = false, now = Date.now }) {
-  const view = await call.get('/channel/view', { target_id: channelId })
-  const guildId = String(view?.guild_id || '')
-  if (!guildId) fail(404, '未找到该 KOOK 频道')
-
-  let perm = null
-  try {
-    perm = await call.get('/channel-role/index', { channel_id: channelId })
-  } catch {
-    perm = null
-  }
-
-  let entry = !refresh ? cache.get(guildId) : null
-  if (!entry || now() > entry.expiresAt) {
-    const guildView = await call.get('/guild/view', { guild_id: guildId })
-    const rawMembers = []
-    for (let page = 1; page <= MAX_USER_PAGES; page++) {
-      const data = await call.get('/guild/user-list', { guild_id: guildId, page, page_size: 50 })
-      rawMembers.push(...(data?.items || []))
-      if (page >= (data?.meta?.page_total || 1)) break
+/** 拉取服务器资料和全部成员：资料和成员第一页同时请求，其余页按 USER_PAGE_CONCURRENCY 并发。 */
+export async function fetchGuildMembers(call, guildId) {
+  const [guildView, first] = await Promise.all([
+    call.get('/guild/view', { guild_id: guildId }),
+    call.get('/guild/user-list', { guild_id: guildId, page: 1, page_size: USER_PAGE_SIZE }),
+  ])
+  const total = Math.min(Math.max(1, Number(first?.meta?.page_total) || 1), MAX_USER_PAGES)
+  const pages = [first]
+  let next = 2
+  const worker = async () => {
+    while (next <= total) {
+      const page = next++
+      pages[page - 1] = await call.get('/guild/user-list', { guild_id: guildId, page, page_size: USER_PAGE_SIZE })
     }
-    entry = { guildView, rawMembers, expiresAt: now() + GUILD_CACHE_TTL }
+  }
+  await Promise.all(Array.from({ length: Math.min(USER_PAGE_CONCURRENCY, total - 1) }, worker))
+  // 翻页期间有人进出服务器时，同一人可能出现在相邻两页，按 ID 去重。
+  const byId = new Map()
+  for (const data of pages) for (const m of data?.items || []) byId.set(String(m.id), m)
+  return { guildView, rawMembers: [...byId.values()] }
+}
+
+// 同一服务器同时只拉一次，其他请求等同一个结果。按缓存对象分开记录，测试之间互不影响。
+const inflightByCache = new WeakMap()
+
+function refreshGuild(call, cache, guildId, now) {
+  let inflight = inflightByCache.get(cache)
+  if (!inflight) inflightByCache.set(cache, inflight = new Map())
+  if (inflight.has(guildId)) return inflight.get(guildId)
+  const task = fetchGuildMembers(call, guildId).then((fresh) => {
+    const entry = { ...fresh, fetchedAt: now() }
+    cache.delete(guildId)
     if (cache.size >= MAX_CACHED_GUILDS) {
       const oldestKey = cache.keys().next().value
       if (oldestKey !== undefined) cache.delete(oldestKey)
     }
     cache.set(guildId, entry)
+    return entry
+  }).finally(() => inflight.delete(guildId))
+  inflight.set(guildId, task)
+  return task
+}
+
+/** 读取指定频道详情、权限覆盖、服务器成员并计算频道成员与员工绑定状态。 */
+export async function loadChannelMembers(call, { channelId, kind = '', staff = [], cache = new Map(), refresh = false, now = Date.now }) {
+  // 频道资料和频道权限互不依赖，同时请求。读不到权限时退回频道资料里自带的权限覆盖。
+  const [view, perm] = await Promise.all([
+    call.get('/channel/view', { target_id: channelId }),
+    call.get('/channel-role/index', { channel_id: channelId }).catch(() => null),
+  ])
+  const guildId = String(view?.guild_id || '')
+  if (!guildId) fail(404, '未找到该 KOOK 频道')
+
+  let entry = refresh ? null : cache.get(guildId)
+  const age = entry ? now() - entry.fetchedAt : Infinity
+  if (!entry || age > GUILD_STALE_LIMIT) {
+    entry = await refreshGuild(call, cache, guildId, now)
+  } else if (age > GUILD_CACHE_TTL) {
+    // 先用旧名单返回，后台更新；后台失败就等下次再试，不影响这次结果。
+    refreshGuild(call, cache, guildId, now).catch(() => {})
   }
 
   return computeChannelMembers({

@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { labelOf } from '../server/audit-labels.mjs'
 import {
   computeChannelMembers,
+  fetchGuildMembers,
+  loadChannelMembers,
   PERM_ADMIN,
   PERM_DEFAULT_ACCESS,
   PERM_VIEW_CHANNEL,
@@ -355,7 +357,7 @@ describe('KOOK 频道名称与人员管理接口', () => {
     expect(cleared.kook.csChannelName).toBe('')
     expect(cleared.kook.boosterChannelName).toBe('kook-打手测试')
 
-    // 3. 查询打手频道成员：第一次走 KOOK 接口，第二次命中 2 分钟缓存，refresh=1 强制重新拉取
+    // 3. 查询打手频道成员：第一次走 KOOK 接口，第二次命中 10 分钟缓存，refresh=1 强制重新拉取
     const m1 = await admin.get('/admin/kook/channel/members', { channelId: BOOSTER_CH, kind: 'booster' })
     expect(m1.channel).toMatchObject({ id: BOOSTER_CH, name: 'kook-打手测试', isPrivate: true })
     expect(m1.channelMembers.map((m) => [m.id, m.source])).toEqual([['305', 'user'], ['301', 'owner']])
@@ -420,4 +422,108 @@ describe('KOOK 频道名称与人员管理接口', () => {
       })).code).toBe(code)
     }
   }, 30000)
+})
+
+// 假 KOOK：按页返回成员，记录每个请求和同时在途的请求数。delay 模拟网络耗时。
+function fakeGuild({ members = 250, delay = 5 } = {}) {
+  const log = []
+  let active = 0
+  let peak = 0
+  let total = members
+  const get = async (path, q = {}) => {
+    log.push([path, q.page ?? null, q.page_size ?? null])
+    active += 1
+    peak = Math.max(peak, active)
+    await new Promise((r) => setTimeout(r, delay))
+    active -= 1
+    if (path === '/channel/view') return { id: q.target_id, name: '派单测试-打手', guild_id: 'g1', permission_overwrites: [] }
+    if (path === '/channel-role/index') return { permission_overwrites: [], permission_users: [] }
+    if (path === '/guild/view') return { id: 'g1', name: '测试服', user_id: 'u1', roles: [] }
+    if (path === '/guild/user-list') {
+      const size = Number(q.page_size)
+      const page = Number(q.page)
+      const items = Array.from({ length: total }, (_, i) => ({ id: String(i + 1), username: 'u' + (i + 1), nickname: '成员' + (i + 1), identify_num: '0001', roles: [] }))
+        .slice((page - 1) * size, page * size)
+      return { meta: { page, page_total: Math.ceil(total / size) }, items }
+    }
+    throw new Error('未模拟的接口 ' + path)
+  }
+  return { call: { get }, log, peak: () => peak, setMembers: (n) => { total = n } }
+}
+
+describe('服务器成员名单的拉取和缓存', () => {
+  it('每页 100 人，资料和第一页同时请求，其余页最多 3 页并发，并按 ID 去重', async () => {
+    const kook = fakeGuild({ members: 885 })
+    const { guildView, rawMembers } = await fetchGuildMembers(kook.call, 'g1')
+    expect(guildView.name).toBe('测试服')
+    expect(rawMembers).toHaveLength(885)
+    expect(new Set(rawMembers.map((m) => m.id)).size).toBe(885)
+    const pages = kook.log.filter(([p]) => p === '/guild/user-list')
+    expect(pages).toHaveLength(9)
+    expect(pages.every(([, , size]) => size === 100)).toBe(true)
+    expect(kook.peak()).toBeLessThanOrEqual(3)
+    expect(kook.peak()).toBeGreaterThan(1)
+  })
+
+  it('只有一页时不再翻页', async () => {
+    const kook = fakeGuild({ members: 40 })
+    const { rawMembers } = await fetchGuildMembers(kook.call, 'g1')
+    expect(rawMembers).toHaveLength(40)
+    expect(kook.log.filter(([p]) => p === '/guild/user-list')).toHaveLength(1)
+  })
+
+  it('10 分钟内用缓存；过期后先返回旧名单并在后台更新；超过 1 小时的旧名单等拉完再返回', async () => {
+    const kook = fakeGuild({ members: 120 })
+    const cache = new Map()
+    let clock = 1_000_000
+    const now = () => clock
+    const load = (refresh = false) => loadChannelMembers(kook.call, { channelId: 'c1', cache, now, refresh })
+    const userLists = () => kook.log.filter(([p]) => p === '/guild/user-list').length
+
+    await load()
+    expect(userLists()).toBe(2)
+    expect(cache.get('g1').rawMembers).toHaveLength(120)
+
+    clock += 9 * 60e3
+    await load()
+    expect(userLists()).toBe(2)
+
+    // 过期：这次仍用旧名单（120 人），后台更新成 130 人。
+    kook.setMembers(130)
+    clock += 2 * 60e3
+    await load()
+    expect(cache.get('g1').rawMembers).toHaveLength(120) // 这次没有等后台拉取
+    await vi.waitFor(() => expect(cache.get('g1').rawMembers).toHaveLength(130))
+    expect(userLists()).toBe(4)
+
+    // 超过 1 小时：等新名单拉完再返回。
+    kook.setMembers(140)
+    clock += 61 * 60e3
+    await load()
+    expect(cache.get('g1').rawMembers).toHaveLength(140)
+
+    // 手动刷新：总是重新拉取。
+    kook.setMembers(150)
+    await load(true)
+    expect(cache.get('g1').rawMembers).toHaveLength(150)
+  })
+
+  it('同时打开多个频道时同一服务器只拉一次名单', async () => {
+    const kook = fakeGuild({ members: 120 })
+    const cache = new Map()
+    await Promise.all([
+      loadChannelMembers(kook.call, { channelId: 'c1', cache }),
+      loadChannelMembers(kook.call, { channelId: 'c2', cache }),
+    ])
+    expect(kook.log.filter(([p]) => p === '/guild/view')).toHaveLength(1)
+    expect(kook.log.filter(([p]) => p === '/guild/user-list')).toHaveLength(2)
+  })
+
+  it('频道资料和频道权限同时请求，读不到权限时退回频道资料里的权限', async () => {
+    const kook = fakeGuild({ members: 10, delay: 20 })
+    const get = kook.call.get
+    kook.call.get = (path, q) => path === '/channel-role/index' ? Promise.reject(new Error('无权限')) : get(path, q)
+    const res = await loadChannelMembers(kook.call, { channelId: 'c1', cache: new Map() })
+    expect(res.channel).toMatchObject({ id: 'c1', name: '派单测试-打手', guildId: 'g1' })
+  })
 })
