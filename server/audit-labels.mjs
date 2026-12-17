@@ -74,7 +74,7 @@ export const actionLabels = {
   'POST /admin/kook/test': '发送 KOOK 测试卡片',
   'POST /admin/kook/retry': '重试 KOOK 未发出的消息',
   'POST /admin/kook/members/fetch': '读取 KOOK 服务器成员',
-  'POST /admin/kook/members/apply': '同步 KOOK 成员（绑定员工、更新名册）',
+  'POST /admin/kook/members/apply': '同步 KOOK 成员（绑定或新建员工、更新名册）',
   'POST /admin/goods/save': '保存商品',
   'POST /admin/goods/sort': '调整商品排序',
   'POST /admin/goods/status': '商品上架或下架',

@@ -2,8 +2,8 @@
 // 归类沿用导入名单的标签规则（server/kook-import.mjs）；成员列表只在内存里，不写数据库和日志。
 import { BOOSTER_RANKS, ROLE_TEXT } from '../src/constants/staff.js'
 import { nextCustomerId, syncVipFloors } from '../src/mock/customers.js'
-import { fail } from '../src/mock/util.js'
-import { classify, staffName } from './kook-import.mjs'
+import { fail, textLen } from '../src/mock/util.js'
+import { classify, NAME_LIMIT, newStaffRecord, staffName } from './kook-import.mjs'
 
 const rankScore = (rank) => BOOSTER_RANKS.length - BOOSTER_RANKS.indexOf(rank)
 // 一人多个角色时取优先级最高的：客服 > 打手（等级高的优先）> 顾客（等级高的优先）> 无法识别
@@ -45,8 +45,8 @@ export function normalizeMembers(items, roleNames) {
   })
 }
 
-const memberView = ({ id, nickname, username, identifyNum, kind, rank, vipFloor, tag }) =>
-  ({ id, nickname, username, identifyNum, kind, rank: rank || '', vipFloor: vipFloor ?? null, tag })
+const memberView = ({ id, nickname, username, identifyNum, kind, rank, vipFloor, tag, customer }) =>
+  ({ id, nickname, username, identifyNum, kind, rank: rank || '', vipFloor: vipFloor ?? null, tag, customerTag: customer?.tag || '' })
 
 /**
  * 生成预览：员工绑定建议、名册变更、只列不改的人。members 为 normalizeMembers 的结果。
@@ -78,10 +78,23 @@ export function memberPlan(members, staff, customers) {
   for (const r of rows) {
     if (r.status === 'auto' && autoCount.get(r.candidates[0].id) > 1) Object.assign(r, { status: 'choose', conflict: true })
   }
+  // KOOK 上是员工、系统里没有的：按「角色 + 去前缀姓名」建议新建员工，同名的多个账号合成一条、由管理员挑。
   const proposed = new Set(rows.flatMap((r) => r.candidates.map((c) => c.id)))
-  const unmatchedStaff = members
-    .filter((m) => (m.kind === 'cs' || m.kind === 'booster') && !boundTo.has(m.id) && !proposed.has(m.id))
-    .map(memberView)
+  const groups = new Map()
+  for (const m of members) {
+    if ((m.kind !== 'cs' && m.kind !== 'booster') || boundTo.has(m.id) || proposed.has(m.id)) continue
+    const name = staffName(m.nickname)
+    const key = m.kind + ':' + name
+    if (!groups.has(key)) groups.set(key, { key, name, role: m.kind, roleText: ROLE_TEXT[m.kind], candidates: [] })
+    groups.get(key).candidates.push(memberView(m))
+  }
+  const newStaff = [...groups.values()].map((g) => {
+    let problem = ''
+    if (!g.name) problem = '去掉前缀后姓名为空'
+    else if (textLen(g.name) > NAME_LIMIT[g.role]) problem = `${g.roleText}姓名最多 ${NAME_LIMIT[g.role]} 个字`
+    else if (staff.some((st) => st.role === g.role && st.name === g.name)) problem = `系统里已有${g.roleText}「${g.name}」`
+    return { ...g, status: g.candidates.length === 1 ? 'auto' : 'choose', problem }
+  })
 
   // 名册：先按 KOOK ID 找，再按昵称找还没记 ID 的。员工同时有顾客角色的也算（等级取顾客角色）；
   // 但只带「板板」的员工不新增进名册，名册里已有的照常更新。
@@ -126,15 +139,20 @@ export function memberPlan(members, staff, customers) {
     customerRoles: members.filter((m) => m.customer).length,
     unknown: unknown.length,
   }
-  return { counts, staff: rows, unmatchedStaff, unknown, customers: { create, update, same }, rosterAway }
+  return { counts, staff: rows, newStaff, unknown, customers: { create, update, same }, rosterAway }
+}
+
+const day = (t) => {
+  const d = new Date(t)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 /**
- * 应用管理员勾选的项。bind：[{ staffId, kookId }]；customers：成员 ID 列表（名册新增或更新）。
- * 逐项按当前预览校验，在调用方的事务里写入，返回写入数量。
+ * 应用管理员勾选的项。bind：[{ staffId, kookId }] 绑定已有员工；create：[{ key, kookId }] 新建员工并绑定；
+ * customers：成员 ID 列表（名册新增或更新）。逐项按当前预览校验，在调用方的事务里写入，返回写入数量。
  */
-export function applyMemberSync(db, plan, { bind = [], customers = [] }, now = Date.now()) {
-  if (!Array.isArray(bind) || !Array.isArray(customers)) fail(400, '同步内容格式错误')
+export function applyMemberSync(db, plan, { bind = [], create = [], customers = [] }, now = Date.now()) {
+  if (!Array.isArray(bind) || !Array.isArray(create) || !Array.isArray(customers)) fail(400, '同步内容格式错误')
   const staff = db.load('staff')
   const used = new Set()
   for (const { staffId, kookId } of bind) {
@@ -146,7 +164,22 @@ export function applyMemberSync(db, plan, { bind = [], customers = [] }, now = D
     used.add(kookId)
     staff.find((s) => s.id === staffId).kookId = kookId
   }
-  if (bind.length) db.save('staff', staff)
+  const games = db.load('categories').map((c) => c.id)
+  const made = new Set()
+  for (const { key, kookId } of create) {
+    const g = plan.newStaff.find((x) => x.key === key)
+    if (!g || made.has(key)) fail(409, '新建员工的建议已变化，请重新读取成员')
+    if (g.problem) fail(409, g.problem)
+    const m = g.candidates.find((c) => c.id === kookId)
+    if (!m) fail(409, `「${g.name}」的 KOOK 账号不在候选里，请重新读取成员`)
+    if (staff.some((s) => s.kookId === kookId) || used.has(kookId)) fail(409, `同一个 KOOK 账号不能绑定两名员工（${g.name}）`)
+    if (staff.some((s) => s.role === g.role && s.name === g.name)) fail(409, `系统里已有${g.roleText}「${g.name}」`)
+    made.add(key)
+    used.add(kookId)
+    const note = `KOOK 原昵称：${m.nickname}；KOOK 身份：${m.tag}（KOOK 成员同步 ${day(now)}）`
+    staff.push(newStaffRecord(staff, { name: g.name, role: g.role, rank: m.rank, note: Array.from(note).slice(0, 200).join(''), games, kookId, now }))
+  }
+  if (bind.length || create.length) db.save('staff', staff)
 
   const list = db.load('customers')
   let created = 0
@@ -172,5 +205,5 @@ export function applyMemberSync(db, plan, { bind = [], customers = [] }, now = D
     db.save('customers', list)
     syncVipFloors({ load: db.load, save: db.save }, list)
   }
-  return { bound: bind.length, created, updated }
+  return { bound: bind.length, staffCreated: create.length, created, updated }
 }

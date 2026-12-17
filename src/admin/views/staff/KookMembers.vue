@@ -4,6 +4,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
+import { BOOSTER_RANKS } from '@/constants/staff'
 import { VIP_NAMES } from '@/constants/vip'
 import { kookApi } from '../../api'
 import RankTag from '../../components/RankTag.vue'
@@ -18,6 +19,8 @@ const applying = ref(false)
 const pick = reactive({}) // staffId → 选中的 KOOK 成员 ID
 const bindOn = reactive({}) // staffId → 是否勾选
 const customerOn = reactive({}) // 成员 ID → 是否勾选
+const newPick = reactive({}) // 新建员工 key → 选中的 KOOK 成员 ID
+const newOn = reactive({}) // 新建员工 key → 是否勾选
 
 const STATUS = {
   auto: { text: '自动匹配', tone: 'good' },
@@ -37,6 +40,14 @@ const customerRows = computed(() => [
   ...(plan.value?.customers.create || []).map((c) => ({ ...c, action: 'create' })),
   ...(plan.value?.customers.update || []).map((c) => ({ ...c, action: 'update' })),
 ])
+// 新建员工：可建的在前；客服在前，打手按等级排
+const newOrder = (g) => (g.problem ? 1000 : 0) + (g.role === 'cs' ? 0 : 1 + BOOSTER_RANKS.indexOf(g.candidates[0].rank))
+const newRows = computed(() => [...(plan.value?.newStaff || [])].sort((a, b) => newOrder(a) - newOrder(b)))
+const picked = (g) => g.candidates.find((c) => c.id === newPick[g.key]) || g.candidates[0]
+const newCount = computed(() => newRows.value.filter((g) => newOn[g.key] && newPick[g.key] && !g.problem).length)
+function selectNew(on) {
+  for (const g of newRows.value) newOn[g.key] = on && !g.problem && !!newPick[g.key]
+}
 const bindCount = computed(() => staffRows.value.filter((r) => bindOn[r.staffId] && pick[r.staffId]).length)
 function selectCustomers(mode) {
   for (const c of customerRows.value) customerOn[c.id] = !c.problem && (mode === 'all' || (mode === 'vip' && c.vipFloor > 0))
@@ -58,6 +69,12 @@ function resetSelection() {
   for (const k of Object.keys(pick)) delete pick[k]
   for (const k of Object.keys(bindOn)) delete bindOn[k]
   for (const k of Object.keys(customerOn)) delete customerOn[k]
+  for (const k of Object.keys(newPick)) delete newPick[k]
+  for (const k of Object.keys(newOn)) delete newOn[k]
+  for (const g of plan.value?.newStaff || []) {
+    newPick[g.key] = g.status === 'auto' && !g.problem ? g.candidates[0].id : ''
+    newOn[g.key] = !!newPick[g.key]
+  }
   for (const r of plan.value?.staff || []) {
     pick[r.staffId] = r.status === 'auto' ? r.candidates[0].id : ''
     bindOn[r.staffId] = r.status === 'auto'
@@ -101,17 +118,19 @@ onBeforeUnmount(() => window.clearTimeout(timer))
 
 async function apply() {
   const bind = staffRows.value.filter((r) => bindOn[r.staffId] && pick[r.staffId]).map((r) => ({ staffId: r.staffId, kookId: pick[r.staffId] }))
+  const create = newRows.value.filter((g) => newOn[g.key] && newPick[g.key] && !g.problem).map((g) => ({ key: g.key, kookId: newPick[g.key] }))
   const customers = customerRows.value.filter((c) => customerOn[c.id] && !c.problem).map((c) => c.id)
-  if (!bind.length && !customers.length) return ElMessage.info('还没有勾选要应用的项')
+  if (!bind.length && !create.length && !customers.length) return ElMessage.info('还没有勾选要应用的项')
   const ok = await ElMessageBox.confirm(
-    `绑定 ${bind.length} 名员工的 KOOK 账号，更新顾客名册 ${customers.length} 条。绑定后，此人在 KOOK 卡片上点按钮等同于用该员工账号操作。`,
+    `绑定 ${bind.length} 名已有员工，新建 ${create.length} 名员工并绑定 KOOK 账号，更新顾客名册 ${customers.length} 条。` +
+      '新建的员工不开通登录，打手专区先全选，之后可在「员工与打手」里修改。绑定后，此人在 KOOK 卡片上点按钮等同于用该员工账号操作。',
     '应用所选', { type: 'warning', confirmButtonText: '应用', cancelButtonText: '再看看' },
   ).then(() => true).catch(() => false)
   if (!ok) return
   applying.value = true
   try {
-    const res = await kookApi.applyMembers({ fetchedAt: data.value.fetchedAt, bind, customers })
-    ElMessage.success(`已绑定 ${res.bound} 人，名册新增 ${res.created} 条、更新 ${res.updated} 条`)
+    const res = await kookApi.applyMembers({ fetchedAt: data.value.fetchedAt, bind, create, customers })
+    ElMessage.success(`已绑定 ${res.bound} 人、新建员工 ${res.staffCreated} 人，名册新增 ${res.created} 条、更新 ${res.updated} 条`)
     lastFetched = null
     await refresh()
     admin.changed()
@@ -173,6 +192,7 @@ async function apply() {
               <template v-if="row.status === 'auto'">
                 {{ who(row.candidates[0]) }}
                 <span v-if="row.candidates[0].mismatch" class="hint small">KOOK 上是{{ KIND[row.candidates[0].kind] }}</span>
+                <span v-if="row.candidates[0].customerTag" class="muted small"> · 也是顾客 {{ row.candidates[0].customerTag }}</span>
               </template>
               <el-select
                 v-else-if="row.status === 'choose'"
@@ -190,6 +210,55 @@ async function apply() {
               <template v-else-if="row.status === 'bound'">{{ who(row.member) }}</template>
               <span v-else-if="row.status === 'away'" class="muted small">KOOK ID {{ row.kookId }}</span>
               <span v-else class="muted small">没有找到同名成员，可在「员工与打手」里手动绑定</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div v-if="newRows.length" class="panel">
+        <h3 class="panel-title">
+          新建员工
+          <span class="extra">
+            <span class="muted">KOOK 上是员工、系统里还没有 · 勾选：</span>
+            <el-button link type="primary" size="small" @click="selectNew(true)">全部</el-button>
+            <el-button link type="primary" size="small" @click="selectNew(false)">全不选</el-button>
+          </span>
+        </h3>
+        <p class="tip sub">新建的员工不开通登录（需要时在「员工与打手」里开通），打手专区先全选；KOOK 原昵称写进内部备注。</p>
+        <el-table :data="newRows" row-key="key" size="small">
+          <el-table-column width="44">
+            <template #default="{ row }">
+              <el-checkbox v-model="newOn[row.key]" :disabled="!!row.problem || !newPick[row.key]" :aria-label="'新建 ' + row.name" />
+            </template>
+          </el-table-column>
+          <el-table-column label="新员工" min-width="170">
+            <template #default="{ row }">
+              <span class="name">{{ row.name || '（空）' }}</span>
+              <span class="muted small role">{{ row.roleText }}</span>
+              <RankTag v-if="row.role === 'booster'" :rank="picked(row).rank" size="small" class="rank" />
+            </template>
+          </el-table-column>
+          <el-table-column label="KOOK 成员" min-width="320">
+            <template #default="{ row }">
+              <span v-if="row.problem" class="hint small">{{ row.problem }}，已跳过</span>
+              <template v-else-if="row.status === 'auto'">
+                {{ who(row.candidates[0]) }}
+                <span v-if="row.candidates[0].customerTag" class="muted small"> · 也是顾客 {{ row.candidates[0].customerTag }}</span>
+              </template>
+              <template v-else>
+                <el-select
+                  v-model="newPick[row.key]"
+                  placeholder="KOOK 上有同名账号，选一个"
+                  size="small"
+                  clearable
+                  style="width: 260px"
+                  @change="(v) => (newOn[row.key] = !!v)"
+                >
+                  <el-option v-for="c in row.candidates" :key="c.id" :label="who(c)" :value="c.id">
+                    {{ who(c) }}<span class="muted small"> · {{ c.tag }}</span>
+                  </el-option>
+                </el-select>
+              </template>
             </template>
           </el-table-column>
         </el-table>
@@ -237,12 +306,8 @@ async function apply() {
         </el-table>
       </div>
 
-      <div v-if="plan.unmatchedStaff.length || plan.unknown.length || plan.rosterAway.length" class="panel">
+      <div v-if="plan.unknown.length || plan.rosterAway.length" class="panel">
         <h3 class="panel-title">只列不改</h3>
-        <details v-if="plan.unmatchedStaff.length" class="small">
-          <summary><b>KOOK 上是员工、系统里没有（{{ plan.unmatchedStaff.length }}）</b><span class="muted"> · 需要的话先在「员工与打手」里新建，再回来读取</span></summary>
-          <p>{{ plan.unmatchedStaff.map((m) => `${m.nickname}（${m.tag}）`).join('、') }}</p>
-        </details>
         <details v-if="plan.rosterAway.length" class="small">
           <summary><b>名册里有、但在此服务器找不到（{{ plan.rosterAway.length }}）</b><span class="muted"> · 已离开，或改了昵称</span></summary>
           <p>{{ plan.rosterAway.map((c) => c.kookName).join('、') }}</p>
@@ -254,8 +319,8 @@ async function apply() {
       </div>
 
       <div class="bar">
-        <span class="muted">已选：绑定 {{ bindCount }} 名员工 · 名册 {{ customerCount }} 条</span>
-        <el-button type="primary" :loading="applying" :disabled="!bindCount && !customerCount" @click="apply">应用所选</el-button>
+        <span class="muted">已选：绑定 {{ bindCount }} 名员工 · 新建 {{ newCount }} 名员工 · 名册 {{ customerCount }} 条</span>
+        <el-button type="primary" :loading="applying" :disabled="!bindCount && !newCount && !customerCount" @click="apply">应用所选</el-button>
       </div>
     </template>
     <div v-else-if="!reading && data && data.status !== 'loading'" class="panel empty muted">
@@ -279,6 +344,9 @@ async function apply() {
   font-size: 12px;
   line-height: 1.6;
   color: var(--text-3);
+}
+.tip.sub {
+  margin: -4px 0 8px;
 }
 .chips {
   display: flex;

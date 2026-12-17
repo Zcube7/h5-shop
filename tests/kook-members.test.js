@@ -65,7 +65,7 @@ describe('预览', () => {
     expect(row('s8')).toMatchObject({ status: 'away', member: null })
     // 已绑定给老将的成员不再作为候选；系统里没有的员工单独列出。
     expect(plan.staff.some((r) => r.candidates.some((c) => c.id === '999'))).toBe(false)
-    expect(plan.unmatchedStaff.map((m) => m.id)).toEqual(['106'])
+    expect(plan.newStaff).toEqual([expect.objectContaining({ key: 'booster:新人', name: '新人', role: 'booster', status: 'auto', problem: '', candidates: [expect.objectContaining({ id: '106', rank: '魔王' })] })])
     expect(plan.unknown.map((m) => m.id)).toEqual(['107'])
   })
 
@@ -95,8 +95,25 @@ describe('员工同时是顾客', () => {
     expect(update['303']).toMatchObject({ customerId: 3, vipFloor: 0, changes: { setId: true, relevel: false } })
     expect(plan.customers.create.map((c) => [c.id, c.vipFloor])).toEqual([['302', 6]])
     expect([update['304'].problem, update['305'].problem]).toEqual(['KOOK 上有多位「重名」，请在名册里手动核对', 'KOOK 上有多位「重名」，请在名册里手动核对'])
-    expect(plan.unmatchedStaff.map((m) => m.id)).toEqual(['301', '302', '303'])
+    expect(plan.newStaff.map((g) => [g.name, g.candidates[0].customerTag])).toEqual([['Yz', '𝒗3 ⋆ 玩小帅'], ['新星', '𝒗6 ⋆ 玩神'], ['板', '玩神 ⋆ 板板']])
     expect(plan.counts).toMatchObject({ staffRoles: 3, customerRoles: 5 })
+  })
+})
+
+describe('新建员工建议', () => {
+  it('同名多个账号合成一条需选择；与已有员工同名、姓名过长的标出问题', () => {
+    const members = normalizeMembers([
+      member('401', '玩神✨uu', ['8']), member('402', '玩神✨uu', ['8']),
+      member('403', '玩神丶客服✨饼子', ['5']), member('404', '玩神✨旧人', ['1']),
+      member('405', '玩神✨' + '长'.repeat(21), ['1']),
+    ], roles)
+    const plan = memberPlan(members, [booster('s1', '旧人', { status: 'disabled' })], [])
+    const by = Object.fromEntries(plan.newStaff.map((g) => [g.key, g]))
+    expect(by['booster:uu']).toMatchObject({ status: 'choose', problem: '' })
+    expect(by['booster:uu'].candidates.map((c) => c.id)).toEqual(['401', '402'])
+    expect(by['cs:饼子']).toMatchObject({ status: 'auto', role: 'cs', roleText: '客服', problem: '' })
+    expect(by['booster:旧人'].problem).toBe('系统里已有打手「旧人」')
+    expect(by['booster:' + '长'.repeat(21)].problem).toBe('打手姓名最多 20 个字')
   })
 })
 
@@ -166,7 +183,7 @@ describe('读取、预览与应用', () => {
     expect(row).toMatchObject({ status: 'auto', candidates: [{ id: '101' }] })
 
     const result = await admin.post('/admin/kook/members/apply', { fetchedAt: data.fetchedAt, bind: [{ staffId: s.id, kookId: '101' }], customers: ['203', '204'] })
-    expect(result).toEqual({ bound: 1, created: 1, updated: 1 })
+    expect(result).toEqual({ bound: 1, staffCreated: 0, created: 1, updated: 1 })
     expect((await admin.get('/admin/staff/list')).find((x) => x.id === s.id).kookId).toBe('101')
     const roster = (await admin.get('/admin/customers/list', {})).list
     expect(roster.map((c) => [c.kookName, c.kookId, c.vipFloor])).toEqual([['虎尊', '203', 6], ['新顾客', '204', 0]])
@@ -175,7 +192,43 @@ describe('读取、预览与应用', () => {
     expect(after.plan.staff.find((r) => r.staffId === s.id).status).toBe('bound')
     expect(after.plan.customers).toMatchObject({ create: [], update: [], same: 2 })
     const log = await admin.get('/admin/audit', { keyword: '同步 KOOK 成员' })
-    expect(log.list[0]).toMatchObject({ label: '同步 KOOK 成员（绑定员工、更新名册）', outcome: 200 })
+    expect(log.list[0]).toMatchObject({ label: '同步 KOOK 成员（绑定或新建员工、更新名册）', outcome: 200 })
+  })
+
+  it('新建员工：不开通登录、绑定 KOOK、专区全选、原昵称进备注；同名账号要选、重复提交被拒', async () => {
+    const kook = fakeKook([[member('401', '玩神✨uu', ['8']), member('402', '玩神✨uu', ['8']), member('403', '玩神丶客服✨饼子', ['5']), member('404', '玩神✨Yz', ['2', '3'])]])
+    const admin = await start(kook)
+    await admin.post('/admin/customers/save', { kookName: '玩神✨Yz', kookTag: '𝒗4 ⋆ 玩大仙', vipFloor: 4, note: '' })
+    await admin.post('/admin/kook/members/fetch', {})
+    const data = await readyMembers(admin)
+    expect(data.plan.newStaff.map((g) => [g.key, g.status])).toEqual([['booster:uu', 'choose'], ['cs:饼子', 'auto'], ['booster:Yz', 'auto']])
+    const outside = await admin.request('/admin/kook/members/apply', { method: 'POST', body: { fetchedAt: data.fetchedAt, create: [{ key: 'booster:uu', kookId: '403' }] } })
+    expect(outside.code).toBe(409)
+    const twice = await admin.request('/admin/kook/members/apply', { method: 'POST', body: { fetchedAt: data.fetchedAt, create: [{ key: 'cs:饼子', kookId: '403' }, { key: 'cs:饼子', kookId: '403' }] } })
+    expect(twice.code).toBe(409)
+
+    const result = await admin.post('/admin/kook/members/apply', {
+      fetchedAt: data.fetchedAt,
+      create: [{ key: 'booster:uu', kookId: '402' }, { key: 'cs:饼子', kookId: '403' }, { key: 'booster:Yz', kookId: '404' }],
+      customers: ['404'],
+    })
+    expect(result).toEqual({ bound: 0, staffCreated: 3, created: 0, updated: 1 })
+    const staff = await admin.get('/admin/staff/list')
+    const uu = staff.find((s) => s.name === 'uu')
+    expect(uu).toMatchObject({ role: 'booster', kookId: '402', status: 'active' })
+    expect(uu.games.length).toBeGreaterThan(0)
+    expect(staff.find((s) => s.name === '饼子')).toMatchObject({ role: 'cs', kookId: '403', games: [] })
+    expect(staff.find((s) => s.name === 'Yz')).toMatchObject({ role: 'booster', kookId: '404' })
+    const sql = shop.db.sql
+    expect(sql.prepare("SELECT password_hash FROM staff WHERE kook_id IN ('402','403','404')").all().every((r) => r.password_hash === null)).toBe(true)
+    expect(sql.prepare("SELECT rank FROM booster_profiles p JOIN staff s ON s.id = p.staff_id WHERE s.kook_id = '404'").get().rank).toBe('明星')
+    expect(sql.prepare("SELECT internal_note FROM staff WHERE kook_id = '402'").get().internal_note).toMatch(/^KOOK 原昵称：玩神✨uu；KOOK 身份：玩神 ⋆ PRO（KOOK 成员同步 \d{4}-\d{2}-\d{2}）$/)
+    // 既是打手也是 VIP：名册照样记了 KOOK ID
+    expect((await admin.get('/admin/customers/list', {})).list[0]).toMatchObject({ kookName: '玩神✨Yz', kookId: '404', vipFloor: 3 })
+    const after = await admin.get('/admin/kook/members')
+    // 没选的那个同名账号留在列表里，标明系统里已有
+    expect(after.plan.newStaff).toEqual([expect.objectContaining({ key: 'booster:uu', problem: '系统里已有打手「uu」', candidates: [expect.objectContaining({ id: '401' })] })])
+    expect(after.plan.staff.filter((r) => r.status === 'bound').map((r) => r.name).sort()).toEqual(['Yz', 'uu', '饼子'])
   })
 
   it('重新读取后旧预览不能应用；候选外的账号和重复绑定被拒；客服无权使用', async () => {

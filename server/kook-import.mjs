@@ -8,7 +8,7 @@ import { nextCustomerId, syncVipFloors } from '../src/mock/customers.js'
 import { makeStaff } from '../src/mock/staff.js'
 import { nextId, textLen } from '../src/mock/util.js'
 
-const NAME_LIMIT = { cs: 8, booster: 20 }
+export const NAME_LIMIT = { cs: 8, booster: 20 }
 const VIP = /^(?:\u{1D497}|[vV])\s*([0-6])\b/u // 𝒗3 ⋆ 玩小帅
 
 /** 从表格行里找出「服务器昵称 / 等级或身份标签 / 原始序号」三列和名单日期。 */
@@ -127,20 +127,28 @@ export function formatPlan(plan) {
   return lines.join('\n')
 }
 
+/**
+ * 新建一条员工资料（不开通登录，密码由管理员在后台「开通登录」时设置）。打手专区先全选。
+ * staff 为当前员工列表，用来分配编号和账号；不会改动它。
+ */
+export function newStaffRecord(staff, { name, role, rank = '', note = '', games = [], kookId, now }) {
+  const id = nextId(staff, 's')
+  let username = `${role === 'cs' ? 'cs' : 'booster'}_${id}`
+  while (staff.some((s) => s.username === username)) username += '_'
+  return makeStaff({
+    id, username, name, role, createdAt: now, internalNote: note,
+    games: role === 'booster' ? [...games] : [], maxActive: 3, online: false, mustChangePassword: false,
+    ...(kookId && { kookId }),
+    ...(role === 'booster' && { profile: { gender: '', rank, bio: '', avatar: '' } }),
+  }, null, (n) => randomBytes(n).toString('hex').slice(0, n))
+}
+
 /** 在一个事务里写入预览中的新增和更新，并记一条日志。返回写入数量。 */
 export function applyImport(db, plan, now = Date.now()) {
   return db.transaction(() => {
     const staff = db.load('staff')
     for (const p of plan.staff) {
-      const id = nextId(staff, 's')
-      let username = `${p.role === 'cs' ? 'cs' : 'booster'}_${id}`
-      while (staff.some((s) => s.username === username)) username += '_'
-      const st = makeStaff({
-        id, username, name: p.name, role: p.role, createdAt: now, internalNote: p.note,
-        games: p.role === 'booster' ? [...plan.games] : [], maxActive: 3, online: false, mustChangePassword: false,
-        ...(p.role === 'booster' && { profile: { gender: '', rank: p.rank, bio: '', avatar: '' } }),
-      }, null, (n) => randomBytes(n).toString('hex').slice(0, n))
-      staff.push(st)
+      staff.push(newStaffRecord(staff, { name: p.name, role: p.role, rank: p.rank, note: p.note, games: plan.games, now }))
     }
     db.save('staff', staff)
     const customers = db.load('customers')

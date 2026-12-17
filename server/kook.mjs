@@ -317,11 +317,11 @@ export function kookRoutes(db) {
         plan: memberPlan(r.members, db.load('staff'), db.load('customers')),
       }
     },
-    'POST /admin/kook/members/apply': ({ fetchedAt, bind, customers }) => {
+    'POST /admin/kook/members/apply': ({ fetchedAt, bind, create, customers }) => {
       const r = bot().members()
       if (r.status !== 'ready' || r.fetchedAt !== fetchedAt) fail(409, '成员数据已过期或已重新读取，请刷新预览后再应用')
       const plan = memberPlan(r.members, db.load('staff'), db.load('customers'))
-      const result = applyMemberSync(db, plan, { bind, customers })
+      const result = applyMemberSync(db, plan, { bind, create, customers })
       // 记住这次用的服务器，下次默认读取它。
       const settings = db.load('settings')
       if (settings.kook?.guildId !== r.guildId) db.save('settings', { ...settings, kook: { ...kookSettings(settings), guildId: r.guildId } })
