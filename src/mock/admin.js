@@ -302,15 +302,32 @@ function readSettings(patch, current) {
 function readKook(patch, current) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) fail(ERR.BAD_REQUEST, 'KOOK 设置格式错误')
   const k = { ...current }
-  for (const key of ['csChannelId', 'boosterChannelId', 'guildId']) {
+  for (const key of ['csChannelId', 'boosterChannelId', 'guildId', 'welcomeGuildId']) {
     if (!(key in patch)) continue
     const v = trimStr(patch[key])
-    if (v && !/^\d{1,20}$/.test(v)) fail(ERR.BAD_REQUEST, key === 'guildId' ? '服务器 ID 应为 1 ~ 20 位数字' : '频道 ID 应为 1 ~ 20 位数字')
+    if (v && !/^\d{1,20}$/.test(v)) fail(ERR.BAD_REQUEST, key === 'guildId' || key === 'welcomeGuildId' ? '服务器 ID 应为 1 ~ 20 位数字' : '频道 ID 应为 1 ~ 20 位数字')
     k[key] = v
   }
   if ('enabled' in patch) k.enabled = patch.enabled === true
   if ('mentionAll' in patch) k.mentionAll = patch.mentionAll === true
+  if ('welcomeEnabled' in patch) k.welcomeEnabled = patch.welcomeEnabled === true
+  if ('welcomeContent' in patch) {
+    if (typeof patch.welcomeContent !== 'string') fail(ERR.BAD_REQUEST, '欢迎文案格式错误')
+    const content = patch.welcomeContent.replace(/\r\n?/g, '\n').trimEnd()
+    if (textLen(content) > 4000) fail(ERR.BAD_REQUEST, '欢迎文案最多 4000 个字')
+    k.welcomeContent = content
+  }
+  if ('welcomeImage' in patch) {
+    if (typeof patch.welcomeImage !== 'string') fail(ERR.BAD_REQUEST, '配图链接格式错误')
+    const img = trimStr(patch.welcomeImage)
+    if (img && !/^https:\/\/\S{1,490}$/.test(img)) fail(ERR.BAD_REQUEST, '配图链接需为 https:// 开头的有效地址')
+    k.welcomeImage = img
+  }
   if (k.enabled && !k.csChannelId && !k.boosterChannelId) fail(ERR.BAD_REQUEST, '开启 KOOK 通知前请至少填写一个频道 ID')
+  if (k.welcomeEnabled && !k.welcomeGuildId) fail(ERR.BAD_REQUEST, '开启新人欢迎私信前请明确填写欢迎服务器 ID')
+  if (k.welcomeEnabled && !String(k.welcomeContent || '').trim() && !String(k.welcomeImage || '').trim()) {
+    fail(ERR.BAD_REQUEST, '开启新人欢迎私信前请填写欢迎文案或配图链接')
+  }
   return k
 }
 

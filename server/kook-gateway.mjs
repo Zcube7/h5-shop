@@ -1,5 +1,6 @@
 // KOOK WebSocket 网关客户端。本机主动连出，不开放任何入站端口。
-// 只把卡片按钮点击交给 onClick，其余事件（包括群聊消息）一律丢弃，不保存。
+// 只把卡片按钮点击交给 onClick，把新人进服事件（joined_guild）交给 onJoin；
+// 开启新人欢迎私信时仅将目标服务器的 (guild_id, user_id) 写入本地 kook_welcomes 表去重（会随数据库备份），其余群聊与事件一律丢弃不保存。
 export const KOOK_API = 'https://www.kookapp.cn/api/v3'
 
 const HELLO_MS = 6000
@@ -8,7 +9,7 @@ const PONG_MS = 6000
 const MAX_RETRY_MS = 60000
 const AUTH_RETRY_MS = 5 * 60000
 
-export function createGateway({ token, fetch, WebSocket, onClick, onStatus = () => {}, log = console, timers = globalThis, debug = false }) {
+export function createGateway({ token, fetch, WebSocket, onClick, onJoin, onStatus = () => {}, log = console, timers = globalThis, debug = false }) {
   const { setTimeout, clearTimeout, setInterval, clearInterval } = timers
   let ws = null, sn = 0, retry = 0, stopped = false
   let helloTimer, pongTimer, pingTimer, waitTimer
@@ -108,6 +109,8 @@ export function createGateway({ token, fetch, WebSocket, onClick, onStatus = () 
         if (debug) log.info('KOOK 事件', JSON.stringify({ sn: msg.sn, type: msg.d?.type, channel: msg.d?.channel_type, extra: msg.d?.extra?.type }))
         if (msg.d?.type === 255 && msg.d.extra?.type === 'message_btn_click') {
           Promise.resolve(onClick(msg.d)).catch((error) => log.error('处理 KOOK 按钮点击失败', error.message))
+        } else if (msg.d?.type === 255 && msg.d.extra?.type === 'joined_guild' && onJoin) {
+          Promise.resolve(onJoin(msg.d)).catch((error) => log.error('处理 KOOK 新人进服事件失败', error.message))
         }
         return
       case 3: // PONG

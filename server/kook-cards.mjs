@@ -140,3 +140,14 @@ export function testCard(shopName, at) {
     context('点击后只有你能看到回复，并显示你的 KOOK 账号绑定的员工'),
   ]))
 }
+
+/** 新人进服欢迎私信卡片。正文支持 KMarkdown 与服务器自定义表情，配图按需附带。 */
+export function welcomeCard({ content, image }) {
+  const textBody = String(content ?? '').trim()
+  const imageSrc = String(image ?? '').trim()
+  const modules = []
+  if (textBody) modules.push(section(textBody))
+  if (imageSrc) modules.push({ type: 'container', elements: [{ type: 'image', src: imageSrc, size: 'lg' }] })
+  if (!modules.length) return ''
+  return JSON.stringify([{ type: 'card', theme: 'invisible', size: 'lg', modules }])
+}

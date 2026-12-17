@@ -192,8 +192,8 @@ describe('v6 → v7', () => {
     const server = await startServer({ root, port: 0, autoBackup: false, kook: { env: {} } })
     try {
       const { sql: live } = server.db
-      expect(SCHEMA_VERSION).toBe(7)
-      expect(live.prepare('PRAGMA user_version').get().user_version).toBe(7)
+      expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(7)
+      expect(live.prepare('PRAGMA user_version').get().user_version).toBe(SCHEMA_VERSION)
       expect(live.prepare('SELECT * FROM order_details ORDER BY order_id').all()).toEqual(before)
       live.prepare("UPDATE order_details SET contact_type='kook' WHERE order_id=?").run(before[0].order_id)
       expect(() => live.prepare("UPDATE order_details SET contact_type='line'").run()).toThrow(/CHECK/)

@@ -43,7 +43,7 @@ function send(res, code, message, data = null) {
   res.end(JSON.stringify({ code, message, data }))
 }
 
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://img.kookapp.cn; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 
 // 商城关闭时首页只显示这一页，不加载商城脚本。员工从后台入口进入。
 const CLOSED_PAGE = `<!doctype html>
@@ -128,7 +128,8 @@ export function shopHandler(api, getOrigin, { gate, panel } = {}) {
         const cookie = gate ? result.cookie.replace('Path=/api;', 'Path=/; Secure;') : result.cookie
         res.setHeader('Set-Cookie', prefix + cookie)
       }
-      send(res, 0, '', result.data)
+      const data = result.after ? await result.after() : result.data
+      send(res, 0, '', data)
     } catch (error) {
       if (error instanceof ApiError) send(res, error.code, error.message)
       else {
