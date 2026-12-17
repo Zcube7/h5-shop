@@ -3,8 +3,21 @@ function escapeText(text) {
     .replaceAll('"', '&quot;').replaceAll("'", '&#39;')
 }
 
-// 保留浏览器当前地址和原有哈希路由，邀请码只通过 POST 提交。
-export function invitePage(error = '') {
+// 内测邀请和线上访问口令共用同一个入口页，只换文案。
+export const INVITE_COPY = {
+  title: '内测访问 · 陪玩商城', brand: '陪玩商城', badge: '邀请内测', heading: '输入内测访问码',
+  intro: '邀请码仅用于本轮内测，不能代替买家或员工账号登录。', label: '邀请码', placeholder: '请输入收到的邀请码',
+  button: '进入内测', footer: '请只使用测试资料，勿填写真实联系方式或常用密码。',
+}
+export const ACCESS_COPY = {
+  title: '访问验证 · 玩神电竞', brand: '玩神电竞', badge: '内部使用', heading: '输入访问口令',
+  intro: '访问口令只用来进入本站，进入后仍需用自己的员工账号登录。', label: '访问口令', placeholder: '请输入管理员发给你的访问口令',
+  button: '进入', footer: '口令请勿转发。同一台设备通过后 7 天内无需再输入。',
+}
+
+// 保留浏览器当前地址和原有哈希路由，口令只通过 POST 提交。
+export function invitePage(error = '', copy = INVITE_COPY) {
+  const t = Object.fromEntries(Object.entries(copy).map(([k, v]) => [k, escapeText(v)]))
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -13,7 +26,7 @@ export function invitePage(error = '') {
   <meta name="referrer" content="same-origin">
   <meta name="robots" content="noindex,nofollow">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'">
-  <title>内测访问 · 陪玩商城</title>
+  <title>${t.title}</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -74,17 +87,17 @@ export function invitePage(error = '') {
 </head>
 <body>
   <main>
-    <header><strong>陪玩商城</strong><span>邀请内测</span></header>
-    <h1>输入内测访问码</h1>
-    <p>邀请码仅用于本轮内测，不能代替买家或员工账号登录。</p>
+    <header><strong>${t.brand}</strong><span>${t.badge}</span></header>
+    <h1>${t.heading}</h1>
+    <p>${t.intro}</p>
     <form method="post">
-      <label for="code">邀请码</label>
+      <label for="code">${t.label}</label>
       <input id="code" name="code" type="password" maxlength="64" required autocomplete="off"
-        placeholder="请输入收到的邀请码" autocapitalize="none" spellcheck="false"${error ? ' aria-invalid="true" aria-describedby="error"' : ''}>
+        placeholder="${t.placeholder}" autocapitalize="none" spellcheck="false"${error ? ' aria-invalid="true" aria-describedby="error"' : ''}>
       ${error ? '<p id="error" role="alert">' + escapeText(error) + '</p>' : ''}
-      <button type="submit">进入内测</button>
+      <button type="submit">${t.button}</button>
     </form>
-    <footer>请只使用测试资料，勿填写真实联系方式或常用密码。</footer>
+    <footer>${t.footer}</footer>
   </main>
 </body>
 </html>`

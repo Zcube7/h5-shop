@@ -1,0 +1,158 @@
+import { randomUUID } from 'node:crypto'
+import { afterEach, expect, it } from 'vitest'
+import { servicePrice } from '../src/constants/vip.js'
+import { localShop } from './local-helpers.js'
+
+const create = '/admin/orders/create'
+const credentials = (username) => {
+  const password = randomUUID()
+  return { username, password, confirmPassword: password }
+}
+const key = () => ({ 'Idempotency-Key': randomUUID() })
+const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// 只回应发卡片的假 KOOK，用来确认代客下单也会进入新预约卡片队列。
+function fakeKook() {
+  const cards = []
+  const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  async function fetch(url, init = {}) {
+    const path = new URL(url).pathname.replace('/api/v3', '')
+    if (path === '/gateway/index') return json({ code: 0, data: { url: 'wss://gateway.test/ws' } })
+    if (path === '/message/create') cards.push(JSON.parse(init.body))
+    return json({ code: 0, data: { msg_id: 'm-' + cards.length } })
+  }
+  class WebSocket {
+    send() {}
+    close() { this.onclose?.() }
+  }
+  return { cards, fetch, WebSocket }
+}
+
+let shop
+afterEach(async () => {
+  await shop?.close()
+  shop = null
+})
+
+async function setup() {
+  const kook = fakeKook()
+  shop = await localShop({ kook: { env: { SHOP_KOOK_TOKEN: 'test-token-0123456789' }, fetch: kook.fetch, WebSocket: kook.WebSocket } })
+  const admin = shop.client()
+  await admin.post('/admin/setup', { ...credentials('owner'), name: '管理员' })
+  async function employee(username, name, role) {
+    const password = randomUUID()
+    const api = shop.client()
+    const { id } = await admin.post('/admin/staff/save', { username, name, role, password, games: ['df-top'] })
+    await api.post('/admin/login', { username, password })
+    await api.post('/admin/me/password', { oldPassword: password, newPassword: randomUUID() })
+    if (role === 'booster') await api.post('/admin/me/status', { online: true })
+    return { ...api, id, name }
+  }
+  const cs = await employee('support', '客服甲', 'cs')
+  const a = await employee('player_a', '小林', 'booster')
+  await admin.post('/admin/settings', { kook: { enabled: true, csChannelId: '9001', boosterChannelId: '9002' } })
+  return { kook, admin, cs, a }
+}
+
+// 实付单价和页面一样按 servicePrice 算（会员折扣、小窝价）。
+async function offer(cs, customerId) {
+  const quote = await cs.get('/admin/assisted/quote', { goodsId: 'top-02', ...(customerId && { customerId }) })
+  const o = quote.options.find((x) => x.id === 'p11')
+  return { ...o, price: servicePrice(o).price }
+}
+
+it('客服在名册里选顾客代客下单：自动建代管买家并关联名册，等级保底生效，订单进派单台并发新预约卡片', async () => {
+  const { kook, admin, cs, a } = await setup()
+  const { id: customerId } = await admin.post('/admin/customers/save', { kookName: '顾客甲', kookTag: '𝒗3 ⋆ 玩小帅', vipFloor: 3, note: '只给管理员看的备注' })
+
+  const found = await cs.get('/admin/assisted/customers', { keyword: '顾客' })
+  expect(found.list).toEqual([{ id: customerId, kookName: '顾客甲', kookTag: '𝒗3 ⋆ 玩小帅', kookId: '', vipFloor: 3, vipName: 'VIP3', linked: false }])
+  expect((await cs.get('/admin/assisted/goods')).flatMap((c) => c.goods.map((g) => g.id))).toContain('top-02')
+  const quote = await cs.get('/admin/assisted/quote', { goodsId: 'top-02', customerId })
+  expect(quote.vip.level).toBe(3)
+  expect(quote.boosters.map((b) => b.id)).toContain(a.id)
+
+  const p11 = await offer(cs, customerId)
+  const input = { customerId, goodsId: 'top-02', optionId: 'p11', quantity: 1, expectedAmount: p11.price, form: ['PC 国服'], gameId: 'game-1', teamCode: 'team-1' }
+  // 打手不能代客下单，名册接口对客服也只开放查找。
+  expect((await a.request(create, { method: 'POST', body: input, headers: key() })).code).toBe(403)
+  expect((await cs.request('/admin/customers/list')).code).toBe(403)
+
+  const k = key()
+  const [order, retry] = await Promise.all([cs.post(create, input, k), cs.post(create, input, k)])
+  expect(retry.id).toBe(order.id)
+  expect(order.customer).toMatchObject({ id: customerId, linked: true })
+
+  const detail = await cs.get('/admin/orders/detail', { id: order.id })
+  expect(detail).toMatchObject({
+    status: 'dispatching', contactType: 'kook', contact: '顾客甲', gameId: 'game-1', teamCode: 'team-1',
+    assistedBy: { name: '客服甲' }, amount: p11.price,
+  })
+  expect(detail.buyer.nickname).toBe('顾客甲')
+  expect(detail.events[0]).toMatchObject({ text: '客服代客下单', by: '客服 客服甲' })
+
+  const roster = (await admin.get('/admin/customers/list')).list[0]
+  expect(roster.userId).toBe(detail.buyer.id)
+  const user = (await admin.get('/admin/users/detail', { id: detail.buyer.id }))
+  expect(user).toMatchObject({ vip: { level: 3 }, managed: true })
+
+  // 第二单复用同一个代管账号；代管账号不能登录商城。
+  const second = await cs.post(create, { ...input, expectedAmount: (await offer(cs, customerId)).price }, key())
+  expect((await cs.get('/admin/orders/detail', { id: second.id })).buyer.id).toBe(detail.buyer.id)
+  const row = shop.db.sql.prepare('SELECT username,password_hash FROM users WHERE id=?').get(detail.buyer.id)
+  expect(row.username).toBe('kook-' + customerId)
+  const login = await shop.client().request('/auth/login', { method: 'POST', body: { username: row.username, password: 'managed!' } })
+  expect(login.code).not.toBe(0)
+
+  // 新预约卡片照常排队发出，卡片里没有联系方式和游戏资料。
+  for (let i = 0; i < 200 && kook.cards.length < 2; i++) await wait(10)
+  expect(kook.cards.length).toBeGreaterThanOrEqual(2)
+  const text = JSON.stringify(kook.cards)
+  expect(text).toContain(order.id)
+  for (const secret of ['顾客甲', 'game-1', 'team-1']) expect(text).not.toContain(secret)
+
+  const log = await admin.get('/admin/audit', { keyword: '客服代客下单' })
+  expect(log.list[0]).toMatchObject({ label: '客服代客下单', outcome: 200, target: second.id })
+})
+
+it('名册里没有的顾客：填 KOOK 昵称会一起加进名册；已关联真实买家的名册直接记在该买家名下', async () => {
+  const { admin, cs } = await setup()
+  const p11 = await offer(cs)
+  const base = { goodsId: 'top-02', optionId: 'p11', quantity: 1, expectedAmount: p11.price, form: ['PC 国服'], gameId: 'g', teamCode: 't' }
+
+  const fresh = await cs.post(create, { ...base, kookName: '新顾客乙', contactType: 'wechat', contact: 'wx-123' }, key())
+  expect(fresh.customer).toMatchObject({ kookName: '新顾客乙', vipFloor: 0, linked: true })
+  const added = (await admin.get('/admin/customers/list', { keyword: '新顾客乙' })).list[0]
+  expect(added).toMatchObject({ source: '代客下单', vipFloor: 0 })
+  expect((await cs.get('/admin/orders/detail', { id: fresh.id })).contactType).toBe('wechat')
+
+  // 已在商城注册并关联名册的顾客，订单记在本人账号下，本人能在商城看到。
+  const buyer = shop.client()
+  const me = await buyer.post('/auth/register', credentials('buyer_c'))
+  const { id: rosterId } = await admin.post('/admin/customers/save', { kookName: '老顾客丙', vipFloor: 2 })
+  await admin.post('/admin/customers/link', { id: rosterId, userId: me.id })
+  const linked = await cs.post(create, { ...base, customerId: rosterId, expectedAmount: (await offer(cs, rosterId)).price }, key())
+  expect((await buyer.get('/orders/detail', { id: linked.id })).id).toBe(linked.id)
+
+  for (const [body, code] of [
+    [{ ...base }, 400],
+    [{ ...base, kookName: '新顾客丁', contactType: 'line', contact: 'x' }, 400],
+    [{ ...base, kookName: '新顾客丁', teamCode: '' }, 400],
+    [{ ...base, customerId: 999 }, 404],
+    [{ ...base, kookName: '新顾客丁', expectedAmount: p11.price + 1 }, 409],
+  ]) expect((await cs.request(create, { method: 'POST', body, headers: key() })).code).toBe(code)
+  // 校验失败时不留下半截名册。
+  expect((await admin.get('/admin/customers/list', { keyword: '新顾客丁' })).list).toEqual([])
+})
+
+it('买家在商城下单时不能选 KOOK 作为联系方式', async () => {
+  const { cs } = await setup()
+  const buyer = shop.client()
+  await buyer.post('/auth/register', credentials('buyer_d'))
+  const p11 = await offer(cs)
+  const result = await buyer.request('/orders/create', {
+    method: 'POST', headers: key(),
+    body: { goodsId: 'top-02', optionId: 'p11', quantity: 1, expectedAmount: p11.price, form: ['PC 国服'], contactType: 'kook', contact: 'x', gameId: 'g', teamCode: 't' },
+  })
+  expect(result).toMatchObject({ code: 400, message: '请选择 QQ 或微信' })
+})

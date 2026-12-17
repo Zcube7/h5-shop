@@ -43,17 +43,50 @@ function send(res, code, message, data = null) {
   res.end(JSON.stringify({ code, message, data }))
 }
 
-async function page(req, res, pathname) {
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+
+// 商城关闭时首页只显示这一页，不加载商城脚本。员工从后台入口进入。
+const CLOSED_PAGE = `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>商城暂未开放</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px;
+      font: 15px/1.6 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; color: #2b2030; background: #fbf4f8; }
+    main { width: min(100%, 380px); padding: 32px 28px; border-radius: 20px; background: #fff; box-shadow: 0 16px 50px #8a2f6014; text-align: center; }
+    h1 { margin: 0 0 8px; font-size: 22px; }
+    p { margin: 0; color: #6b5f70; }
+    a { display: inline-block; margin-top: 22px; color: #c2337a; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>商城暂未开放</h1>
+    <p>如需预约陪玩，请联系客服。</p>
+    <a href="/admin.html">员工入口</a>
+  </main>
+</body>
+</html>`
+
+async function page(req, res, pathname, closed = false) {
   const file = pathname === '/' ? '/index.html' : pathname
   if (!/^\/(?:(?:index|admin)\.html|(?:assets|brand|products|vip)\/(?:[\w-]+\/)*[\w.-]+\.[a-z0-9]+)$/.test(file) || !mime[extname(file)]) {
     throw new ApiError(404, '文件不存在')
+  }
+  if (closed && file === '/index.html') {
+    res.setHeader('Content-Type', mime['.html'])
+    res.setHeader('Content-Security-Policy', CSP)
+    return res.end(req.method === 'HEAD' ? undefined : CLOSED_PAGE)
   }
   const data = await readFile(join(project, 'dist-local', file)).catch(e => {
     if (e.code === 'ENOENT') throw new ApiError(404, '文件不存在，请先执行 npm run build:local')
     throw e
   })
   res.setHeader('Content-Type', mime[extname(file)])
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+  res.setHeader('Content-Security-Policy', CSP)
   res.end(req.method === 'HEAD' ? undefined : data)
 }
 
@@ -74,7 +107,7 @@ export function shopHandler(api, getOrigin, { gate, panel } = {}) {
         || (gate && req.headers['x-forwarded-proto'] !== 'https')
         || (!entry && site && !['same-origin', 'none'].includes(site))
         || ((req.headers.origin || req.method === 'POST') && req.headers.origin !== origin)) {
-        throw new ApiError(403, gate ? '请从本轮内测的 HTTPS 地址访问' : '请从本机商城或管理后台访问')
+        throw new ApiError(403, gate ? '请从网站的 HTTPS 地址访问' : '请从本机商城或管理后台访问')
       }
       const url = new URL(req.url, origin)
       if (url.origin !== origin) throw new ApiError(403, '无效地址')
@@ -82,7 +115,7 @@ export function shopHandler(api, getOrigin, { gate, panel } = {}) {
       if (gate && !await gate.authorize(req, res, url)) return
       if (!url.pathname.startsWith('/api/')) {
         if (req.method === 'POST') throw new ApiError(405, '请求方式错误')
-        return await page(req, res, url.pathname)
+        return await page(req, res, url.pathname, api.shopOpen?.() === false)
       }
       const path = url.pathname.slice(4)
       const input = req.method === 'POST' ? await payload(req, path) : Object.fromEntries(url.searchParams)
@@ -106,8 +139,9 @@ export function shopHandler(api, getOrigin, { gate, panel } = {}) {
   }
 }
 
-// publicOrigin：外部能打开的地址（内测隧道），KOOK 卡片用它生成链接。本机版没有，卡片不带链接。
-export async function startServer({ root = dataDir(), port = 4197, autoBackup = true, panel, publicOrigin, kook = {} } = {}) {
+// publicOrigin：外部能打开的地址（内测隧道或线上域名），KOOK 卡片用它生成链接。本机版没有，卡片不带链接。
+// gate：线上模式。监听地址仍是本机回环，只接受转发来的 HTTPS 请求，并先验证访问口令。
+export async function startServer({ root = dataDir(), port = 4197, autoBackup = true, panel, publicOrigin, gate, kook = {} } = {}) {
   const unlock = acquireLock(root)
   let db, stopBackup, origin
   try {
@@ -115,7 +149,7 @@ export async function startServer({ root = dataDir(), port = 4197, autoBackup = 
     db = openDatabase(root)
     const api = createApi(db)
     db.kook = createKookBot({ db, api, publicOrigin, ...kook })
-    const server = createServer(shopHandler(api, () => origin, { panel }))
+    const server = createServer(gate ? shopHandler(api, publicOrigin, { gate }) : shopHandler(api, () => origin, { panel }))
     if (autoBackup) stopBackup = scheduleBackups(db)
     await new Promise((ok, fail) => {
       server.once('error', fail)

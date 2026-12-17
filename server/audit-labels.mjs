@@ -20,6 +20,7 @@ export const actionLabels = {
   'POST /user/vip-family': '确认 VIP 小家庭成员',
 
   'POST /orders/create': '买家下单',
+  'POST /admin/orders/create': '客服代客下单',
   'POST /orders/cancel': '买家取消订单',
   'POST /orders/team-code': '买家修改组队码',
   'POST /orders/refund': '买家申请售后',

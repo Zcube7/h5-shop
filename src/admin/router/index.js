@@ -1,4 +1,5 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
+import { reloadOnStaleChunk } from '@/utils/staleChunk'
 import { REAL_BACKEND } from '@/config'
 import { canVisit, homeOf } from '../roles'
 import { useAuthStore } from '../stores/auth'
@@ -17,6 +18,7 @@ const routes = [
       { path: 'work', name: 'work', component: () => import('../views/work/CsBoard.vue'), meta: { title: '派单台', menu: '/work', desc: '派单、开放报名、开始服务和审核报单' } },
       { path: 'b/work', name: 'booster-work', component: () => import('../views/work/BoosterWork.vue'), meta: { title: '我的接单', menu: '/b/work' } },
       { path: 'b/hall/:orderId?', name: 'booster-hall', component: () => import('../views/work/GrabHall.vue'), meta: { title: '抢单大厅', menu: '/b/hall' } },
+      { path: 'assisted', name: 'assisted', component: () => import('../views/orders/AssistedOrder.vue'), meta: { title: '代客下单', menu: '/assisted', desc: '顾客在 KOOK 上找客服时，替顾客录单，提交后进入派单台' } },
       { path: 'orders', name: 'orders', component: () => import('../views/orders/OrderList.vue'), meta: { title: '订单', menu: '/orders', desc: '按状态查找和处理全部订单' } },
       { path: 'staff', name: 'staff', component: () => import('../views/staff/StaffList.vue'), meta: { title: REAL_BACKEND ? '员工与打手' : '打手管理', menu: '/staff', desc: '员工账号、打手资料和接单状态' } },
       { path: 'families', name: 'families', component: () => import('../views/users/FamilyList.vue'), meta: { title: 'VIP 小家庭', menu: '/families' } },
@@ -64,5 +66,7 @@ router.beforeEach((to) => {
 router.afterEach((to) => {
   document.title = to.meta.title ? `${to.meta.title} - 管理后台` : '管理后台'
 })
+
+reloadOnStaleChunk(router)
 
 export default router

@@ -281,6 +281,7 @@ const initial = (name) => Array.from(name || '?')[0]
               <span class="name">{{ user.nickname }}</span>
               <VipTag :level="user.vip.level" />
               <span v-if="user.isMe" class="pill accent">商城当前用户</span>
+              <span v-if="user.managed" class="pill" title="代客下单时自动建的账号，不能登录商城">代管账号</span>
               <span v-if="user.status === 'disabled'" class="pill bad dot">已限制下单</span>
             </div>
             <div class="muted meta">

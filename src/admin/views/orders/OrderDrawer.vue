@@ -454,7 +454,7 @@ async function openBuyer() {
             <div class="kv"><span class="k">意向打手</span><span class="v">{{ preferredBoosterNames(order) || '不指定' }}</span></div>
             <template v-if="staffDetails">
               <div class="kv">
-                <span class="k">{{ order.contactType === 'qq' ? 'QQ' : order.contactType === 'wechat' ? '微信' : '联系方式' }}</span>
+                <span class="k">{{ ({ qq: 'QQ', wechat: '微信', kook: 'KOOK' })[order.contactType] || '联系方式' }}</span>
                 <span class="v">{{ order.contact || '—' }}</span>
                 <el-button v-if="order.contact" link :icon="CopyDocument" title="复制联系方式" @click="copy(order.contact)" />
                 <span class="pill">仅客服和管理员</span>
@@ -479,6 +479,7 @@ async function openBuyer() {
           <section class="drawer-section">
             <h4>服务</h4>
             <div class="kv"><span class="k">负责客服</span><span class="v">{{ order.cs?.name || '—' }}</span></div>
+            <div v-if="order.assistedBy" class="kv"><span class="k">代客下单</span><span class="v">{{ order.assistedBy.name }}</span></div>
             <template v-if="pair">
               <div v-for="(b, i) in order.boosters" :key="b.id" class="kv">
                 <span class="k">打手 {{ i + 1 }}</span>

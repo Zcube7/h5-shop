@@ -1,5 +1,5 @@
 // 各角色的菜单和能进的页面。路由守卫、左侧菜单都用这一份（真正的权限在接口里检查）。
-import { Connection, DocumentChecked, Goods, Headset, House, Lightning, Menu as MenuIcon, Odometer, Picture, Postcard, Setting, Tickets, Trophy, User, UserFilled } from '@element-plus/icons-vue'
+import { Connection, DocumentAdd, DocumentChecked, Goods, Headset, House, Lightning, Menu as MenuIcon, Odometer, Picture, Postcard, Setting, Tickets, Trophy, User, UserFilled } from '@element-plus/icons-vue'
 import { REAL_BACKEND } from '@/config'
 import { ROLE_HOME } from '@/constants/staff'
 
@@ -11,6 +11,7 @@ const BOOSTER = ['booster']
 export const MENU = [
   { path: '/dashboard', group: 'work', title: '概览', icon: Odometer, roles: ADMIN },
   { path: '/work', group: 'work', title: '派单台', icon: Headset, roles: STAFF, todo: 'work' },
+  { path: '/assisted', group: 'work', title: '代客下单', icon: DocumentAdd, roles: REAL_BACKEND ? STAFF : [] },
   { path: '/b/work', group: 'work', title: '我的接单', icon: Trophy, roles: BOOSTER },
   { path: '/b/hall', group: 'work', title: '抢单大厅', icon: Lightning, roles: BOOSTER },
   { path: '/orders', group: 'work', title: '订单', icon: Tickets, roles: STAFF, todo: 'orders' },

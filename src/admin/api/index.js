@@ -168,6 +168,14 @@ export const settingsApi = {
 }
 
 /** 仅本机真实版：KOOK 机器人状态、测试卡片和重试 */
+// 客服代客下单：在名册里找顾客 → 选商品报价 → 提交（订单记在顾客的买家账号下，没有就自动建代管账号）
+export const assistedApi = {
+  customers: (keyword) => get('/assisted/customers', { keyword }, { silent: true }),
+  goods: () => get('/assisted/goods'),
+  quote: (goodsId, customerId) => get('/assisted/quote', { goodsId, customerId }),
+  create: (data) => post('/orders/create', data),
+}
+
 export const kookApi = {
   status: () => get('/kook/status'),
   test: () => post('/kook/test'),

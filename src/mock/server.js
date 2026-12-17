@@ -4,6 +4,7 @@
 // 不依赖浏览器（测试就在 Node 里跑），以后可以原样搬进 Node 服务。
 import { ERR } from '../api/errors.js'
 import { ADMIN_ROUTE_ROLES, adminRoutes } from './admin.js'
+import { ASSISTED_ROUTE_ROLES, assistedRoutes } from './assisted.js'
 import { createDb, defaultStorage } from './db.js'
 import { buildInitialData } from './demo.js'
 import { ensureData } from './migrate.js'
@@ -20,7 +21,7 @@ import { WORK_ROUTE_ROLES, workRoutes } from './work.js'
 export { PAY_TIMEOUT_MS, TRANSITIONS } from './orders.js'
 
 // 后台接口哪些角色能用；没写的默认只有管理员能用
-const ROUTE_ROLES = { ...ADMIN_ROUTE_ROLES, ...STAFF_ROUTE_ROLES, ...WORK_ROUTE_ROLES, ...PARTNER_ROUTE_ROLES, ...HALL_ROUTE_ROLES }
+const ROUTE_ROLES = { ...ADMIN_ROUTE_ROLES, ...STAFF_ROUTE_ROLES, ...WORK_ROUTE_ROLES, ...PARTNER_ROUTE_ROLES, ...HALL_ROUTE_ROLES, ...ASSISTED_ROUTE_ROLES }
 export const rolesOf = (key) => ROUTE_ROLES[key] || ['admin']
 
 /**
@@ -43,7 +44,7 @@ export function createMockServer({ storage = defaultStorage(), now = () => Date.
   const svc = createOrderService(ctx)
   const routes = {
     ...shopRoutes(ctx, svc), ...adminRoutes(ctx, svc), ...staffRoutes(ctx, svc), ...workRoutes(ctx, svc),
-    ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx), ...customerRoutes(ctx),
+    ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx), ...customerRoutes(ctx), ...assistedRoutes(ctx, svc),
   }
 
   return {

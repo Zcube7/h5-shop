@@ -261,7 +261,10 @@ watch(
         <el-table-column label="用户" min-width="220">
           <template #default="{ row }">
             <UserCell :user="row" :size="30">
-              <template #tag><span v-if="row.isMe" class="pill accent">商城当前用户</span></template>
+              <template #tag>
+                <span v-if="row.isMe" class="pill accent">商城当前用户</span>
+                <span v-else-if="row.managed" class="pill" title="代客下单时自动建的账号，不能登录商城">代管</span>
+              </template>
               <template #sub>ID {{ row.id }}<template v-if="row.phone"> · {{ row.phone }}</template><template v-if="row.birthday"> · 生日 {{ row.birthday }}</template></template>
             </UserCell>
           </template>

@@ -321,7 +321,13 @@ async function main([command, id, ...extra]) {
         console.log(`\n导入完成：新增员工 ${result.staff}，新增顾客 ${result.customers}，更新顾客 ${result.updated}。导入前备份 ${backupId}`)
       } finally { db.close() }
     }, true)
-  } else throw new Error('用法：node server/maintenance.mjs backup | verify [id] | restore <id> | recover <username> | import-kook <xlsx> [--apply]')
+  } else if (command === 'access' && !id) {
+    // 线上访问口令。服务运行时也可以生成，重启线上服务后生效。
+    if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error('数据目录不存在：' + root)
+    const { rotateAccess } = await import('./access.mjs')
+    console.log('新的访问口令（只显示这一次，请转交给需要使用后台的员工）：' + rotateAccess(root))
+    console.log('重启线上服务后生效。旧口令和所有设备已有的通行凭证同时失效，需要重新输入。')
+  } else throw new Error('用法：node server/maintenance.mjs backup | verify [id] | restore <id> | recover <username> | import-kook <xlsx> [--apply] | access')
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

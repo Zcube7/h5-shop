@@ -181,8 +181,9 @@ function requiredText(value, label) {
   return text
 }
 
-function bookingDetails(contactType, contact, gameId, teamCode) {
-  if (!['qq', 'wechat'].includes(contactType)) fail(ERR.BAD_REQUEST, '请选择 QQ 或微信')
+// KOOK 只用于客服代客下单：顾客在 KOOK 上找客服，联系方式就是顾客的 KOOK 昵称。
+function bookingDetails(contactType, contact, gameId, teamCode, kook = false) {
+  if (!['qq', 'wechat', ...(kook ? ['kook'] : [])].includes(contactType)) fail(ERR.BAD_REQUEST, kook ? '请选择 KOOK、QQ 或微信' : '请选择 QQ 或微信')
   return {
     contactType,
     contact: requiredText(contact, '联系方式'),
@@ -372,10 +373,11 @@ export function createOrderService(ctx) {
   }
 
   // ---------- 买家操作 ----------
+  // assisted：客服代客下单时传入下单的员工。订单仍记在顾客的买家账号下，另记下单的员工。
   function createOrder(userId, {
     goodsId, quantity = 1, remark = '', form, optionId = '', preferredBoosterId, preferredBoosterIds, expectedAmount, deferPayment,
     contactType, contact, gameId, teamCode,
-  } = {}) {
+  } = {}, { assisted = null } = {}) {
     const user = ctx.load('users').find((u) => u.id === userId)
     if (!user) fail(ERR.NOT_FOUND, '用户不存在')
     if (user.status === 'disabled') fail(ERR.FORBIDDEN, '账号已被限制下单，请联系客服')
@@ -386,7 +388,7 @@ export function createOrderService(ctx) {
     if (g.status !== 'on' || !ctx.load('categories').some((c) => c.id === g.categoryId && c.visible)) fail(ERR.STATE, '商品已下架')
     const service = g.deliver.mode === 'service'
     if (ctx.real && !service) fail(ERR.BAD_REQUEST, '本店只支持陪玩服务')
-    const details = ctx.real ? bookingDetails(contactType, contact, gameId, teamCode) : null
+    const details = ctx.real || assisted ? bookingDetails(contactType, contact, gameId, teamCode, !!assisted) : null
     const min = service ? g.deliver.min || 1 : 1
     const qty = Number(quantity)
     if (!Number.isInteger(qty) || qty < min || qty > g.limit) fail(ERR.BAD_REQUEST, `购买数量需在 ${min} ~ ${g.limit} 之间`)
@@ -439,8 +441,10 @@ export function createOrderService(ctx) {
       quantity: qty,
       amount,
       ...(offlineService && { offlineService: true, status: S.DISPATCHING, stateAt: t, firstStartedAt: null }),
+      ...(details && !ctx.real && details),
       preferredBoosters,
       preferredBooster: preferredBoosters[0] || null,
+      ...(assisted && { assistedBy: { id: assisted.id, name: assisted.name } }),
       remark: trimStr(remark),
       form: formValues,
       createdAt: t,
@@ -463,7 +467,7 @@ export function createOrderService(ctx) {
       }
       order.cardIds = free.slice(0, qty).map((c) => c.id)
     }
-    addEvent(order, t, '提交订单')
+    addEvent(order, t, assisted ? '客服代客下单' : '提交订单', assisted ? { by: assisted, buyer: '客服已为你提交预约' } : undefined)
     if (offlineService) addEvent(order, t, '等待客服派单', { buyer: '正在为你安排打手' })
     orders.unshift(order)
     ctx.save('orders', orders)

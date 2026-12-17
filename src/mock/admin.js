@@ -277,6 +277,7 @@ function readSettings(patch, current) {
     s.payTimeoutMin = toInt(patch.payTimeoutMin)
     if (!inRange(s.payTimeoutMin, 5, 120)) fail(ERR.BAD_REQUEST, '付款时限需在 5 ~ 120 分钟之间')
   }
+  if ('shopOpen' in patch) s.shopOpen = patch.shopOpen !== false
   if ('refundEnabled' in patch) s.refundEnabled = !!patch.refundEnabled
   if ('refundDays' in patch) {
     s.refundDays = toInt(patch.refundDays)
@@ -931,6 +932,7 @@ export function adminRoutes(ctx, svc) {
           phone: maskPhone(r.user.phone),
           birthday: r.user.birthday || '',
           status: r.user.status,
+          ...(r.user.managed && { managed: true }),
           joinedAt: r.user.joinedAt,
           vipLevel: r.vipLevel,
           vipFloored: r.vipLevel > r.spentLevel, // 等级由顾客名册保底抬高
@@ -964,6 +966,7 @@ export function adminRoutes(ctx, svc) {
         joinedAt: u.joinedAt,
         adminRemark: u.adminRemark,
         isMe: !ctx.real && u.id === CURRENT_USER_ID,
+        managed: !!u.managed, // 代客下单自动建的代管账号，不能登录商城
         vip: vipProgress(s.spent, ctx.settings().vipThresholds, u.vipFloor),
         // 顾客名册只给管理员；客服只看到等级本身。
         roster: meta.me.role === 'admin' ? rosterOf(u.id) : null,

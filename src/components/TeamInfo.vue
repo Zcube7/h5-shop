@@ -15,7 +15,7 @@ let version
 const canEdit = computed(() => props.order.canEditTeamCode ??
   ['dispatching', 'assigned', 'awaitingStart', 'serving'].includes(props.order.status))
 const codeRemoved = computed(() => ['cancelled', 'completed', 'refunded'].includes(props.order.status))
-const contact = computed(() => props.order.contactType === 'wechat' ? '微信号' : 'QQ 号')
+const contact = computed(() => ({ wechat: '微信号', kook: 'KOOK 昵称' })[props.order.contactType] || 'QQ 号')
 const display = (value) => !value ? '未填写' : revealed.value ? value : '••••••'
 
 function conceal() {

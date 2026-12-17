@@ -1,4 +1,5 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
+import { reloadOnStaleChunk } from '@/utils/staleChunk'
 import Home from '@/views/home/Home.vue'
 import { REAL_BACKEND } from '@/config'
 import { useUserStore } from '@/stores/user'
@@ -39,5 +40,7 @@ if (REAL_BACKEND) {
     if (user.account && to.name === 'BuyerLogin') return '/mine'
   })
 }
+
+reloadOnStaleChunk(router)
 
 export default router

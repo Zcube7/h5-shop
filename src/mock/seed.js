@@ -33,6 +33,7 @@ export const DEFAULT_SETTINGS = {
   contact: '客服微信 xd-kefu（每天 10:00–02:00）',
   notice: '本店使用演示数据，陪玩服务由客服在平台外收款。请勿填写真实账号或密码。',
   payTimeoutMin: 15,
+  shopOpen: true, // 关闭后买家打不开商城、不能注册和下单，后台照常使用（客服可代客下单）
   refundEnabled: true,
   refundDays: 7,
   lowStock: 5,

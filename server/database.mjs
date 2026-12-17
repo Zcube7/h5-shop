@@ -1,17 +1,20 @@
+import { randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { buildCatalog, DEFAULT_SETTINGS, normalizeRealGoods } from '../src/mock/seed.js'
-import { mediaRepository } from './media.mjs'
+import { digest, mediaRepository } from './media.mjs'
 import { orderRepository } from './orders.mjs'
 import { appendAudit } from './audit.mjs'
 import { migratePeople } from './people-v4.mjs'
-import { customerFromRow, STAFF_SELECT, staffFromRow, updateUser, userFromRow, writeCustomers, writeStaff } from './people.mjs'
+import { customerFromRow, insertUser, STAFF_SELECT, staffFromRow, updateUser, userFromRow, writeCustomers, writeStaff } from './people.mjs'
 import { DAY } from '../src/mock/util.js'
 
 export const project = fileURLToPath(new URL('../', import.meta.url))
+// 不是 scrypt 格式，密码校验永远不通过。
+export const MANAGED_PASSWORD = 'managed!'
 export const dataDir = () => resolve(process.env.SHOP_DATA_DIR || join(process.env.LOCALAPPDATA || homedir(), 'Zcube7', 'h5-shop'))
 const insideProject = rel => !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)
 export function externalDir(path) {
@@ -30,7 +33,7 @@ const present = (field, value) => value === undefined ? {} : { [field]: value }
 // v4：人员分层（员工账号 + 打手档案与专区，买家单独一层），字段拆成真正的列。
 // v5：顾客名册，关联买家后 KOOK 等级作为 VIP 保底。
 // v6：顾客名册记录 KOOK 用户 ID。
-export const SCHEMA_VERSION = 6
+export const SCHEMA_VERSION = 7
 const version = SCHEMA_VERSION
 
 /** hooks 仅供测试：afterSwap 在 v4 换表后调用，用来模拟升级中途失败。 */
@@ -122,7 +125,11 @@ export function openDatabase(path = dataDir(), hooks = {}) {
       if (key === 'users') {
         if (row.avatar) row.avatar = media.save(row.avatar, 'avatar', row.id)
         const { familyIds = [] } = row
-        if (!updateUser(sql, row)) throw new Error('用户不存在')
+        if (!updateUser(sql, row)) {
+          // 代客下单时自动建的代管买家：没有可用的登录密码，恢复码也没人知道，所以无法登录商城。
+          if (row.managed !== true) throw new Error('用户不存在')
+          insertUser(sql, row, MANAGED_PASSWORD, digest(randomBytes(32).toString('hex')))
+        }
         sql.prepare('DELETE FROM vip_family WHERE user_id=?').run(row.id)
         const put = sql.prepare('INSERT INTO vip_family VALUES(?,?,?)')
         familyIds.forEach((id, i) => put.run(row.id, id, i))
@@ -201,6 +208,15 @@ export function openDatabase(path = dataDir(), hooks = {}) {
         if (sql.prepare('PRAGMA user_version').get().user_version >= 6) return
         sql.exec(readFileSync(new URL('roster-v6.sql', import.meta.url), 'utf8'))
         sql.exec('PRAGMA user_version=6')
+      })
+    }
+    if (current < 7) {
+      transaction(() => {
+        if (sql.prepare('PRAGMA user_version').get().user_version >= 7) return
+        const before = sql.prepare('SELECT count(*) AS n FROM order_details').get().n
+        sql.exec(readFileSync(new URL('order-v7.sql', import.meta.url), 'utf8'))
+        if (sql.prepare('SELECT count(*) AS n FROM order_details').get().n !== before) throw new Error('订单资料迁移后条数不一致')
+        sql.exec('PRAGMA user_version=7')
       })
     }
   } catch (error) { sql.close(); throw error }

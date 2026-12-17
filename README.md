@@ -144,7 +144,7 @@ npm run start:local
 | `backups/<id>/` | 备份数据库、对应上传文件及校验清单 `manifest.json` |
 | `kook.token` | 可选。KOOK 机器人令牌，只由服务端读取，不进入数据库和备份 |
 
-**数据库结构升级**：当前版本为 v6（v4 人员分层：员工账号、打手档案与专区、买家资料都是真正的列；v5 顾客名册与 VIP 保底；v6 名册记录 KOOK ID）。服务启动或离线找回管理员时，若发现数据库低于当前版本，会先生成并校验一份 `upgrade-` 开头的备份，再自动升级；备份失败就停止启动，原库不动。如需退回旧版程序，请用旧版程序恢复这份升级前备份。表结构、查询视图和常用查询见 [docs/data-model.md](docs/data-model.md)。
+**数据库结构升级**：当前版本为 v7（v4 人员分层：员工账号、打手档案与专区、买家资料都是真正的列；v5 顾客名册与 VIP 保底；v6 名册记录 KOOK ID；v7 订单联系方式可以是 KOOK，用于代客下单）。服务启动或离线找回管理员时，若发现数据库低于当前版本，会先生成并校验一份 `upgrade-` 开头的备份，再自动升级；备份失败就停止启动，原库不动。如需退回旧版程序，请用旧版程序恢复这份升级前备份。表结构、查询视图和常用查询见 [docs/data-model.md](docs/data-model.md)。
 
 服务启动时检查当天的备份，运行期间按北京时间每天零点自动备份。自动备份保留近 30 个自然日，手动备份和恢复前的安全备份单独保存。建议将已校验的完整备份目录另存一份。数据目录和备份含业务资料，不要放入 Git 仓库或静态网站。
 
@@ -156,6 +156,7 @@ npm run start:local
 | `npm run db:restore -- <id>` | **先停服**。用指定备份替换当前业务数据，所有登录会话失效 |
 | `npm run admin:recover -- <username>` | **先停服**。为一个已启用的管理员生成并显示临时密码，原有登录失效，下次登录必须改密 |
 | `npm run kook:import -- <名单.xlsx>` | **先停服**。预览 KOOK 成员名单的导入结果；加 `--apply` 才写入，写入前自动备份。规则见 [docs/data-model.md](docs/data-model.md) |
+| `npm run access:rotate` | 生成线上访问口令（只显示一次），重启线上服务后生效；旧口令和所有设备的通行凭证一起失效 |
 
 把 `<id>` 替换为备份目录名，把 `<username>` 替换为管理员登录账号，不保留尖括号。恢复前先校验目标备份并确认时间点。恢复会回退该时间点之后的修改，程序会尝试保留恢复前的数据。完成后执行 `npm run db:verify`，再执行 `npm run serve:local` 并重新登录。
 
@@ -178,10 +179,11 @@ npm run start:local
 | 命令 | 行为 |
 | --- | --- |
 | `npm run start:local` | 构建真实版并启动本机服务 |
-| `npm run build:local` | 以 `localapi` 模式构建到 `dist-local/` |
+| `npm run build:local` | 以 `localapi` 模式构建，先写到 `dist-local.next/`，成功后整体替换 `dist-local/`，运行中的服务不中断 |
 | `npm run serve:local` | 启动本机服务，使用现有 `dist-local/` 和同源 `/api/` |
 | `npm run trial` | 构建共享前端，启动 4198 内测服务及临时邀请隧道 |
 | `npm run serve:trial` | 复用已有 `dist-local/` 启动内测服务及临时邀请隧道 |
+| `npm run serve:public` | 线上入口：读 `SHOP_PUBLIC_ORIGIN`、`SHOP_PORT`（默认 4199）、`SHOP_DATA_DIR`，只监听本机，由隧道或 Caddy 转发 HTTPS，先验证访问口令 |
 | `npm run dev` | 启动浏览器本地演示，端口 4194 |
 | `npm run dev:shared` | 启动本机多浏览器联调演示，端口 4196 |
 | `npm test` | 运行 Vitest 测试 |
@@ -199,7 +201,12 @@ npm run start:local
 
 原 GitHub Pages 静态演示站已归档下线，不再建议通过 `npm run deploy` 对外发布演示站点。GitHub Pages 无法运行 Node 服务或保存共享业务数据，请勿将 `dist-local/`、数据目录或备份发布到 Pages。
 
-4197 原店仍仅限本机访问，临时内测链接不用于正式营业。若将来需要跨设备营业，仍需单独安排对外部署、HTTPS、来源配置、访问控制和备份运维。
+4197 原店仍仅限本机访问，临时内测链接不用于正式营业。要让员工在别的设备上全天使用后台，用线上入口 `npm run serve:public`：
+
+- 过渡期部署在一台 Windows 机器上，经 Cloudflare 命名隧道对外，见 [docs/deploy-windows.md](docs/deploy-windows.md)。
+- 备案后迁到内地云服务器，见 [docs/deploy-server.md](docs/deploy-server.md)。
+
+线上可以在“店铺设置”里关闭商城前台，由客服在后台“代客下单”。
 
 ### 代码入口
 

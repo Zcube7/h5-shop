@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto'
 import { ApiError } from '../src/api/errors.js'
 import { adminRoutes } from '../src/mock/admin.js'
+import { assistedRoutes } from '../src/mock/assisted.js'
 import { customerRoutes } from '../src/mock/customers.js'
 import { clearApplications, hallRoutes } from '../src/mock/hall.js'
 import { createOrderService } from '../src/mock/orders.js'
@@ -21,6 +22,9 @@ const guest = new Set([
   'GET /admin/setup', 'POST /admin/setup', 'POST /admin/login', 'POST /admin/logout',
 ])
 const changeOnly = new Set(['GET /admin/me', 'POST /admin/me/password'])
+// 商城关闭时买家侧只留店铺信息和退出登录，其余接口一律拒绝；后台和 KOOK 按钮不受影响。
+const whileClosed = new Set(['GET /shop/info', 'POST /auth/logout'])
+export const SHOP_CLOSED = '商城暂未开放'
 const needsVersion = new Set(['/admin/orders/dispatch', '/admin/orders/team-code', '/orders/team-code'])
 const unsupported = new Set(['/dev/reset', '/admin/dev/reset', '/orders/pay', '/admin/orders/deliver', '/admin/orders/refund'])
 
@@ -33,7 +37,8 @@ export function createApi(db) {
   const auth = createAuth(db, ctx, employees['GET /admin/me'])
   const routes = {
     ...shopRoutes(ctx, svc), ...adminRoutes(ctx, svc), ...employees, ...workRoutes(ctx, svc),
-    ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx), ...customerRoutes(ctx), ...auth.routes, ...auditRoutes(db), ...kookRoutes(db),
+    ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx), ...customerRoutes(ctx), ...assistedRoutes(ctx, svc),
+    ...auth.routes, ...auditRoutes(db), ...kookRoutes(db),
   }
 
   function canReadReport(cookies, id, url) {
@@ -57,7 +62,7 @@ export function createApi(db) {
 
   // 幂等表只存操作指纹及订单编号。重试按当前权限重新投影，避免保存历史组队码或截图。
   function mutateOrder(path, data, meta, actor, key, run) {
-    const creating = path === '/orders/create'
+    const creating = path === '/orders/create' || path === '/admin/orders/create'
     if (path === '/admin/orders/review' && typeof data.approve !== 'boolean') fail(400, '请选择售后处理结果')
     const hall = path.startsWith('/admin/booster/hall/')
     const id = data.orderId
@@ -112,6 +117,7 @@ export function createApi(db) {
     if (!route || unsupported.has(path) || path.startsWith('/admin/cards/')) fail(404, '接口不存在')
     const staff = path.startsWith('/admin/')
     if (resolve && (!staff || Object.hasOwn(auth.routes, action))) fail(403, '该操作不能从外部渠道执行')
+    if (!staff && !whileClosed.has(action) && !shopOpen()) fail(403, SHOP_CLOSED)
     const realm = staff ? 'staff' : 'buyer'
     const record = write || path.endsWith('/export')
     const target = Object.hasOwn(auth.routes, action) || path === '/admin/audit/unlock' ? null : data.orderId || data.id || data.boosterId
@@ -148,5 +154,9 @@ export function createApi(db) {
     }
   }
 
-  return Object.assign(handle, { routes: Object.keys(routes) })
+  function shopOpen() {
+    return db.load('settings')?.shopOpen !== false
+  }
+
+  return Object.assign(handle, { routes: Object.keys(routes), shopOpen })
 }

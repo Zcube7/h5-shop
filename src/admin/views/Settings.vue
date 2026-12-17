@@ -28,6 +28,7 @@ const form = reactive({
   shopName: '',
   contact: '',
   notice: '',
+  shopOpen: true,
   payTimeoutMin: 15,
   refundEnabled: true,
   refundDays: 7,
@@ -40,6 +41,7 @@ function fill(s) {
     shopName: s.shopName,
     contact: s.contact,
     notice: s.notice,
+    shopOpen: s.shopOpen !== false,
     payTimeoutMin: s.payTimeoutMin,
     refundEnabled: s.refundEnabled,
     refundDays: s.refundDays,
@@ -172,6 +174,10 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
         </el-form-item>
         <el-form-item label="首页公告" prop="notice">
           <el-input v-model="form.notice" type="textarea" :rows="2" maxlength="100" show-word-limit placeholder="留空则首页不显示公告栏" style="width: 480px" />
+        </el-form-item>
+        <el-form-item v-if="REAL_BACKEND" label="商城前台">
+          <el-switch v-model="form.shopOpen" active-text="开放" inactive-text="关闭" inline-prompt />
+          <div class="hint">关闭后买家打不开商城，也不能注册、登录和下单；后台照常使用，客服可以在「代客下单」里替顾客录单。</div>
         </el-form-item>
       </div>
 
