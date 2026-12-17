@@ -6,12 +6,21 @@ const props = defineProps({
   content: { type: String, default: '' },
   image: { type: String, default: '' },
   dirty: { type: Boolean, default: false },
+  botName: { type: String, default: '玩神小助手' },
+  botAvatar: { type: String, default: '' },
 })
 
 const dark = ref(true)
 const emojiStage = ref({})
 const imageError = ref(false)
+const avatarError = ref(false)
 const imageSrc = computed(() => String(props.image || '').trim())
+const avatarSrc = computed(() => {
+  const url = String(props.botAvatar || '').trim()
+  return /^https:\/\/img\.kookapp\.cn\//.test(url) ? url : ''
+})
+const displayBotName = computed(() => String(props.botName || '').trim() || '玩神小助手')
+const avatarLetter = computed(() => displayBotName.value.slice(0, 1) || '玩')
 const lines = computed(() => parseKookMarkdown(props.content))
 const hasBody = computed(() => lines.value.length > 0 || !!imageSrc.value)
 const nowLabel = computed(() => {
@@ -23,6 +32,7 @@ const nowLabel = computed(() => {
 
 watch(() => props.content, () => { emojiStage.value = {} })
 watch(imageSrc, () => { imageError.value = false })
+watch(avatarSrc, () => { avatarError.value = false })
 
 function emojiSrc(token, key) {
   return emojiStage.value[key] === 'gif' ? token.gifSrc : token.src
@@ -49,10 +59,20 @@ function onEmojiError(key) {
     </div>
 
     <div class="chat">
-      <div class="avatar" aria-hidden="true">玩</div>
+      <div class="avatar" aria-hidden="true">
+        <img
+          v-if="avatarSrc && !avatarError"
+          class="avatar-img"
+          :src="avatarSrc"
+          :alt="displayBotName"
+          referrerpolicy="no-referrer"
+          @error="avatarError = true"
+        >
+        <template v-else>{{ avatarLetter }}</template>
+      </div>
       <div class="msg">
         <div class="meta">
-          <span class="bot-name">玩神小助手</span>
+          <span class="bot-name">{{ displayBotName }}</span>
           <span class="bot-tag">机器人</span>
           <span class="time">{{ nowLabel }}</span>
         </div>
@@ -192,12 +212,19 @@ function onEmojiError(key) {
   width: 34px;
   height: 34px;
   border-radius: 50%;
+  overflow: hidden;
   background: linear-gradient(135deg, #6366f1, #8b5cf6);
   color: #fff;
   display: grid;
   place-items: center;
   font-size: 14px;
   font-weight: 600;
+}
+.avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 .msg { min-width: 0; flex: 1; }
 .meta { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }

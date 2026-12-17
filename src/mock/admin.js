@@ -309,6 +309,16 @@ function readKook(patch, current) {
     if (v && !/^\d{1,20}$/.test(v)) fail(ERR.BAD_REQUEST, key === 'guildId' || key === 'welcomeGuildId' ? '服务器 ID 应为 1 ~ 20 位数字' : '频道 ID 应为 1 ~ 20 位数字')
     k[key] = v
   }
+  for (const [idKey, nameKey] of [['csChannelId', 'csChannelName'], ['boosterChannelId', 'boosterChannelName']]) {
+    if (nameKey in patch) {
+      if (typeof patch[nameKey] !== 'string') fail(ERR.BAD_REQUEST, '频道名称格式错误')
+      const name = trimStr(patch[nameKey])
+      if (textLen(name) > 60) fail(ERR.BAD_REQUEST, '频道名称最多 60 个字')
+      k[nameKey] = name
+    } else if (idKey in patch && !k[idKey]) {
+      k[nameKey] = ''
+    }
+  }
   if ('enabled' in patch) k.enabled = patch.enabled === true
   if ('mentionAll' in patch) k.mentionAll = patch.mentionAll === true
   if ('welcomeEnabled' in patch) k.welcomeEnabled = patch.welcomeEnabled === true

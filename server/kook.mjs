@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { kookSettings } from '../src/mock/seed.js'
 import { fail } from '../src/mock/util.js'
 import { createClickHandler } from './kook-actions.mjs'
+import { loadChannelMembers, loadChannels, updateChannelUser } from './kook-channels.mjs'
 import { applyMemberSync, memberPlan, normalizeMembers } from './kook-members.mjs'
 import { refOf, renderCard, testCard } from './kook-cards.mjs'
 import { createGateway, KOOK_API } from './kook-gateway.mjs'
@@ -146,6 +147,7 @@ export function createKookBot({
   let draining = false, again = false, closed = false, poll = null, gateway = null
   // 成员快照只在内存里，30 分钟后过期。status：idle | loading | ready | error
   let roster = { status: 'idle', guilds: [] }
+  const channelCache = new Map()
 
   const settings = () => kookSettings(db.load('settings'))
   const loadOrder = (id) => db.load('orders').find((o) => o.id === id)
@@ -372,6 +374,48 @@ export function createKookBot({
       if (roster.status === 'ready' && now() > roster.expiresAt) roster = { status: 'idle', guilds: roster.guilds, expired: true }
       return roster
     },
+    listChannels({ guildId = '', channelIds = [] } = {}) {
+      if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
+      if (guildId && !/^\d{1,20}$/.test(guildId)) fail(400, '服务器 ID 格式不正确')
+      const ids = channelIds.filter(Boolean).slice(0, 10)
+      if (ids.some((id) => !/^\d{1,20}$/.test(id))) fail(400, '频道 ID 应为 1 ~ 20 位数字')
+      const k = settings()
+      return {
+        __async: async () => {
+          try {
+            return await loadChannels(call, { guildId, channelIds: ids, settings: k })
+          } catch (error) {
+            if (error instanceof KookError) fail(502, error.message)
+            throw error
+          }
+        },
+      }
+    },
+    channelMembers({ channelId = '', kind = '', refresh = false } = {}) {
+      if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
+      if (!/^\d{1,20}$/.test(channelId)) fail(400, '频道 ID 应为 1 ~ 20 位数字')
+      if (kind && kind !== 'cs' && kind !== 'booster') fail(400, '频道类型不正确')
+      const staff = db.load('staff')
+      return {
+        __async: async () => {
+          try {
+            return await loadChannelMembers(call, { channelId, kind, staff, cache: channelCache, refresh, now })
+          } catch (error) {
+            if (error instanceof KookError) fail(502, error.message)
+            throw error
+          }
+        },
+      }
+    },
+    updateChannelUser({ channelId = '', userId = '', action = '' } = {}) {
+      if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
+      if (!/^\d{1,20}$/.test(channelId)) fail(400, '频道 ID 应为 1 ~ 20 位数字')
+      if (!/^\d{1,20}$/.test(userId)) fail(400, 'KOOK 用户 ID 应为 1 ~ 20 位数字')
+      if (!['allow', 'deny', 'remove'].includes(action)) fail(400, '不支持的频道权限操作')
+      return {
+        __async: async () => updateChannelUser(call, { channelId, userId, action }),
+      }
+    },
     close() {
       closed = true
       timers.clearInterval(poll)
@@ -406,6 +450,20 @@ export function kookRoutes(db) {
     },
     'POST /admin/kook/asset': (d) => bot().uploadAsset(d?.dataUrl),
     'GET /admin/kook/emojis': (d) => bot().listEmojis(d?.guildId),
+    'GET /admin/kook/channels': (d) => bot().listChannels({
+      guildId: String(d?.guildId ?? '').trim(),
+      channelIds: String(d?.channelIds ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+    }),
+    'GET /admin/kook/channel/members': (d) => bot().channelMembers({
+      channelId: String(d?.channelId ?? '').trim(),
+      kind: String(d?.kind ?? '').trim(),
+      refresh: d?.refresh === '1' || d?.refresh === 'true',
+    }),
+    'POST /admin/kook/channel/user': (d) => bot().updateChannelUser({
+      channelId: String(d?.channelId ?? '').trim(),
+      userId: String(d?.userId ?? '').trim(),
+      action: String(d?.action ?? '').trim(),
+    }),
     'POST /admin/kook/retry': () => ({ count: bot().retry() }),
 
     // KOOK 成员同步：开始读取 → 轮询预览 → 应用所选。成员资料只在内存里。

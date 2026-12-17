@@ -2,8 +2,10 @@
 // 仅本机真实版。机器人令牌只放在服务端数据目录，这里只显示是否已配置。
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
 import { DEFAULT_WELCOME_CONTENT, DEFAULT_WELCOME_IMAGE } from '@/mock/seed.js'
 import { kookApi, settingsApi } from '../api'
+import KookChannelMembersDialog from './KookChannelMembersDialog.vue'
 import KookWelcomeEditor from './KookWelcomeEditor.vue'
 import KookWelcomePreview from './KookWelcomePreview.vue'
 
@@ -11,7 +13,7 @@ const props = defineProps({ initial: { type: Object, required: true } })
 const emit = defineEmits(['saved'])
 
 const form = reactive({
-  enabled: false, csChannelId: '', boosterChannelId: '', mentionAll: true, guildId: '',
+  enabled: false, csChannelId: '', csChannelName: '', boosterChannelId: '', boosterChannelName: '', mentionAll: true, guildId: '',
   welcomeEnabled: false, welcomeGuildId: '', welcomeContent: '', welcomeImage: '',
   ...props.initial,
 })
@@ -31,6 +33,12 @@ const testing = ref(false)
 const testingWelcome = ref(false)
 const uploadingImage = ref(false)
 const welcomeCooldown = ref(0)
+const loadingChannels = ref(false)
+const channelsLoaded = ref(false)
+const selectedGuildId = ref(props.initial?.guildId || '')
+const botProfile = ref(null)
+const channelData = ref({ guilds: [], guildId: '', guildName: '', channels: [], resolved: {} })
+const membersDialog = reactive({ open: false, channelId: '', channelName: '', kind: '' })
 let timer = 0
 let cooldownTimer = 0
 
@@ -45,6 +53,10 @@ const time = (at) => new Date(at).toLocaleString('zh-CN', { hour12: false, timeZ
 async function load() {
   try {
     status.value = await kookApi.status()
+    if (status.value?.tokenConfigured && !channelsLoaded.value) {
+      channelsLoaded.value = true
+      loadChannels()
+    }
   } catch {
     // 请求层已提示。
   }
@@ -60,18 +72,131 @@ onUnmounted(() => {
 
 const validId = (v) => !v || /^\d{1,20}$/.test(v.trim())
 
+function findChannelInfo(id) {
+  const key = String(id || '').trim()
+  if (!key) return null
+  return channelData.value.channels.find((c) => c.id === key) || channelData.value.resolved?.[key] || null
+}
+
+function channelDisplayName(kind) {
+  const id = String(kind === 'cs' ? form.csChannelId : form.boosterChannelId).trim()
+  const saved = String(kind === 'cs' ? form.csChannelName : form.boosterChannelName).trim()
+  return findChannelInfo(id)?.name || saved
+}
+
+function channelOptionsFor(kind) {
+  const id = String(kind === 'cs' ? form.csChannelId : form.boosterChannelId).trim()
+  const list = channelData.value.channels
+  if (!id || list.some((c) => c.id === id)) return list
+  const info = findChannelInfo(id)
+  const name = info?.name || channelDisplayName(kind)
+  return [
+    {
+      id,
+      name: name || id,
+      parentName: info?.guildName ? `其他服务器：${info.guildName}` : '',
+      isPrivate: info?.isPrivate ?? false,
+      customOnly: !name,
+    },
+    ...list,
+  ]
+}
+
+function channelOptionLabel(c) {
+  if (c.customOnly) return `${c.id}（自定义 ID）`
+  const prefix = c.parentName ? `${c.parentName} / ` : ''
+  return `${prefix}# ${c.name}（${c.id}）`
+}
+
+async function loadChannels({ guildId = selectedGuildId.value, extraIds = [] } = {}) {
+  if (!status.value?.tokenConfigured) return
+  loadingChannels.value = true
+  try {
+    const ids = [...new Set([form.csChannelId, form.boosterChannelId, ...extraIds].map((v) => String(v || '').trim()).filter((v) => /^\d{1,20}$/.test(v)))]
+    const res = await kookApi.channels({ guildId, channelIds: ids })
+    if (!res) return
+    channelData.value = {
+      guilds: res.guilds || [],
+      guildId: res.guildId || '',
+      guildName: res.guildName || '',
+      channels: res.channels || [],
+      resolved: { ...(channelData.value.resolved || {}), ...(res.resolved || {}) },
+    }
+    if (res.guildId) selectedGuildId.value = res.guildId
+    if (res.bot) botProfile.value = res.bot
+    for (const [idKey, nameKey] of [['csChannelId', 'csChannelName'], ['boosterChannelId', 'boosterChannelName']]) {
+      const cid = String(form[idKey] || '').trim()
+      if (!cid) continue
+      const info = findChannelInfo(cid)
+      if (info?.name) form[nameKey] = info.name
+    }
+  } catch {
+    // 静默拉取失败不打断页面；管理员仍可手填数字 ID。
+  } finally {
+    loadingChannels.value = false
+  }
+}
+
+function onChannelChange(kind, rawVal) {
+  const idKey = kind === 'cs' ? 'csChannelId' : 'boosterChannelId'
+  const nameKey = kind === 'cs' ? 'csChannelName' : 'boosterChannelName'
+  const val = String(rawVal ?? '').trim()
+  form[idKey] = val
+  if (!val) {
+    form[nameKey] = ''
+    return
+  }
+  if (!/^\d{1,20}$/.test(val)) {
+    form[nameKey] = ''
+    return
+  }
+  const info = findChannelInfo(val)
+  if (info?.name) {
+    form[nameKey] = info.name
+  } else {
+    form[nameKey] = ''
+    loadChannels({ extraIds: [val] })
+  }
+}
+
+function openChannelMembers(kind) {
+  const id = String(kind === 'cs' ? form.csChannelId : form.boosterChannelId).trim()
+  if (!/^\d{1,20}$/.test(id)) {
+    ElMessage.warning('请先选择或填写有效的数字频道 ID')
+    return
+  }
+  membersDialog.channelId = id
+  membersDialog.channelName = channelDisplayName(kind)
+  membersDialog.kind = kind
+  membersDialog.open = true
+}
+
+function onDialogUpdated({ id, name, isPrivate }) {
+  if (!id || !name) return
+  channelData.value.resolved = {
+    ...(channelData.value.resolved || {}),
+    [id]: { ...(findChannelInfo(id) || {}), id, name, isPrivate },
+  }
+  if (form.csChannelId.trim() === id) form.csChannelName = name
+  if (form.boosterChannelId.trim() === id) form.boosterChannelName = name
+}
+
 async function saveDispatch() {
   if (!validId(form.csChannelId) || !validId(form.boosterChannelId)) {
     ElMessage.warning('频道 ID 只能是数字')
     return
   }
+  const csId = form.csChannelId.trim()
+  const boosterId = form.boosterChannelId.trim()
   savingDispatch.value = true
   try {
     const s = await settingsApi.save({
       kook: {
         enabled: form.enabled,
-        csChannelId: form.csChannelId.trim(),
-        boosterChannelId: form.boosterChannelId.trim(),
+        csChannelId: csId,
+        csChannelName: csId ? channelDisplayName('cs') : '',
+        boosterChannelId: boosterId,
+        boosterChannelName: boosterId ? channelDisplayName('booster') : '',
         mentionAll: form.mentionAll,
       },
     })
@@ -263,11 +388,96 @@ async function retry() {
           <el-switch v-model="form.enabled" />
           <div class="hint">关闭后不再往频道发新卡片，已发出卡片上的按钮也会停用，点击时提示员工打开网页处理。</div>
         </el-form-item>
-        <el-form-item label="客服频道 ID">
-          <el-input v-model="form.csChannelId" placeholder="新预约卡片发到这里" maxlength="20" style="width: 260px" />
+        <el-form-item v-if="status?.tokenConfigured" label="KOOK 服务器">
+          <div class="channel-row">
+            <el-select
+              v-if="channelData.guilds.length > 1"
+              v-model="selectedGuildId"
+              placeholder="选择服务器"
+              style="width: 240px"
+              :disabled="loadingChannels"
+              @change="(g) => loadChannels({ guildId: g })"
+            >
+              <el-option v-for="g in channelData.guilds" :key="g.id" :label="g.name" :value="g.id" />
+            </el-select>
+            <span v-else-if="channelData.guildName" class="guild-name">{{ channelData.guildName }}</span>
+            <span v-else class="muted small">{{ loadingChannels ? '正在读取服务器和频道…' : '可点击右侧刷新频道列表，或直接输入数字频道 ID' }}</span>
+            <el-button size="small" :icon="Refresh" :loading="loadingChannels" @click="loadChannels()">刷新频道</el-button>
+          </div>
         </el-form-item>
-        <el-form-item label="打手频道 ID">
-          <el-input v-model="form.boosterChannelId" placeholder="开放报名和派单卡片发到这里" maxlength="20" style="width: 260px" />
+        <el-form-item label="客服频道">
+          <div class="channel-row">
+            <el-select
+              :model-value="form.csChannelId"
+              filterable
+              allow-create
+              default-first-option
+              clearable
+              placeholder="选择 KOOK 文字频道，或直接输入数字 ID（新预约卡片发到这里）"
+              style="width: 340px"
+              no-data-text="暂无文字频道，可直接输入数字 ID"
+              @change="(v) => onChannelChange('cs', v)"
+            >
+              <el-option v-for="c in channelOptionsFor('cs')" :key="c.id" :label="channelOptionLabel(c)" :value="c.id">
+                <div class="chan-opt">
+                  <span><template v-if="c.parentName">{{ c.parentName }} / </template>{{ c.customOnly ? c.id : `# ${c.name}` }}</span>
+                  <span class="chan-opt-id">{{ c.customOnly ? '自定义' : c.id }}</span>
+                </div>
+              </el-option>
+            </el-select>
+            <el-button
+              :disabled="!status?.tokenConfigured || !/^\d{1,20}$/.test(form.csChannelId.trim())"
+              @click="openChannelMembers('cs')"
+            >
+              KOOK 人员管理
+            </el-button>
+          </div>
+          <div v-if="form.csChannelId.trim()" class="hint">
+            <template v-if="channelDisplayName('cs')">
+              当前频道：<b># {{ channelDisplayName('cs') }}</b> · ID：<code>{{ form.csChannelId.trim() }}</code>
+              <template v-if="findChannelInfo(form.csChannelId)"> · {{ findChannelInfo(form.csChannelId).isPrivate ? '私密频道' : '公开频道' }}</template>
+            </template>
+            <template v-else>
+              ID：<code>{{ form.csChannelId.trim() }}</code>（暂未在 KOOK 查到频道名称，可点「刷新频道」）
+            </template>
+          </div>
+        </el-form-item>
+        <el-form-item label="打手频道">
+          <div class="channel-row">
+            <el-select
+              :model-value="form.boosterChannelId"
+              filterable
+              allow-create
+              default-first-option
+              clearable
+              placeholder="选择 KOOK 文字频道，或直接输入数字 ID（报名/派单卡片发到这里）"
+              style="width: 340px"
+              no-data-text="暂无文字频道，可直接输入数字 ID"
+              @change="(v) => onChannelChange('booster', v)"
+            >
+              <el-option v-for="c in channelOptionsFor('booster')" :key="c.id" :label="channelOptionLabel(c)" :value="c.id">
+                <div class="chan-opt">
+                  <span><template v-if="c.parentName">{{ c.parentName }} / </template>{{ c.customOnly ? c.id : `# ${c.name}` }}</span>
+                  <span class="chan-opt-id">{{ c.customOnly ? '自定义' : c.id }}</span>
+                </div>
+              </el-option>
+            </el-select>
+            <el-button
+              :disabled="!status?.tokenConfigured || !/^\d{1,20}$/.test(form.boosterChannelId.trim())"
+              @click="openChannelMembers('booster')"
+            >
+              KOOK 人员管理
+            </el-button>
+          </div>
+          <div v-if="form.boosterChannelId.trim()" class="hint">
+            <template v-if="channelDisplayName('booster')">
+              当前频道：<b># {{ channelDisplayName('booster') }}</b> · ID：<code>{{ form.boosterChannelId.trim() }}</code>
+              <template v-if="findChannelInfo(form.boosterChannelId)"> · {{ findChannelInfo(form.boosterChannelId).isPrivate ? '私密频道' : '公开频道' }}</template>
+            </template>
+            <template v-else>
+              ID：<code>{{ form.boosterChannelId.trim() }}</code>（暂未在 KOOK 查到频道名称，可点「刷新频道」）
+            </template>
+          </div>
         </el-form-item>
         <el-form-item label="@全体成员">
           <el-switch v-model="form.mentionAll" />
@@ -321,7 +531,13 @@ async function retry() {
               <div class="hint">支持直接上传本地图片（自动传至 KOOK 图床并回填链接），或粘贴 <code>img.kookapp.cn</code> 链接；留空则只发文字。</div>
             </el-form-item>
           </div>
-          <KookWelcomePreview :content="form.welcomeContent" :image="form.welcomeImage" :dirty="welcomeDirty" />
+          <KookWelcomePreview
+            :content="form.welcomeContent"
+            :image="form.welcomeImage"
+            :dirty="welcomeDirty"
+            :bot-name="botProfile?.username || ''"
+            :bot-avatar="botProfile?.avatar || ''"
+          />
         </div>
 
         <el-form-item v-if="status?.welcome" label="欢迎发送统计">
@@ -345,6 +561,14 @@ async function retry() {
         </el-form-item>
       </el-form>
     </div>
+
+    <KookChannelMembersDialog
+      v-model="membersDialog.open"
+      :channel-id="membersDialog.channelId"
+      :channel-name="membersDialog.channelName"
+      :kind="membersDialog.kind"
+      @updated="onDialogUpdated"
+    />
   </div>
 </template>
 
@@ -396,6 +620,29 @@ async function retry() {
 .form { margin-top: 8px; }
 .btn-row { display: flex; flex-wrap: wrap; gap: 10px; width: 100%; }
 .btn-row .el-button { margin-left: 0; }
+.channel-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+}
+.guild-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.chan-opt {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.chan-opt-id {
+  font-size: 11px;
+  color: var(--text-3, #86909c);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
 
 .welcome-layout {
   display: grid;

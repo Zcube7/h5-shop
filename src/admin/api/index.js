@@ -184,6 +184,16 @@ export const kookApi = {
   testWelcome: (userId = '') => post('/kook/welcome/test', { userId }),
   uploadAsset: (dataUrl) => post('/kook/asset', { dataUrl }),
   emojis: (guildId = '') => get('/kook/emojis', guildId ? { guildId } : undefined, { silent: true }),
+  channels: ({ guildId = '', channelIds = [] } = {}) => get('/kook/channels', {
+    ...(guildId ? { guildId } : {}),
+    ...(channelIds.length ? { channelIds: channelIds.join(',') } : {}),
+  }, { silent: true }),
+  channelMembers: (channelId, kind = '', refresh = false) => get('/kook/channel/members', {
+    channelId,
+    ...(kind ? { kind } : {}),
+    ...(refresh ? { refresh: '1' } : {}),
+  }),
+  updateChannelUser: (data) => post('/kook/channel/user', data),
   retry: () => post('/kook/retry'),
   /** 成员同步：开始读取（guildId 可选）→ 轮询 members() → apply({ fetchedAt, bind, customers }) */
   fetchMembers: (guildId) => post('/kook/members/fetch', { guildId }),

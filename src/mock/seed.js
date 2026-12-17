@@ -56,7 +56,7 @@ export const DEFAULT_SETTINGS = {
   vipThresholds: DEFAULT_VIP_THRESHOLDS,
   orderTypes: DEFAULT_ORDER_TYPES,
   kook: {
-    enabled: false, csChannelId: '', boosterChannelId: '', mentionAll: true, guildId: '', // guildId：「KOOK 成员」页读取的服务器
+    enabled: false, csChannelId: '', csChannelName: '', boosterChannelId: '', boosterChannelName: '', mentionAll: true, guildId: '', // guildId：「KOOK 成员」页读取的服务器
     welcomeEnabled: false, welcomeGuildId: '', welcomeContent: DEFAULT_WELCOME_CONTENT, welcomeImage: DEFAULT_WELCOME_IMAGE,
   },
 }
