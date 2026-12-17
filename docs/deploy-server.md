@@ -40,12 +40,44 @@
 
 ## 服务器准备（Ubuntu 24.04）
 
-1. **登录和防火墙**：只允许 SSH 密钥登录，防火墙只开放 22、80、443。
-2. **安装 Node.js 22、Git 和 Caddy**，并新建专用用户 `shop`：
-   - 代码放在 `/srv/h5shop/app`，跟 `release` 分支。
-   - 数据放在 `/var/lib/h5shop`，权限 700，属主是 `shop`。
-3. **构建前端**：用 `shop` 用户执行 `npm ci` 和 `npm run build:local`。
-4. **systemd 服务** `/etc/systemd/system/h5shop.service`：
+香港服务器 2026-12-17 就是按下面这些命令初始化的，用默认用户 `ubuntu` 执行，这个用户有免密 sudo。
+
+1. **SSH 只允许密钥登录**：云厂商镜像的 `50-cloud-init.conf` 默认开着密码登录。在它前面加一个配置文件把密码登录关掉，因为同一项设置以先读到的为准：
+
+   ```bash
+   printf "%s\n" "PasswordAuthentication no" "KbdInteractiveAuthentication no" "PermitRootLogin no" \
+     | sudo tee /etc/ssh/sshd_config.d/10-h5shop.conf
+   sudo sshd -t && sudo systemctl reload ssh
+   ```
+
+   改完从 Mac 重新连一次，确认密钥还能登录、密码方式会被拒绝。万一连不上，还可以从云厂商控制台的网页终端登录。
+2. **防火墙**：
+
+   ```bash
+   sudo ufw allow 22/tcp && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw --force enable
+   ```
+
+   云厂商控制台里的防火墙也要放开这三个端口。
+3. **Node.js 22**：从 nodejs.org 下载官方 `linux-x64` 包，用 `SHASUMS256.txt` 核对校验值后解压到 `/opt`，再把 `node`、`npm`、`npx` 链接到 `/usr/local/bin`。版本和开发机保持一致。
+4. **Caddy**：按 Caddy 官方文档添加 cloudsmith 的 apt 源再安装。签名密钥指纹是 `6576 0C51 EDEA 2017 CEA2 CA15 155B 6D79 CA56 EA34`。
+5. **专用用户和目录**：
+
+   ```bash
+   sudo useradd --create-home --shell /usr/sbin/nologin shop
+   sudo install -d -o shop -g shop -m 755 /srv/h5shop
+   sudo install -d -o shop -g shop -m 700 /var/lib/h5shop
+   ```
+
+   代码放在 `/srv/h5shop/app`，正式使用时跟 `release` 分支；数据放在 `/var/lib/h5shop`。
+6. **拉代码并构建**：
+
+   ```bash
+   sudo -u shop -H git clone -b release https://github.com/Zcube7/h5-shop.git /srv/h5shop/app
+   cd /srv/h5shop/app && sudo -u shop -H npm ci && sudo -u shop -H npm run build:local
+   ```
+
+   在 2 核 2G 的机器上，`npm ci` 约 11 秒，构建约 7 秒。
+7. **systemd 服务** `/etc/systemd/system/h5shop.service`：
 
    ```ini
    [Unit]
@@ -66,7 +98,7 @@
    WantedBy=multi-user.target
    ```
 
-5. **Caddyfile**：自动申请并续期 HTTPS 证书。访问口令的失败限速按访客 IP 计算，所以要把真实 IP 传过去：
+8. **Caddyfile**：自动申请并续期 HTTPS 证书。访问口令的失败限速按访客 IP 计算，所以要把真实 IP 传过去：
 
    ```
    admin.example.cn {
