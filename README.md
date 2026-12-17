@@ -203,8 +203,8 @@ npm run start:local
 
 4197 原店仍仅限本机访问，临时内测链接不用于正式营业。要让员工在别的设备上全天使用后台，用线上入口 `npm run serve:public`：
 
-- 过渡期部署在一台 Windows 机器上，经 Cloudflare 命名隧道对外，见 [docs/deploy-windows.md](docs/deploy-windows.md)。
-- 备案后迁到内地云服务器，见 [docs/deploy-server.md](docs/deploy-server.md)。
+- 过渡期部署在香港轻量云服务器上（Caddy + systemd），备案后迁到内地云服务器，步骤都在 [docs/deploy-server.md](docs/deploy-server.md)。
+- 原定的 Windows 机器加 Cloudflare 命名隧道方案已归档（2026-12-17），香港服务器测速不合格时再启用，见 [docs/archive/2026-12-17-windows-cloudflare](docs/archive/2026-12-17-windows-cloudflare/README.md)。
 
 线上可以在“店铺设置”里关闭商城前台，由客服在后台“代客下单”。
 

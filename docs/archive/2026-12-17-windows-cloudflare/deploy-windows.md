@@ -1,4 +1,7 @@
-# 在 Windows 机器上过渡部署
+# 在 Windows 机器上过渡部署（已归档）
+
+> **已归档（2026-12-17）**：过渡期改用香港云服务器，见 [deploy-server.md](../../deploy-server.md)。这份文档和 `scripts/` 里的两个脚本只作备用，重新启用前先看同目录的 [README](README.md)，把脚本移回原位置。
+
 
 内地备案办下来之前，用一台常开的 Windows 机器作为线上服务器，约 10 名员工全天使用后台。
 
@@ -6,7 +9,7 @@
 - 员工先输**访问口令**，再用自己的员工账号登录。
 - 商城前台关闭，订单由客服在后台“代客下单”录入。
 
-备案后迁到内地服务器，见 [deploy-server.md](deploy-server.md)。
+备案后迁到内地服务器，见 [deploy-server.md](../../deploy-server.md)。
 
 下文的 `admin.example.com`、`ssh.example.com` 换成你的过渡域名。代码目录为 `C:\h5shop\app`，数据目录为 `C:\h5shop\data`，端口 4199。
 

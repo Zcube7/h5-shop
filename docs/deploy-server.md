@@ -1,8 +1,36 @@
-# 部署到内地云服务器（备案后）
+# 部署到云服务器（香港过渡，备案后迁内地）
 
-ICP 备案通过后，把线上服务从 Windows 过渡机迁到内地云服务器。代码不用改，和 Windows 用的是同一个线上入口 `npm run serve:public`，只是前面的 HTTPS 转发从 Cloudflare 隧道换成 Caddy。
+线上服务用 `npm run serve:public` 运行，前面由 Caddy 负责 HTTPS，systemd 负责开机自启和崩溃重启。部署分两步：
 
-## 备案要点
+1. 先在香港服务器上过渡。
+2. ICP 备案通过后，迁到内地服务器，步骤完全一样，代码不用改。
+
+## 香港过渡服务器
+
+- **不用 ICP 备案**：服务器在中国香港，域名用一个过渡域名就行，不能用准备拿去备案的正式域名。
+- **公安联网备案**：只给内部员工用、有访问口令的后台要不要办，暂时没查到明确说法。商城正式对外前再确认。
+- **购买**：用个人实名账号按月购买轻量服务器，至少 2 核 2G（要在服务器上安装依赖、构建前端），系统选 Ubuntu 24.04，只用 SSH 密钥登录。
+  - 首选腾讯云锐驰型，备选阿里云通用型。
+  - 选不限流量的套餐，阿里云不要选“国际型”。
+- **先测速再迁数据**：两家官方文档都写明，从内地访问香港服务器可能有较大延迟和丢包，不承诺跨境质量。
+  - 服务器和域名配好后，先只放一个空的测试店（见下面的“只做测速”）。
+  - 让员工在晚高峰用 4G 和家里宽带分别打开试试，没问题再迁正式数据。
+- **个人账号注意**：
+  - 开自动续费或定好提醒。到期会停机，之后数据会被释放。
+  - 账号开二次验证。
+  - 定期把备份下载回 Mac，不要只留在服务器上。
+- **以后迁走**：备案下来后，按下面的“迁移数据”换到内地服务器，改 DNS，香港服务器到期不再续费。
+
+### 只做测速
+
+正式数据迁过去之前，可以先放一个全新的空店，只用来测打开速度：
+
+1. 按“服务器准备”装好 Node、Caddy 和代码。
+2. 在服务器上用 `npm run serve:local` 起一次空店。它只监听本机：在 Mac 上执行 `ssh -L 4197:127.0.0.1:4197 <服务器>` 做端口转发，然后在 Mac 浏览器打开 `http://127.0.0.1:4197/admin.html`（要用 127.0.0.1，不能用 localhost），建一个测试管理员。
+3. 停掉它，执行 `npm run access:rotate`，再改用线上入口 `serve:public` 运行，让员工打开页面看速度。
+4. 测完把这个测试数据目录删掉，再迁正式数据。
+
+## 内地备案要点
 
 - 用公司主体办理。个人备案只能用于个人非经营性网站。
 - 服务器要在内地节点、包年包月，买满 3 个月（续费可以累计），在购买服务器的云厂商提交备案。
@@ -48,20 +76,39 @@ ICP 备案通过后，把线上服务从 Windows 过渡机迁到内地云服务�
    }
    ```
 
-## 从 Windows 迁移
+## 迁移数据
 
-1. 在 Windows 上停掉 `h5shop` 任务，然后执行 `npm run db:backup`。
+数据来源：第一次是这台 Mac 的 4197 店，以后从香港迁内地时是香港服务器。
+
+1. 停掉旧服务，然后执行 `npm run db:backup`。
+   - Mac 4197：停掉服务后，把 `~/Zcube7/h5-shop/kook.token` 移出数据目录，再备份。
+   - 香港服务器：执行 `systemctl stop h5shop`，再带上 `SHOP_DATA_DIR=/var/lib/h5shop` 备份。
 2. 把备份文件夹传到服务器的 `/var/lib/h5shop/backups/`，再执行 `npm run db:restore -- <备份编号>` 和 `npm run db:verify`，执行时都要带上 `SHOP_DATA_DIR=/var/lib/h5shop`。
-3. 把 KOOK 令牌放到 `/var/lib/h5shop/kook.token`，权限 600。Windows 上的令牌文件要移走。
+3. 把 KOOK 令牌放到 `/var/lib/h5shop/kook.token`，权限 600，只用 scp 传，不经过聊天、网页或 Git。同一个令牌只能在一处连接，旧机器上的令牌文件要移走。
 4. 在服务器上执行 `npm run access:rotate` 生成新口令，然后 `systemctl enable --now h5shop`。
 5. 把域名解析到服务器，用手机 4G 打开测试：输口令、登录、代客下单、看 KOOK 卡片。
-6. 确认无误后，停用 Windows 上的 cloudflared 服务和过渡域名。
+6. 确认无误后，停用旧服务器。迁内地时，香港服务器和过渡域名到期不再续费。
 
 ## 更新
 
-步骤和 Windows 一样：
-1. 备份。
-2. `git pull --ff-only`（`release` 分支）。
-3. 依赖有变化时执行 `npm ci`。
-4. 执行 `npm run build:local`，前端整体替换，不中断。
-5. 服务端有变化时执行 `systemctl restart h5shop`。
+在 Mac 上 SSH 到服务器执行更新脚本 [scripts/linux/update.sh](../scripts/linux/update.sh)，登录用户要有 sudo 权限：
+
+```bash
+ssh <服务器> 'sudo /srv/h5shop/app/scripts/linux/update.sh'
+```
+
+1. **检查**：拉取 `release` 分支，没有新提交就直接结束；和线上代码分叉了就停下，不动线上。
+2. **备份**：有新提交时先手动备份一次。
+3. **更新代码**：快进到 `release` 的最新提交。
+4. **依赖**：`package-lock.json` 有变化才执行 `npm ci`。
+5. **前端**：页面有变化才执行 `npm run build:local`。先构建到临时目录再整体替换，页面不中断。
+6. **重启**：服务端代码或它引用的 `src/mock`、`src/api`、`src/constants`、`src/utils` 有变化，才执行 `systemctl restart h5shop`，中断几秒。
+
+注意：
+- git、npm 和备份都以 `shop` 用户身份执行，只有重启服务用 root。
+- 线上代码目录有本地改动时，脚本会拒绝更新，所以不要在服务器上直接改代码。
+- 数据目录、分支、服务名可以用环境变量 `SHOP_DATA_DIR`、`BRANCH`、`SERVICE` 改。
+
+**回滚**：
+- 代码：在 Mac 上用 `git revert` 撤销出问题的提交，推到 `release`，再运行一次更新脚本。这样 `release` 一直只往前走，更新脚本照常能快进。不要在服务器上直接 `git checkout` 旧提交。
+- 数据：按 README 的“数据目录与备份”一节，用更新前的 `manual-` 备份或每天的 `auto-` 备份恢复。
