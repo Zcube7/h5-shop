@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { kookSettings } from '../src/mock/seed.js'
 import { fail } from '../src/mock/util.js'
 import { createClickHandler } from './kook-actions.mjs'
+import { applyMemberSync, memberPlan, normalizeMembers } from './kook-members.mjs'
 import { refOf, renderCard, testCard } from './kook-cards.mjs'
 import { createGateway, KOOK_API } from './kook-gateway.mjs'
 
@@ -32,15 +33,18 @@ export function readToken(root, env = process.env) {
 }
 
 export function kookClient({ token, fetch, now = Date.now }) {
-  return async function call(path, body) {
+  async function request(method, path, body, query) {
     let res
     try {
-      res = await fetch(KOOK_API + path, {
-        method: 'POST',
-        headers: { Authorization: 'Bot ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(15000),
-      })
+      const url = KOOK_API + path + (query ? '?' + new URLSearchParams(query) : '')
+      res = await fetch(url, method === 'GET'
+        ? { method, headers: { Authorization: 'Bot ' + token }, signal: AbortSignal.timeout(15000) }
+        : {
+            method,
+            headers: { Authorization: 'Bot ' + token, 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(15000),
+          })
     } catch (error) {
       throw new KookError('无法连接 KOOK：' + (error.cause?.code || error.name))
     }
@@ -55,6 +59,37 @@ export function kookClient({ token, fetch, now = Date.now }) {
     if (!res.ok || !json || json.code !== 0) throw new KookError('KOOK 返回错误：' + (json?.message || res.status))
     return json.data
   }
+  const call = (path, body) => request('POST', path, body)
+  // 只读接口：服务器列表、服务器信息（含角色名称）、成员列表
+  call.get = (path, query) => request('GET', path, undefined, query)
+  return call
+}
+
+const MEMBER_TTL = 30 * 60e3
+const MAX_PAGES = 40 // 每页 50 人，最多 2000 人
+
+/** 读取机器人所在服务器的成员和角色名称。guildId 为空时按设置、频道所在服务器、第一个服务器的顺序选。 */
+export async function loadGuildMembers(call, { guildId, settings }) {
+  const guilds = ((await call.get('/guild/list', { page_size: 50 }))?.items || []).map((g) => ({ id: String(g.id), name: g.name }))
+  const has = (id) => guilds.some((g) => g.id === id)
+  let id = has(guildId) ? guildId : has(settings.guildId) ? settings.guildId : ''
+  if (!id) {
+    const channel = settings.boosterChannelId || settings.csChannelId
+    if (channel) {
+      try { id = String((await call.get('/channel/view', { target_id: channel }))?.guild_id || '') } catch { id = '' }
+    }
+    if (!has(id)) id = guilds[0]?.id || ''
+  }
+  if (!id) throw new KookError('机器人还没有加入任何 KOOK 服务器')
+  const view = await call.get('/guild/view', { guild_id: id })
+  const roles = new Map((view?.roles || []).map((r) => [String(r.role_id), String(r.name)]))
+  const items = []
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const data = await call.get('/guild/user-list', { guild_id: id, page, page_size: 50 })
+    items.push(...(data?.items || []))
+    if (page >= (data?.meta?.page_total || 1)) break
+  }
+  return { guilds, guildId: id, guildName: view?.name || guilds.find((g) => g.id === id)?.name || '', members: normalizeMembers(items, roles) }
 }
 
 export function createKookBot({
@@ -66,6 +101,8 @@ export function createKookBot({
   const state = { gateway: token ? 'connecting' : 'off', paused: '', lastError: '', lastTest: null }
   const testCards = new Map()
   let draining = false, again = false, closed = false, poll = null, gateway = null
+  // 成员快照只在内存里，30 分钟后过期。status：idle | loading | ready | error
+  let roster = { status: 'idle', guilds: [] }
 
   const settings = () => kookSettings(db.load('settings'))
   const loadOrder = (id) => db.load('orders').find((o) => o.id === id)
@@ -219,6 +256,23 @@ export function createKookBot({
       if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
       setImmediate(() => test().catch((error) => log.error('KOOK 测试失败', error.message)))
     },
+    // 在请求事务里只登记状态，提交后在后台读取，页面轮询 members()。
+    fetchMembers(guildId = '') {
+      if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
+      if (roster.status === 'loading') return
+      const guilds = roster.guilds
+      roster = { status: 'loading', guilds, startedAt: now() }
+      setImmediate(() => loadGuildMembers(call, { guildId, settings: settings() })
+        .then((data) => { if (!closed) roster = { status: 'ready', ...data, fetchedAt: now(), expiresAt: now() + MEMBER_TTL } })
+        .catch((error) => {
+          if (!closed) roster = { status: 'error', guilds, error: error.message }
+          log.error('KOOK 成员读取失败', error.message)
+        }))
+    },
+    members() {
+      if (roster.status === 'ready' && now() > roster.expiresAt) roster = { status: 'idle', guilds: roster.guilds, expired: true }
+      return roster
+    },
     close() {
       closed = true
       timers.clearInterval(poll)
@@ -246,5 +300,32 @@ export function kookRoutes(db) {
     'GET /admin/kook/status': () => bot().status(),
     'POST /admin/kook/test': () => { bot().test(); return true },
     'POST /admin/kook/retry': () => ({ count: bot().retry() }),
+
+    // KOOK 成员同步：开始读取 → 轮询预览 → 应用所选。成员资料只在内存里。
+    'POST /admin/kook/members/fetch': ({ guildId }) => {
+      const id = guildId == null ? '' : String(guildId).trim()
+      if (id && !/^\d{1,20}$/.test(id)) fail(400, '服务器 ID 格式不正确')
+      bot().fetchMembers(id)
+      return { status: 'loading' }
+    },
+    'GET /admin/kook/members': () => {
+      const r = bot().members()
+      const head = { status: r.status, guilds: r.guilds || [], error: r.error || '', expired: !!r.expired }
+      if (r.status !== 'ready') return head
+      return {
+        ...head, guildId: r.guildId, guildName: r.guildName, fetchedAt: r.fetchedAt, expiresAt: r.expiresAt,
+        plan: memberPlan(r.members, db.load('staff'), db.load('customers')),
+      }
+    },
+    'POST /admin/kook/members/apply': ({ fetchedAt, bind, customers }) => {
+      const r = bot().members()
+      if (r.status !== 'ready' || r.fetchedAt !== fetchedAt) fail(409, '成员数据已过期或已重新读取，请刷新预览后再应用')
+      const plan = memberPlan(r.members, db.load('staff'), db.load('customers'))
+      const result = applyMemberSync(db, plan, { bind, customers })
+      // 记住这次用的服务器，下次默认读取它。
+      const settings = db.load('settings')
+      if (settings.kook?.guildId !== r.guildId) db.save('settings', { ...settings, kook: { ...kookSettings(settings), guildId: r.guildId } })
+      return result
+    },
   }
 }

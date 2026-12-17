@@ -167,7 +167,10 @@ function onMore(cmd, row) {
     <el-table v-loading="loading" :data="rows" row-key="id" empty-text="名册里还没有顾客">
       <el-table-column label="KOOK 昵称" min-width="200">
         <template #default="{ row }">
-          <div class="name">{{ row.kookName }}</div>
+          <div class="name">
+            {{ row.kookName }}
+            <span v-if="row.kookId" class="pill good kook" :title="'KOOK 用户 ID ' + row.kookId">已对上 KOOK</span>
+          </div>
           <div v-if="row.source" class="muted small">{{ row.source }}</div>
         </template>
       </el-table-column>
@@ -312,6 +315,10 @@ function onMore(cmd, row) {
 .name {
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+.kook {
+  margin-left: 4px;
+  font-weight: 500;
 }
 .small {
   font-size: 12px;

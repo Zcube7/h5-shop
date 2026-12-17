@@ -29,7 +29,8 @@ const readDoc = row => JSON.parse(row.doc)
 const present = (field, value) => value === undefined ? {} : { [field]: value }
 // v4：人员分层（员工账号 + 打手档案与专区，买家单独一层），字段拆成真正的列。
 // v5：顾客名册，关联买家后 KOOK 等级作为 VIP 保底。
-export const SCHEMA_VERSION = 5
+// v6：顾客名册记录 KOOK 用户 ID。
+export const SCHEMA_VERSION = 6
 const version = SCHEMA_VERSION
 
 /** hooks 仅供测试：afterSwap 在 v4 换表后调用，用来模拟升级中途失败。 */
@@ -193,6 +194,13 @@ export function openDatabase(path = dataDir(), hooks = {}) {
         if (sql.prepare('PRAGMA user_version').get().user_version >= 5) return
         sql.exec(readFileSync(new URL('roster-v5.sql', import.meta.url), 'utf8'))
         sql.exec('PRAGMA user_version=5')
+      })
+    }
+    if (current < 6) {
+      transaction(() => {
+        if (sql.prepare('PRAGMA user_version').get().user_version >= 6) return
+        sql.exec(readFileSync(new URL('roster-v6.sql', import.meta.url), 'utf8'))
+        sql.exec('PRAGMA user_version=6')
       })
     }
   } catch (error) { sql.close(); throw error }

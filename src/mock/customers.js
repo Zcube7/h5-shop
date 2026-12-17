@@ -51,7 +51,7 @@ export function customerRoutes(ctx) {
     const u = c.userId ? users.get(c.userId) : null
     return {
       id: c.id, kookName: c.kookName, kookTag: c.kookTag, vipFloor: c.vipFloor,
-      vipName: c.vipFloor ? VIP_NAMES[c.vipFloor] : '普通', userId: c.userId || '',
+      vipName: c.vipFloor ? VIP_NAMES[c.vipFloor] : '普通', userId: c.userId || '', kookId: c.kookId || '',
       user: u ? { id: u.id, nickname: u.nickname } : null,
       note: c.note, source: c.source, createdAt: c.createdAt, updatedAt: c.updatedAt,
     }
@@ -73,7 +73,7 @@ export function customerRoutes(ctx) {
           if (d.linked === 'no' && c.userId) return false
           if (kw) {
             const u = c.userId ? users.get(c.userId) : null
-            const fields = [c.kookName, c.kookTag, c.note, c.userId, u?.nickname]
+            const fields = [c.kookName, c.kookTag, c.note, c.userId, u?.nickname, c.kookId]
             if (!fields.some((v) => String(v || '').toLowerCase().includes(kw))) return false
           }
           return true
@@ -104,7 +104,7 @@ export function customerRoutes(ctx) {
       let c = existing
       if (c) Object.assign(c, { kookName, kookTag, note, vipFloor, updatedAt: t })
       else {
-        c = { id: nextCustomerId(list), kookName, kookTag, vipFloor, userId: '', note, source: '后台新增', createdAt: t, updatedAt: t }
+        c = { id: nextCustomerId(list), kookName, kookTag, vipFloor, userId: '', kookId: '', note, source: '后台新增', createdAt: t, updatedAt: t }
         list.push(c)
       }
       ctx.save('customers', list)

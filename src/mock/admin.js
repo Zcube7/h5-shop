@@ -301,10 +301,10 @@ function readSettings(patch, current) {
 function readKook(patch, current) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) fail(ERR.BAD_REQUEST, 'KOOK 设置格式错误')
   const k = { ...current }
-  for (const key of ['csChannelId', 'boosterChannelId']) {
+  for (const key of ['csChannelId', 'boosterChannelId', 'guildId']) {
     if (!(key in patch)) continue
     const v = trimStr(patch[key])
-    if (v && !/^\d{1,20}$/.test(v)) fail(ERR.BAD_REQUEST, '频道 ID 应为 1 ~ 20 位数字')
+    if (v && !/^\d{1,20}$/.test(v)) fail(ERR.BAD_REQUEST, key === 'guildId' ? '服务器 ID 应为 1 ~ 20 位数字' : '频道 ID 应为 1 ~ 20 位数字')
     k[key] = v
   }
   if ('enabled' in patch) k.enabled = patch.enabled === true

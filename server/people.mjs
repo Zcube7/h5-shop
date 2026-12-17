@@ -114,7 +114,7 @@ export function updateUser(sql, user) {
 // 顾客名册（v5）。业务层记录：{ id, kookName, kookTag, vipFloor, userId, note, source, createdAt, updatedAt }
 export function customerFromRow(r) {
   return {
-    id: r.id, kookName: r.kook_name, kookTag: r.kook_tag, vipFloor: r.vip_floor, userId: r.user_id ?? '',
+    id: r.id, kookName: r.kook_name, kookTag: r.kook_tag, vipFloor: r.vip_floor, userId: r.user_id ?? '', kookId: r.kook_id ?? '',
     note: r.note, source: r.source, createdAt: r.created_at, updatedAt: r.updated_at,
   }
 }
@@ -125,18 +125,21 @@ export function writeCustomers(sql, list) {
   for (const { id } of sql.prepare('SELECT id FROM customer_roster').all()) {
     if (!keep.has(id)) sql.prepare('DELETE FROM customer_roster WHERE id = ?').run(id)
   }
-  const current = new Map(sql.prepare('SELECT id, user_id FROM customer_roster').all().map(r => [r.id, r.user_id ?? '']))
+  // 关联买家、KOOK ID、昵称都是唯一的：要变的先腾出来，避免两条之间互换时短暂冲突。
+  const current = new Map(sql.prepare('SELECT id, user_id, kook_id, kook_name FROM customer_roster').all().map(r => [r.id, r]))
   for (const c of list) {
-    if (current.has(c.id) && current.get(c.id) !== (c.userId || '')) {
-      sql.prepare('UPDATE customer_roster SET user_id = NULL WHERE id = ?').run(c.id)
-    }
+    const old = current.get(c.id)
+    if (!old) continue
+    if ((old.user_id ?? '') !== (c.userId || '')) sql.prepare('UPDATE customer_roster SET user_id = NULL WHERE id = ?').run(c.id)
+    if ((old.kook_id ?? '') !== (c.kookId || '')) sql.prepare('UPDATE customer_roster SET kook_id = NULL WHERE id = ?').run(c.id)
+    if (old.kook_name !== c.kookName) sql.prepare("UPDATE customer_roster SET kook_name = '#' || id || '#' WHERE id = ?").run(c.id)
   }
-  const put = sql.prepare(`INSERT INTO customer_roster(id, kook_name, kook_tag, vip_floor, user_id, note, source, created_at, updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kook_name = excluded.kook_name, kook_tag = excluded.kook_tag,
-      vip_floor = excluded.vip_floor, user_id = excluded.user_id, note = excluded.note, source = excluded.source,
-      created_at = excluded.created_at, updated_at = excluded.updated_at`)
+  const put = sql.prepare(`INSERT INTO customer_roster(id, kook_name, kook_tag, vip_floor, user_id, kook_id, note, source, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kook_name = excluded.kook_name, kook_tag = excluded.kook_tag,
+      vip_floor = excluded.vip_floor, user_id = excluded.user_id, kook_id = excluded.kook_id, note = excluded.note,
+      source = excluded.source, created_at = excluded.created_at, updated_at = excluded.updated_at`)
   for (const c of list) {
-    put.run(c.id, c.kookName, c.kookTag ?? '', c.vipFloor ?? 0, c.userId || null, c.note ?? '', c.source ?? '',
+    put.run(c.id, c.kookName, c.kookTag ?? '', c.vipFloor ?? 0, c.userId || null, c.kookId || null, c.note ?? '', c.source ?? '',
       c.createdAt ?? 0, c.updatedAt ?? c.createdAt ?? 0)
   }
 }

@@ -1,0 +1,157 @@
+// KOOK 成员同步：把机器人读到的服务器成员归类，给出员工绑定建议和顾客名册变更，确认后写入。
+// 归类沿用导入名单的标签规则（server/kook-import.mjs）；成员列表只在内存里，不写数据库和日志。
+import { BOOSTER_RANKS, ROLE_TEXT } from '../src/constants/staff.js'
+import { nextCustomerId, syncVipFloors } from '../src/mock/customers.js'
+import { fail } from '../src/mock/util.js'
+import { classify, staffName } from './kook-import.mjs'
+
+const rankScore = (rank) => BOOSTER_RANKS.length - BOOSTER_RANKS.indexOf(rank)
+// 一人多个角色时取优先级最高的：客服 > 打手（等级高的优先）> 顾客（等级高的优先）> 无法识别
+const score = (c) => c.kind === 'cs' ? 300 : c.kind === 'booster' ? 200 + rankScore(c.rank) : c.kind === 'customer' ? 100 + c.vipFloor : 0
+
+/** 成员归类：返回 { kind, rank?, vipFloor?, aftersales?, tag }，tag 为起决定作用的角色名。 */
+export function classifyMember(nickname, roleNames) {
+  const tags = roleNames.length ? roleNames : ['']
+  let best = null
+  for (const tag of tags) {
+    const c = { ...classify({ nickname, tag }), tag }
+    if (!best || score(c) > score(best)) best = c
+  }
+  return best
+}
+
+/** 导入时写进内部备注的 KOOK 原昵称 */
+export const originalNickname = (note) => String(note || '').match(/KOOK 原昵称：(.+?)；/)?.[1] ?? ''
+
+/** 把 KOOK 接口的成员整理成统一格式，并归类。机器人账号不参与。 */
+export function normalizeMembers(items, roleNames) {
+  return items.filter((m) => !m.bot).map((m) => {
+    const nickname = String(m.nickname || m.username || '').trim()
+    const roles = (m.roles || []).map((id) => roleNames.get(String(id))).filter(Boolean)
+    return {
+      id: String(m.id), nickname, username: String(m.username || ''), identifyNum: String(m.identify_num || ''),
+      roles, ...classifyMember(nickname, roles),
+    }
+  })
+}
+
+const memberView = ({ id, nickname, username, identifyNum, kind, rank, vipFloor, tag }) =>
+  ({ id, nickname, username, identifyNum, kind, rank: rank || '', vipFloor: vipFloor ?? null, tag })
+
+/**
+ * 生成预览：员工绑定建议、名册变更、只列不改的人。members 为 normalizeMembers 的结果。
+ * 员工只看在职的客服和打手；已绑定给其他员工的成员不再作为候选。
+ */
+export function memberPlan(members, staff, customers) {
+  const byId = new Map(members.map((m) => [m.id, m]))
+  const boundTo = new Map(staff.filter((s) => s.kookId).map((s) => [s.kookId, s]))
+  const pool = members.filter((m) => !boundTo.has(m.id))
+  const rows = []
+  for (const st of staff.filter((s) => (s.role === 'cs' || s.role === 'booster') && s.status === 'active')) {
+    const base = { staffId: st.id, name: st.name, role: st.role, roleText: ROLE_TEXT[st.role], rank: st.profile?.rank || '' }
+    if (st.kookId) {
+      const m = byId.get(st.kookId)
+      rows.push({ ...base, status: m ? 'bound' : 'away', kookId: st.kookId, member: m ? memberView(m) : null, candidates: [] })
+      continue
+    }
+    const original = originalNickname(st.internalNote)
+    let candidates = original ? pool.filter((m) => m.nickname === original) : []
+    if (!candidates.length) candidates = pool.filter((m) => staffName(m.nickname) === st.name)
+    rows.push({
+      ...base, status: candidates.length === 1 ? 'auto' : candidates.length ? 'choose' : 'missing', kookId: '',
+      candidates: candidates.map((m) => ({ ...memberView(m), mismatch: m.kind !== st.role })),
+    })
+  }
+  // 同一成员被自动匹配给了两名员工：都改为需要选择。
+  const autoCount = new Map()
+  for (const r of rows) if (r.status === 'auto') autoCount.set(r.candidates[0].id, (autoCount.get(r.candidates[0].id) || 0) + 1)
+  for (const r of rows) {
+    if (r.status === 'auto' && autoCount.get(r.candidates[0].id) > 1) Object.assign(r, { status: 'choose', conflict: true })
+  }
+  const proposed = new Set(rows.flatMap((r) => r.candidates.map((c) => c.id)))
+  const unmatchedStaff = members
+    .filter((m) => (m.kind === 'cs' || m.kind === 'booster') && !boundTo.has(m.id) && !proposed.has(m.id))
+    .map(memberView)
+
+  // 名册：先按 KOOK ID 找，再按昵称找还没记 ID 的。
+  const create = []
+  const update = []
+  let same = 0
+  for (const m of members.filter((x) => x.kind === 'customer')) {
+    const c = customers.find((x) => x.kookId === m.id) || customers.find((x) => !x.kookId && x.kookName === m.nickname)
+    if (!c) {
+      const taken = customers.find((x) => x.kookName === m.nickname)
+      create.push({ ...memberView(m), problem: taken ? `名册里的「${m.nickname}」已对应其他 KOOK 账号` : '' })
+      continue
+    }
+    const changes = {
+      setId: !c.kookId, rename: c.kookName !== m.nickname, retag: c.kookTag !== m.tag, relevel: c.vipFloor !== m.vipFloor,
+    }
+    if (!Object.values(changes).some(Boolean)) {
+      same += 1
+      continue
+    }
+    const clash = changes.rename && customers.some((x) => x !== c && x.kookName === m.nickname)
+    update.push({
+      ...memberView(m), customerId: c.id, linked: !!c.userId, changes,
+      from: { kookName: c.kookName, kookTag: c.kookTag, vipFloor: c.vipFloor },
+      problem: clash ? `名册里已有另一位「${m.nickname}」` : '',
+    })
+  }
+  const present = new Set(members.map((m) => m.id))
+  const rosterAway = customers.filter((c) => c.kookId && !present.has(c.kookId)).map((c) => ({ id: c.id, kookName: c.kookName }))
+  const unknown = members.filter((m) => m.kind === 'unknown').map(memberView)
+  const counts = {
+    members: members.length,
+    staffRoles: members.filter((m) => m.kind === 'cs' || m.kind === 'booster').length,
+    customerRoles: members.filter((m) => m.kind === 'customer').length,
+    unknown: unknown.length,
+  }
+  return { counts, staff: rows, unmatchedStaff, unknown, customers: { create, update, same }, rosterAway }
+}
+
+/**
+ * 应用管理员勾选的项。bind：[{ staffId, kookId }]；customers：成员 ID 列表（名册新增或更新）。
+ * 逐项按当前预览校验，在调用方的事务里写入，返回写入数量。
+ */
+export function applyMemberSync(db, plan, { bind = [], customers = [] }, now = Date.now()) {
+  if (!Array.isArray(bind) || !Array.isArray(customers)) fail(400, '同步内容格式错误')
+  const staff = db.load('staff')
+  const used = new Set()
+  for (const { staffId, kookId } of bind) {
+    const row = plan.staff.find((r) => r.staffId === staffId)
+    if (!row || !['auto', 'choose'].includes(row.status)) fail(409, '员工绑定建议已变化，请重新读取成员')
+    if (!row.candidates.some((c) => c.id === kookId)) fail(409, `「${row.name}」的 KOOK 账号不在候选里，请重新读取成员`)
+    const owner = staff.find((s) => s.kookId === kookId)
+    if (owner || used.has(kookId)) fail(409, `同一个 KOOK 账号不能绑定两名员工（${row.name}）`)
+    used.add(kookId)
+    staff.find((s) => s.id === staffId).kookId = kookId
+  }
+  if (bind.length) db.save('staff', staff)
+
+  const list = db.load('customers')
+  let created = 0
+  let updated = 0
+  for (const memberId of new Set(customers.map(String))) {
+    const add = plan.customers.create.find((c) => c.id === memberId)
+    const change = plan.customers.update.find((c) => c.id === memberId)
+    const item = add || change
+    if (!item) fail(409, '名册变更已变化，请重新读取成员')
+    if (item.problem) fail(409, item.problem)
+    const fields = { kookName: item.nickname, kookTag: item.tag, vipFloor: item.vipFloor, kookId: item.id, updatedAt: now }
+    if (add) {
+      list.push({ id: nextCustomerId(list), ...fields, userId: '', note: '', source: 'KOOK 成员同步', createdAt: now })
+      created += 1
+    } else {
+      const c = list.find((x) => x.id === change.customerId)
+      if (!c) fail(409, '名册变更已变化，请重新读取成员')
+      Object.assign(c, fields)
+      updated += 1
+    }
+  }
+  if (created || updated) {
+    db.save('customers', list)
+    syncVipFloors({ load: db.load, save: db.save }, list)
+  }
+  return { bound: bind.length, created, updated }
+}

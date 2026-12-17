@@ -172,4 +172,8 @@ export const kookApi = {
   status: () => get('/kook/status'),
   test: () => post('/kook/test'),
   retry: () => post('/kook/retry'),
+  /** 成员同步：开始读取（guildId 可选）→ 轮询 members() → apply({ fetchedAt, bind, customers }) */
+  fetchMembers: (guildId) => post('/kook/members/fetch', { guildId }),
+  members: () => get('/kook/members', undefined, { silent: true }),
+  applyMembers: (data) => post('/kook/members/apply', data),
 }

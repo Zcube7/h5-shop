@@ -1,5 +1,5 @@
 // 各角色的菜单和能进的页面。路由守卫、左侧菜单都用这一份（真正的权限在接口里检查）。
-import { DocumentChecked, Goods, Headset, House, Lightning, Menu as MenuIcon, Odometer, Picture, Postcard, Setting, Tickets, Trophy, User, UserFilled } from '@element-plus/icons-vue'
+import { Connection, DocumentChecked, Goods, Headset, House, Lightning, Menu as MenuIcon, Odometer, Picture, Postcard, Setting, Tickets, Trophy, User, UserFilled } from '@element-plus/icons-vue'
 import { REAL_BACKEND } from '@/config'
 import { ROLE_HOME } from '@/constants/staff'
 
@@ -19,6 +19,7 @@ export const MENU = [
   { path: '/goods', group: 'goods', title: '商品', icon: Goods, roles: STAFF },
   { path: '/users', group: 'people', title: '用户', icon: User, roles: ADMIN },
   { path: '/customers', group: 'people', title: '顾客名册', icon: Postcard, roles: ADMIN },
+  { path: '/kook-members', group: 'people', title: 'KOOK 成员', icon: Connection, roles: REAL_BACKEND ? ADMIN : [] },
   { path: '/categories', group: 'goods', title: '分类', icon: MenuIcon, roles: ADMIN },
   { path: '/banners', group: 'goods', title: 'Banner', icon: Picture, roles: ADMIN },
   { path: '/audit', group: 'system', title: '登录与操作日志', icon: DocumentChecked, roles: REAL_BACKEND ? ADMIN : [] },

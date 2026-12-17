@@ -38,7 +38,7 @@ export const DEFAULT_SETTINGS = {
   lowStock: 5,
   vipThresholds: DEFAULT_VIP_THRESHOLDS,
   orderTypes: DEFAULT_ORDER_TYPES,
-  kook: { enabled: false, csChannelId: '', boosterChannelId: '', mentionAll: true },
+  kook: { enabled: false, csChannelId: '', boosterChannelId: '', mentionAll: true, guildId: '' }, // guildId：「KOOK 成员」页读取的服务器
 }
 
 /** 旧店铺没有 kook 字段，按默认值补齐。 */
