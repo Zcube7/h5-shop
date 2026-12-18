@@ -1,6 +1,7 @@
 // KOOK 新人进服欢迎私信：监听 joined_guild 事件，按 (guild_id, user_id) 持久化去重后发一次私信卡片。
+// 开启欢迎频道时，私信之后再在该频道发同一张卡并 @ 新人；和私信共用同一个去重名额，也只发一次。
 import { kookSettings } from '../src/mock/seed.js'
-import { welcomeCard } from './kook-cards.mjs'
+import { welcomeCard, welcomeChannelCard } from './kook-cards.mjs'
 
 const STALE_MS = 10 * 60e3
 const MAX_429_RETRIES = 4
@@ -70,7 +71,8 @@ export async function attachMemberNames(call, items, cache, now = Date.now) {
 export function createWelcomeHandler({ db, call, now = Date.now, log = console, timers = globalThis, paceMs = 1000 }) {
   const { sql } = db
   const { setTimeout, clearTimeout } = timers
-  const state = { lastError: '', lastTest: null }
+  // 频道欢迎的结果不入库（kook_welcomes 记的是私信），只保留最近一次，供设置页提示。
+  const state = { lastError: '', lastTest: null, channelLastError: '', channelLastSentAt: null }
   const pendingTimers = new Set()
   let selfId = null
   let closed = false
@@ -116,7 +118,7 @@ export function createWelcomeHandler({ db, call, now = Date.now, log = console, 
       .run(status, attempts, sentAt, lastError, guildId, userId)
   }
 
-  async function sendWithRateLimit(userId, content) {
+  async function sendWithRateLimit(path, body) {
     let attempts = 0
     while (true) {
       if (closed) return { cancelled: true, attempts }
@@ -128,7 +130,7 @@ export function createWelcomeHandler({ db, call, now = Date.now, log = console, 
       attempts += 1
       lastSendAt = now()
       try {
-        await call('/direct-message/create', { type: 10, target_id: userId, content })
+        await call(path, body)
         return { cancelled: false, attempts }
       } catch (error) {
         if (error?.name === 'KookError' && error.retryAt != null && attempts <= MAX_429_RETRIES && !closed) {
@@ -155,7 +157,7 @@ export function createWelcomeHandler({ db, call, now = Date.now, log = console, 
     if (!content) return finishRow(guildId, userId, 'skipped', 0, '欢迎内容为空')
 
     try {
-      const res = await sendWithRateLimit(userId, content)
+      const res = await sendWithRateLimit('/direct-message/create', { type: 10, target_id: userId, content })
       if (res.cancelled) return
       finishRow(guildId, userId, 'sent', res.attempts, null, now())
     } catch (error) {
@@ -164,6 +166,25 @@ export function createWelcomeHandler({ db, call, now = Date.now, log = console, 
       const status = isBlockedError(error) ? 'blocked' : 'failed'
       finishRow(guildId, userId, status, attempts, error.message)
       log.warn('KOOK 新人欢迎私信发送失败', status, error.message)
+    }
+    // 私信拒收或失败时照样在频道欢迎；频道失败不影响私信记录。
+    await welcomeInChannel(userId)
+  }
+
+  async function welcomeInChannel(userId) {
+    if (closed) return
+    const k = kookSettings(db.load('settings'))
+    if (!k.welcomeChannelEnabled || !k.welcomeChannelId) return
+    const content = welcomeChannelCard({ content: k.welcomeContent, image: k.welcomeImage, userId })
+    if (!content) return
+    try {
+      const res = await sendWithRateLimit('/message/create', { type: 10, target_id: k.welcomeChannelId, content })
+      if (res.cancelled) return
+      state.channelLastError = ''
+      state.channelLastSentAt = now()
+    } catch (error) {
+      state.channelLastError = error.message
+      log.warn('KOOK 新人频道欢迎发送失败', error.message)
     }
   }
 
@@ -197,10 +218,19 @@ export function createWelcomeHandler({ db, call, now = Date.now, log = console, 
     await queue
   }
 
-  async function sendTest(userId) {
+  // 测试不写去重记录。频道测试按已保存的欢迎频道发，@ 的是填写的测试用户。
+  async function sendTest(userId, { channel = false } = {}) {
     const at = now()
     try {
       const k = kookSettings(db.load('settings'))
+      if (channel) {
+        if (!k.welcomeChannelId) throw new Error('请先选择并保存欢迎频道')
+        const content = welcomeChannelCard({ content: k.welcomeContent, image: k.welcomeImage, userId })
+        if (!content) throw new Error('请先填写欢迎文案或配图链接')
+        await call('/message/create', { type: 10, target_id: k.welcomeChannelId, content })
+        state.lastTest = { at, ok: true, message: '已在欢迎频道发送测试消息' }
+        return
+      }
       const content = welcomeCard({ content: k.welcomeContent, image: k.welcomeImage })
       if (!content) throw new Error('请先填写欢迎文案或配图链接')
       await call('/direct-message/create', { type: 10, target_id: userId, content })
@@ -222,6 +252,9 @@ export function createWelcomeHandler({ db, call, now = Date.now, log = console, 
       failed: Number(counts?.failed || 0),
       lastError: state.lastError || last?.last_error || '',
       lastTest: state.lastTest,
+      channelEnabled: !!(k.welcomeChannelEnabled && k.welcomeChannelId),
+      channelLastError: state.channelLastError,
+      channelLastSentAt: state.channelLastSentAt,
     }
   }
 

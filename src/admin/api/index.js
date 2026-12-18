@@ -194,7 +194,7 @@ export const kookApi = {
   inviteRefresh: () => post('/kook/invites/refresh'),
   test: () => post('/kook/test'),
   publishWorkbench: (channelId, replace = false) => post('/kook/workbench', { channelId, replace }),
-  testWelcome: (userId = '') => post('/kook/welcome/test', { userId }),
+  testWelcome: (userId = '', channel = false) => post('/kook/welcome/test', { userId, channel }),
   /** 新人欢迎私信记录：{ status?, page, pageSize } → { total, counts, items } */
   welcomeRecords: ({ status = '', page = 1, pageSize = 20 } = {}) => get('/kook/welcome/records', { ...(status ? { status } : {}), page, pageSize }),
   uploadAsset: (dataUrl) => post('/kook/asset', { dataUrl }),

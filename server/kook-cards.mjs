@@ -145,12 +145,23 @@ export function testCard(shopName, at) {
 
 /** 新人进服欢迎私信卡片。正文支持 KMarkdown 与服务器自定义表情，配图按需附带。 */
 export function welcomeCard({ content, image }) {
+  return welcomeCardWith({ content, image })
+}
+
+/** 欢迎频道里的同一张卡，第一行 @ 新人。用户 ID 不合法或没有内容时返回空串，不发送。 */
+export function welcomeChannelCard({ content, image, userId }) {
+  const mention = met(String(userId ?? ''))
+  return mention ? welcomeCardWith({ content, image, mention }) : ''
+}
+
+function welcomeCardWith({ content, image, mention = '' }) {
   const textBody = String(content ?? '').trim()
   const imageSrc = String(image ?? '').trim()
+  if (!textBody && !imageSrc) return ''
   const modules = []
-  if (textBody) modules.push(section(textBody))
+  const lead = [mention, textBody].filter(Boolean).join('\n')
+  if (lead) modules.push(section(lead))
   if (imageSrc) modules.push({ type: 'container', elements: [{ type: 'image', src: imageSrc, size: 'lg' }] })
-  if (!modules.length) return ''
   return JSON.stringify([{ type: 'card', theme: 'invisible', size: 'lg', modules }])
 }
 

@@ -336,7 +336,10 @@ export function createKookBot({
         gateway: state.gateway, paused: state.paused, queued: count('queued'), failed: count('failed'),
         lastError: state.lastError || last?.last_error || '', lastTest: state.lastTest,
         reports: reports.status(),
-        welcome: welcome ? welcome.status() : { enabled: k.welcomeEnabled, pending: 0, sent: 0, blocked: 0, failed: 0, lastError: '', lastTest: null },
+        welcome: welcome ? welcome.status() : {
+          enabled: k.welcomeEnabled, pending: 0, sent: 0, blocked: 0, failed: 0, lastError: '', lastTest: null,
+          channelEnabled: !!(k.welcomeChannelEnabled && k.welcomeChannelId), channelLastError: '', channelLastSentAt: null,
+        },
         roleSync: roleSync.status(),
       }
     },
@@ -357,12 +360,15 @@ export function createKookBot({
       if (!call || !result.items.length) return result
       return { __async: async () => ({ ...result, items: await attachMemberNames(call, result.items, welcomeNames, now) }) }
     },
-    testWelcome(userId) {
+    testWelcome(userId, { channel = false } = {}) {
       if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
-      if (!/^\d{1,20}$/.test(userId || '')) fail(400, '请先绑定你的 KOOK 账号，或输入要接收测试私信的 KOOK 用户 ID')
+      if (!/^\d{1,20}$/.test(userId || '')) {
+        fail(400, channel ? '请先绑定你的 KOOK 账号，或输入测试时要 @ 的 KOOK 用户 ID' : '请先绑定你的 KOOK 账号，或输入要接收测试私信的 KOOK 用户 ID')
+      }
       const k = settings()
       if (!String(k.welcomeContent || '').trim() && !String(k.welcomeImage || '').trim()) fail(400, '请先填写欢迎文案或配图链接')
-      setImmediate(() => welcome.sendTest(userId).catch((error) => log.error('KOOK 欢迎私信测试失败', error.message)))
+      if (channel && !k.welcomeChannelId) fail(400, '请先选择并保存欢迎频道')
+      setImmediate(() => welcome.sendTest(userId, { channel }).catch((error) => log.error('KOOK 欢迎测试失败', error.message)))
     },
     uploadAsset(dataUrl) {
       if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
@@ -628,7 +634,7 @@ export function kookRoutes(db) {
     }),
     'POST /admin/kook/welcome/test': (d, meta) => {
       const target = String(d?.userId ?? '').trim() || String(meta?.me?.kookId || '')
-      bot().testWelcome(target)
+      bot().testWelcome(target, { channel: d?.channel === true })
       return true
     },
     'POST /admin/kook/asset': (d) => bot().uploadAsset(d?.dataUrl),

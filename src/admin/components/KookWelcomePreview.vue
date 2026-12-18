@@ -8,7 +8,13 @@ const props = defineProps({
   dirty: { type: Boolean, default: false },
   botName: { type: String, default: '玩神小助手' },
   botAvatar: { type: String, default: '' },
+  // 有值时可切换到「欢迎频道」视图：同一张卡，第一行 @ 新人。
+  channelName: { type: String, default: '' },
 })
+
+const view = ref('dm')
+const inChannel = computed(() => view.value === 'channel' && !!props.channelName)
+watch(() => props.channelName, (name) => { if (!name) view.value = 'dm' })
 
 const dark = ref(true)
 const emojiStage = ref({})
@@ -23,6 +29,7 @@ const displayBotName = computed(() => String(props.botName || '').trim() || '玩
 const avatarLetter = computed(() => displayBotName.value.slice(0, 1) || '玩')
 const lines = computed(() => parseKookMarkdown(props.content))
 const hasBody = computed(() => lines.value.length > 0 || !!imageSrc.value)
+const showMention = computed(() => inChannel.value && hasBody.value)
 const nowLabel = computed(() => {
   const d = new Date()
   const hh = String(d.getHours()).padStart(2, '0')
@@ -49,12 +56,18 @@ function onEmojiError(key) {
   <div class="kook-preview" :class="dark ? 'dark' : 'light'">
     <div class="bar">
       <div class="bar-left">
-        <span class="title">KOOK 私信效果预览</span>
+        <span class="title">{{ inChannel ? `KOOK 频道效果预览 · # ${channelName}` : 'KOOK 私信效果预览' }}</span>
         <span v-if="dirty" class="badge-dirty">未保存</span>
       </div>
-      <div class="theme-switch" role="group" aria-label="预览主题">
-        <button type="button" :class="{ active: dark }" @click="dark = true">深色</button>
-        <button type="button" :class="{ active: !dark }" @click="dark = false">浅色</button>
+      <div class="bar-right">
+        <div v-if="channelName" class="theme-switch" role="group" aria-label="预览位置">
+          <button type="button" :class="{ active: view === 'dm' }" @click="view = 'dm'">私信</button>
+          <button type="button" :class="{ active: view === 'channel' }" @click="view = 'channel'">频道</button>
+        </div>
+        <div class="theme-switch" role="group" aria-label="预览主题">
+          <button type="button" :class="{ active: dark }" @click="dark = true">深色</button>
+          <button type="button" :class="{ active: !dark }" @click="dark = false">浅色</button>
+        </div>
       </div>
     </div>
 
@@ -78,7 +91,8 @@ function onEmojiError(key) {
         </div>
 
         <div v-if="hasBody" class="card">
-          <div v-if="lines.length" class="section">
+          <div v-if="lines.length || showMention" class="section">
+            <div v-if="showMention" class="line"><span class="k-mention">@新成员</span></div>
             <template v-for="(line, li) in lines" :key="li">
               <div v-if="line.blank" class="spacer" />
               <div v-else class="line">
@@ -172,6 +186,7 @@ function onEmojiError(key) {
   border-bottom: 1px solid var(--kp-border);
 }
 .bar-left { display: flex; align-items: center; gap: 8px; }
+.bar-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .title { font-size: 12px; font-weight: 600; color: var(--kp-text); }
 .badge-dirty {
   font-size: 11px;

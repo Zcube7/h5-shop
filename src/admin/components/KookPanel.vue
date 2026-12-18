@@ -23,6 +23,7 @@ const emit = defineEmits(['saved'])
 const form = reactive({
   enabled: false, csChannelId: '', csChannelName: '', boosterChannelId: '', boosterChannelName: '', mentionAll: true, guildId: '',
   welcomeEnabled: false, welcomeGuildId: '', welcomeContent: '', welcomeImage: '',
+  welcomeChannelEnabled: false, welcomeChannelId: '', welcomeChannelName: '',
   ...props.initial,
 })
 const { saving: savingDispatch, conflict: dispatchConflict, submit: submitDispatch } = useKookSettings(form, [
@@ -30,6 +31,7 @@ const { saving: savingDispatch, conflict: dispatchConflict, submit: submitDispat
 ])
 const { saving: savingWelcome, conflict: welcomeConflict, submit: submitWelcome, saved: savedWelcome } = useKookSettings(form, [
   'welcomeEnabled', 'welcomeGuildId', 'welcomeContent', 'welcomeImage',
+  'welcomeChannelEnabled', 'welcomeChannelId', 'welcomeChannelName',
 ])
 const welcomeDirty = computed(() =>
   form.welcomeContent !== savedWelcome.welcomeContent || form.welcomeImage.trim() !== savedWelcome.welcomeImage,
@@ -94,14 +96,21 @@ function findChannelInfo(id) {
   return channelData.value.channels.find((c) => c.id === key) || channelData.value.resolved?.[key] || null
 }
 
+const CHANNEL_KEYS = {
+  cs: ['csChannelId', 'csChannelName'],
+  booster: ['boosterChannelId', 'boosterChannelName'],
+  welcome: ['welcomeChannelId', 'welcomeChannelName'],
+}
+
 function channelDisplayName(kind) {
-  const id = String(kind === 'cs' ? form.csChannelId : form.boosterChannelId).trim()
-  const saved = String(kind === 'cs' ? form.csChannelName : form.boosterChannelName).trim()
+  const [idKey, nameKey] = CHANNEL_KEYS[kind]
+  const id = String(form[idKey] || '').trim()
+  const saved = String(form[nameKey] || '').trim()
   return findChannelInfo(id)?.name || saved
 }
 
 function channelOptionsFor(kind) {
-  const id = String(kind === 'cs' ? form.csChannelId : form.boosterChannelId).trim()
+  const id = String(form[CHANNEL_KEYS[kind][0]] || '').trim()
   const list = channelData.value.channels
   if (!id || list.some((c) => c.id === id)) return list
   const info = findChannelInfo(id)
@@ -128,7 +137,7 @@ async function loadChannels({ guildId = selectedGuildId.value, extraIds = [] } =
   if (!status.value?.tokenConfigured) return
   loadingChannels.value = true
   try {
-    const ids = [...new Set([form.csChannelId, form.boosterChannelId, ...extraIds].map((v) => String(v || '').trim()).filter((v) => /^\d{1,20}$/.test(v)))]
+    const ids = [...new Set([form.csChannelId, form.boosterChannelId, form.welcomeChannelId, ...extraIds].map((v) => String(v || '').trim()).filter((v) => /^\d{1,20}$/.test(v)))]
     const res = await kookApi.channels({ guildId, channelIds: ids })
     if (!res) return
     channelData.value = {
@@ -140,7 +149,7 @@ async function loadChannels({ guildId = selectedGuildId.value, extraIds = [] } =
     }
     if (res.guildId) selectedGuildId.value = res.guildId
     if (res.bot) botProfile.value = res.bot
-    for (const [idKey, nameKey] of [['csChannelId', 'csChannelName'], ['boosterChannelId', 'boosterChannelName']]) {
+    for (const [idKey, nameKey] of Object.values(CHANNEL_KEYS)) {
       const cid = String(form[idKey] || '').trim()
       if (!cid) continue
       const info = findChannelInfo(cid)
@@ -154,8 +163,7 @@ async function loadChannels({ guildId = selectedGuildId.value, extraIds = [] } =
 }
 
 function onChannelChange(kind, rawVal) {
-  const idKey = kind === 'cs' ? 'csChannelId' : 'boosterChannelId'
-  const nameKey = kind === 'cs' ? 'csChannelName' : 'boosterChannelName'
+  const [idKey, nameKey] = CHANNEL_KEYS[kind]
   const val = String(rawVal ?? '').trim()
   form[idKey] = val
   if (!val) {
@@ -270,10 +278,14 @@ async function saveWelcome(reload = false) {
     ElMessage.warning('欢迎服务器 ID 只能是数字')
     return
   }
+  if (!reload && !validId(form.welcomeChannelId)) {
+    ElMessage.warning('欢迎频道 ID 只能是数字')
+    return
+  }
   const s = await submitWelcome(reload)
   if (!s) return
   emit('saved', s)
-  if (!reload) ElMessage.success('新人欢迎私信设置已保存')
+  if (!reload) ElMessage.success('新人欢迎设置已保存')
   load()
 }
 
@@ -339,11 +351,14 @@ async function onPickImage(event) {
   }
 }
 
-async function testWelcome() {
+async function testWelcome(channel = false) {
   const prefix = welcomeDirty.value ? '提示：当前有尚未保存的修改，测试将按上次已保存的内容发送。\n\n' : ''
+  const where = channelDisplayName('welcome') ? `# ${channelDisplayName('welcome')}` : `频道 ${form.welcomeChannelId}`
   const res = await ElMessageBox.prompt(
-    prefix + '填写接收测试私信的 KOOK 用户 ID（纯数字）；留空则发送到你当前账号绑定的 KOOK。',
-    '发送欢迎测试私信',
+    prefix + (channel
+      ? `会在欢迎频道（${where}）公开发一条测试欢迎，频道里所有人都能看到。填写要 @ 的 KOOK 用户 ID（纯数字）；留空则 @ 你当前账号绑定的 KOOK。`
+      : '填写接收测试私信的 KOOK 用户 ID（纯数字）；留空则发送到你当前账号绑定的 KOOK。'),
+    channel ? '在欢迎频道发送测试' : '发送欢迎测试私信',
     {
       inputPlaceholder: '留空发给当前管理员绑定的 KOOK',
       inputPattern: /^(\d{1,20})?$/,
@@ -355,8 +370,8 @@ async function testWelcome() {
   if (!res) return
   testingWelcome.value = true
   try {
-    await kookApi.testWelcome(res.value.trim())
-    ElMessage.success('正在发送欢迎测试私信，几秒后刷新状态')
+    await kookApi.testWelcome(res.value.trim(), channel)
+    ElMessage.success(channel ? '正在欢迎频道发送测试，几秒后刷新状态' : '正在发送欢迎测试私信，几秒后刷新状态')
     welcomeCooldown.value = 5
     window.clearInterval(cooldownTimer)
     cooldownTimer = window.setInterval(() => {
@@ -562,8 +577,8 @@ async function retry() {
     <!-- 二、新人进服欢迎私信 -->
     <div class="section-box">
       <div class="section-head">
-        <h4>二、新人进服欢迎私信</h4>
-        <span class="muted">新用户加入指定服务器时，自动私信发送一条欢迎卡片（可独立开启，不依赖派单通知）</span>
+        <h4>二、新人进服欢迎</h4>
+        <span class="muted">新用户加入指定服务器时，自动私信发一条欢迎卡片，也可以同时在欢迎频道 @ 新人发一条（可独立开启，不依赖派单通知）</span>
       </div>
       <el-form label-width="130px" class="form" :disabled="savingWelcome">
         <el-form-item label="开启新人欢迎私信">
@@ -573,6 +588,39 @@ async function retry() {
         <el-form-item label="欢迎服务器 ID">
           <el-input v-model="form.welcomeGuildId" placeholder="必须明确填写服务器 ID" maxlength="20" style="width: 260px" />
           <div class="hint">为避免测试机与正式机对同一服务器重复发送，不自动沿用成员同步服务器。</div>
+        </el-form-item>
+        <el-form-item label="同时在频道欢迎">
+          <el-switch v-model="form.welcomeChannelEnabled" />
+          <div class="hint">新人进服时，私信之后再在欢迎频道发一条同样内容的欢迎，开头 @ 这位新人。和私信一样每人只发一次；私信被拒收也照样在频道欢迎。需要先开启上面的欢迎私信。</div>
+        </el-form-item>
+        <el-form-item v-if="form.welcomeChannelEnabled" label="欢迎频道">
+          <el-select
+            :model-value="form.welcomeChannelId"
+            filterable
+            allow-create
+            default-first-option
+            clearable
+            placeholder="选择 KOOK 文字频道，或直接输入数字 ID"
+            style="width: 340px"
+            no-data-text="暂无文字频道，可直接输入数字 ID"
+            @change="(v) => onChannelChange('welcome', v)"
+          >
+            <el-option v-for="c in channelOptionsFor('welcome')" :key="c.id" :label="channelOptionLabel(c)" :value="c.id">
+              <div class="chan-opt">
+                <span><template v-if="c.parentName">{{ c.parentName }} / </template>{{ c.customOnly ? c.id : `# ${c.name}` }}</span>
+                <span class="chan-opt-id">{{ c.customOnly ? '自定义' : c.id }}</span>
+              </div>
+            </el-option>
+          </el-select>
+          <div v-if="form.welcomeChannelId.trim()" class="hint">
+            <template v-if="channelDisplayName('welcome')">
+              当前频道：<b># {{ channelDisplayName('welcome') }}</b> · ID：<code>{{ form.welcomeChannelId.trim() }}</code>
+            </template>
+            <template v-else>
+              ID：<code>{{ form.welcomeChannelId.trim() }}</code>（暂未在 KOOK 查到频道名称，可在上方「派单频道通知」里点「刷新频道」）
+            </template>
+          </div>
+          <div class="hint">机器人在这个频道需要有“发送文字消息”的权限。</div>
         </el-form-item>
 
         <div class="welcome-layout">
@@ -599,6 +647,7 @@ async function retry() {
             :dirty="welcomeDirty"
             :bot-name="botProfile?.username || ''"
             :bot-avatar="botProfile?.avatar || ''"
+            :channel-name="form.welcomeChannelEnabled ? (channelDisplayName('welcome') || '欢迎频道') : ''"
           />
         </div>
 
@@ -607,20 +656,30 @@ async function retry() {
             <span>待发 <b>{{ status.welcome.pending }}</b> · 已发 <b>{{ status.welcome.sent }}</b> · 拒收 <b>{{ status.welcome.blocked }}</b> · 失败 <b :class="{ warn: status.welcome.failed }">{{ status.welcome.failed }}</b></span>
             <el-button link type="primary" @click="welcomeRecordsOpen = true">查看记录</el-button>
             <div v-if="status.welcome.lastError" class="error">{{ status.welcome.lastError }}</div>
+            <div v-if="status.welcome.channelLastError" class="error">频道欢迎最近一次失败：{{ status.welcome.channelLastError }}</div>
+            <div v-else-if="status.welcome.channelLastSentAt" class="hint">频道欢迎最近一次发送：{{ time(status.welcome.channelLastSentAt) }}</div>
           </div>
         </el-form-item>
 
         <el-form-item>
           <KookSettingsConflict v-if="welcomeConflict" :loading="savingWelcome" @reload="saveWelcome(true)" />
           <div class="btn-row">
-            <el-button type="primary" :loading="savingWelcome" @click="saveWelcome()">保存欢迎私信设置</el-button>
-            <el-button :loading="testingWelcome" :disabled="!status?.tokenConfigured || welcomeCooldown > 0" @click="testWelcome">
+            <el-button type="primary" :loading="savingWelcome" @click="saveWelcome()">保存欢迎设置</el-button>
+            <el-button :loading="testingWelcome" :disabled="!status?.tokenConfigured || welcomeCooldown > 0" @click="testWelcome(false)">
               {{ welcomeCooldown > 0 ? `发送欢迎测试私信 (${welcomeCooldown}s)` : '发送欢迎测试私信' }}
             </el-button>
+            <el-button
+              v-if="status?.welcome?.channelEnabled"
+              :loading="testingWelcome"
+              :disabled="!status?.tokenConfigured || welcomeCooldown > 0"
+              @click="testWelcome(true)"
+            >
+              在欢迎频道测试
+            </el-button>
           </div>
-          <div class="hint">「发送欢迎测试私信」会直接私信发一条给指定的 KOOK 用户预览效果，不会占用真实进服的去重名额。</div>
+          <div class="hint">测试私信只发给指定的 KOOK 用户；频道测试会在已保存的欢迎频道公开发一条并 @ 指定用户。两种测试都不占用真实进服的去重名额。</div>
           <div v-if="status?.welcome?.lastTest" :class="status.welcome.lastTest.ok ? 'hint' : 'error'">
-            欢迎私信测试（{{ time(status.welcome.lastTest.at) }}）：{{ status.welcome.lastTest.message }}
+            欢迎测试（{{ time(status.welcome.lastTest.at) }}）：{{ status.welcome.lastTest.message }}
           </div>
         </el-form-item>
       </el-form>

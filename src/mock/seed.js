@@ -80,6 +80,8 @@ export const DEFAULT_SETTINGS = {
     reportAdminDailyEnabled: false, reportAdminWeeklyEnabled: false,
     reportDailyEnabled: false, reportWeeklyEnabled: false, reportQueryEnabled: false,
     welcomeEnabled: false, welcomeGuildId: '', welcomeContent: DEFAULT_WELCOME_CONTENT, welcomeImage: DEFAULT_WELCOME_IMAGE,
+    // 欢迎频道：私信之外，再在这个频道发同样的欢迎卡片并 @ 新人。只在开启欢迎私信时生效。
+    welcomeChannelEnabled: false, welcomeChannelId: '', welcomeChannelName: '',
     roleSyncEnabled: false,
     roleGuildId: '',
     vipRoleIds: { ...EMPTY_VIP_ROLE_IDS },

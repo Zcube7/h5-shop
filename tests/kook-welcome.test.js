@@ -6,13 +6,14 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SCHEMA_VERSION } from '../server/database.mjs'
 import { startServer } from '../server/index.mjs'
-import { welcomeCard } from '../server/kook-cards.mjs'
+import { welcomeCard, welcomeChannelCard } from '../server/kook-cards.mjs'
 import { extractKookEmojis, parseKookMarkdown, serializeKookDom } from '../src/admin/utils/kookMarkdown.js'
 import { DEFAULT_SETTINGS, DEFAULT_WELCOME_CONTENT, DEFAULT_WELCOME_IMAGE } from '../src/mock/seed.js'
 import { localShop } from './local-helpers.js'
 
 const GUILD_ID = '3076809726117191'
 const BOT_ID = '99990001'
+const WELCOME_CHANNEL = '8785381163703061'
 const credentials = (username) => {
   const password = randomUUID()
   return { username, password, confirmPassword: password }
@@ -33,6 +34,7 @@ function fakeKook({ selfId = BOT_ID, bots = new Set() } = {}) {
   const dmFailures = []
   const assetFailures = []
   const emojiFailures = []
+  const messageFailures = []
   const hiddenUsers = new Set()
   let userViews = 0
   const json = (body, init) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' }, ...init })
@@ -74,6 +76,10 @@ function fakeKook({ selfId = BOT_ID, bots = new Set() } = {}) {
       const fail = dmFailures.shift()
       if (fail) return fail(json)
     }
+    if (path === '/message/create') {
+      const fail = messageFailures.shift()
+      if (fail) return fail(json)
+    }
     if (path === '/message/create' || path === '/direct-message/create') {
       return json({ code: 0, data: { msg_id: 'm-' + calls.length } })
     }
@@ -91,7 +97,7 @@ function fakeKook({ selfId = BOT_ID, bots = new Set() } = {}) {
     emit(msg) { this.onmessage?.({ data: JSON.stringify(msg) }) }
   }
 
-  return { calls, sockets, dmFailures, assetFailures, emojiFailures, hiddenUsers, userViews: () => userViews, fetch, WebSocket }
+  return { calls, sockets, dmFailures, assetFailures, emojiFailures, messageFailures, hiddenUsers, userViews: () => userViews, fetch, WebSocket }
 }
 
 let shop
@@ -100,7 +106,7 @@ afterEach(async () => {
   shop = null
 })
 
-async function setup({ welcomeEnabled = true, welcomeGuildId = GUILD_ID, guildId = '', selfId = BOT_ID, bots = new Set(), now, welcomePaceMs = 0, log } = {}) {
+async function setup({ welcomeEnabled = true, welcomeGuildId = GUILD_ID, welcomeChannelId = '', guildId = '', selfId = BOT_ID, bots = new Set(), now, welcomePaceMs = 0, log } = {}) {
   const kook = fakeKook({ selfId, bots })
   const clock = now || Date.now
   shop = await localShop({
@@ -125,6 +131,7 @@ async function setup({ welcomeEnabled = true, welcomeGuildId = GUILD_ID, guildId
       guildId,
       welcomeEnabled,
       welcomeGuildId,
+      ...(welcomeChannelId && { welcomeChannelEnabled: true, welcomeChannelId }),
     },
   })
 
@@ -156,9 +163,10 @@ async function setup({ welcomeEnabled = true, welcomeGuildId = GUILD_ID, guildId
   }
 
   const dms = () => kook.calls.filter((c) => c.path === '/direct-message/create')
+  const posts = () => kook.calls.filter((c) => c.path === '/message/create')
   const rows = () => shop.db.sql.prepare('SELECT * FROM kook_welcomes ORDER BY created_at, user_id').all()
 
-  return { kook, admin, cs, me, socket, join, dms, rows }
+  return { kook, admin, cs, me, socket, join, dms, posts, rows }
 }
 
 describe('KOOK 新人进服欢迎私信', () => {
@@ -478,5 +486,108 @@ describe('KOOK 新人进服欢迎私信', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('KOOK 新人欢迎：欢迎频道 @ 新人', () => {
+  it('频道卡片和私信同一内容，第一行 @ 新人；用户 ID 不合法或没有内容时不生成', () => {
+    const dm = JSON.parse(welcomeCard({ content: DEFAULT_WELCOME_CONTENT, image: DEFAULT_WELCOME_IMAGE }))
+    const ch = JSON.parse(welcomeChannelCard({ content: DEFAULT_WELCOME_CONTENT, image: DEFAULT_WELCOME_IMAGE, userId: '5001' }))
+    expect(ch[0]).toMatchObject({ type: 'card', theme: 'invisible', size: 'lg' })
+    expect(ch[0].modules[0].text).toEqual({ type: 'kmarkdown', content: '(met)5001(met)\n' + DEFAULT_WELCOME_CONTENT })
+    expect(ch[0].modules.slice(1)).toEqual(dm[0].modules.slice(1))
+    expect(dm[0].modules[0].text.content).not.toContain('(met)')
+
+    // 只有配图时，@ 单独成一段
+    const imageOnly = JSON.parse(welcomeChannelCard({ content: '', image: DEFAULT_WELCOME_IMAGE, userId: '5001' }))
+    expect(imageOnly[0].modules[0].text.content).toBe('(met)5001(met)')
+    expect(welcomeChannelCard({ content: DEFAULT_WELCOME_CONTENT, image: '', userId: 'all' })).toBe('')
+    expect(welcomeChannelCard({ content: DEFAULT_WELCOME_CONTENT, image: '', userId: '' })).toBe('')
+    expect(welcomeChannelCard({ content: ' ', image: '', userId: '5001' })).toBe('')
+  })
+
+  it('开启后私信之外在欢迎频道 @ 新人发一次；退服重进和重启都不重复；默认不开启时不往频道发', async () => {
+    const off = await setup()
+    await off.join('5101')
+    await until(() => off.rows()[0]?.status === 'sent', '默认只发私信')
+    await wait(30)
+    expect(off.posts()).toHaveLength(0)
+    expect((await off.admin.get('/admin/kook/status')).welcome.channelEnabled).toBe(false)
+    await shop.close()
+
+    const t = await setup({ welcomeChannelId: WELCOME_CHANNEL })
+    expect((await t.admin.get('/admin/kook/status')).welcome.channelEnabled).toBe(true)
+    await t.join('5001')
+    await until(() => t.posts().length === 1, '频道欢迎发出')
+    expect(t.dms()).toHaveLength(1)
+    expect(t.posts()[0].body).toMatchObject({ type: 10, target_id: WELCOME_CHANNEL })
+    expect(t.posts()[0].body.content).toContain('(met)5001(met)')
+    expect(t.posts()[0].body.content).toContain('玩神电竞陪玩店')
+    expect(t.dms()[0].body.content).not.toContain('(met)')
+    expect(t.rows()[0].status).toBe('sent')
+    expect((await t.admin.get('/admin/kook/status')).welcome.channelLastSentAt).toBeGreaterThan(0)
+
+    await t.join('5001', { eventId: 'evt-rejoin' })
+    await shop.restart()
+    await t.socket()
+    await t.join('5001', { eventId: 'evt-after-restart' })
+    await wait(50)
+    expect(t.posts()).toHaveLength(1)
+  })
+
+  it('私信被拒收也照样在频道欢迎；机器人账号不欢迎；频道发送失败不影响私信记录并在状态里提示', async () => {
+    const t = await setup({ welcomeChannelId: WELCOME_CHANNEL, bots: new Set(['5202']) })
+    t.kook.dmFailures.push((json) => json({ code: 40300, message: '对方关闭了私信' }, { status: 403 }))
+    await t.join('5201')
+    await until(() => t.posts().length === 1, '拒收私信后仍在频道欢迎')
+    expect(t.rows().find((r) => r.user_id === '5201').status).toBe('blocked')
+    expect(t.posts()[0].body.content).toContain('(met)5201(met)')
+
+    await t.join('5202')
+    await until(() => t.rows().find((r) => r.user_id === '5202')?.status === 'skipped', '机器人跳过')
+    await wait(30)
+    expect(t.posts()).toHaveLength(1)
+
+    t.kook.messageFailures.push((json) => json({ code: 40300, message: '没有在该频道发言的权限' }, { status: 403 }))
+    await t.join('5203')
+    await until(async () => (await t.admin.get('/admin/kook/status')).welcome.channelLastError, '频道失败记入状态')
+    expect(t.rows().find((r) => r.user_id === '5203').status).toBe('sent')
+    expect((await t.admin.get('/admin/kook/status')).welcome.channelLastError).toContain('权限')
+
+    // 下一次成功后清掉错误提示
+    await t.join('5204')
+    await until(async () => !(await t.admin.get('/admin/kook/status')).welcome.channelLastError, '成功后清除错误')
+    expect(t.posts().at(-1).body.content).toContain('(met)5204(met)')
+  })
+
+  it('设置校验欢迎频道 ID，频道测试发到已保存的欢迎频道并 @ 指定用户，不写去重表', async () => {
+    const t = await setup()
+    expect((await t.admin.request('/admin/settings', {
+      method: 'POST',
+      body: { kook: { welcomeChannelEnabled: true, welcomeChannelId: '' } },
+    })).message).toMatch(/欢迎频道/)
+    expect((await t.admin.request('/admin/settings', {
+      method: 'POST',
+      body: { kook: { welcomeChannelEnabled: true, welcomeChannelId: 'abc' } },
+    })).message).toMatch(/频道 ID/)
+
+    // 没有保存欢迎频道时不能做频道测试
+    expect((await t.admin.request('/admin/kook/welcome/test', { method: 'POST', body: { channel: true } })).message).toMatch(/欢迎频道/)
+
+    await t.admin.post('/admin/settings', { kook: { welcomeChannelEnabled: true, welcomeChannelId: WELCOME_CHANNEL, welcomeChannelName: '欢迎来到玩神电竞' } })
+    const saved = await t.admin.get('/admin/settings')
+    expect(saved.kook).toMatchObject({ welcomeChannelEnabled: true, welcomeChannelId: WELCOME_CHANNEL, welcomeChannelName: '欢迎来到玩神电竞' })
+
+    await t.admin.post('/admin/kook/welcome/test', { channel: true })
+    await until(() => t.posts().length === 1, '频道测试发出')
+    expect(t.posts()[0].body).toMatchObject({ type: 10, target_id: WELCOME_CHANNEL })
+    expect(t.posts()[0].body.content).toContain('(met)3001(met)')
+    expect(t.dms()).toHaveLength(0)
+    expect(t.rows()).toHaveLength(0)
+    await until(async () => (await t.admin.get('/admin/kook/status')).welcome.lastTest?.ok, '测试结果')
+    expect((await t.admin.get('/admin/kook/status')).welcome.lastTest.message).toContain('欢迎频道')
+
+    // 客服无权调用
+    expect((await t.cs.request('/admin/kook/welcome/test', { method: 'POST', body: { channel: true } })).code).toBe(403)
   })
 })

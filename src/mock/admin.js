@@ -368,14 +368,14 @@ function readKook(patch, current, now) {
     boosterRoleIds: { ...(current.boosterRoleIds || {}) },
     extraStaffRoleIds: Array.isArray(current.extraStaffRoleIds) ? [...current.extraStaffRoleIds] : [],
   }
-  for (const key of ['csChannelId', 'boosterChannelId', 'guildId', 'welcomeGuildId', 'roleGuildId']) {
+  for (const key of ['csChannelId', 'boosterChannelId', 'welcomeChannelId', 'guildId', 'welcomeGuildId', 'roleGuildId']) {
     if (!(key in patch)) continue
     const v = trimStr(patch[key])
     const isGuild = key === 'guildId' || key === 'welcomeGuildId' || key === 'roleGuildId'
     if (v && !/^\d{1,20}$/.test(v)) fail(ERR.BAD_REQUEST, isGuild ? '服务器 ID 应为 1 ~ 20 位数字' : '频道 ID 应为 1 ~ 20 位数字')
     k[key] = v
   }
-  for (const [idKey, nameKey] of [['csChannelId', 'csChannelName'], ['boosterChannelId', 'boosterChannelName']]) {
+  for (const [idKey, nameKey] of [['csChannelId', 'csChannelName'], ['boosterChannelId', 'boosterChannelName'], ['welcomeChannelId', 'welcomeChannelName']]) {
     if (nameKey in patch) {
       if (typeof patch[nameKey] !== 'string') fail(ERR.BAD_REQUEST, '频道名称格式错误')
       const name = trimStr(patch[nameKey])
@@ -398,6 +398,7 @@ function readKook(patch, current, now) {
     k[key] = patch[key]
   }
   if ('welcomeEnabled' in patch) k.welcomeEnabled = patch.welcomeEnabled === true
+  if ('welcomeChannelEnabled' in patch) k.welcomeChannelEnabled = patch.welcomeChannelEnabled === true
   if ('welcomeContent' in patch) {
     if (typeof patch.welcomeContent !== 'string') fail(ERR.BAD_REQUEST, '欢迎文案格式错误')
     const content = patch.welcomeContent.replace(/\r\n?/g, '\n').trimEnd()
@@ -471,6 +472,7 @@ function readKook(patch, current, now) {
   if (k.welcomeEnabled && !String(k.welcomeContent || '').trim() && !String(k.welcomeImage || '').trim()) {
     fail(ERR.BAD_REQUEST, '开启新人欢迎私信前请填写欢迎文案或配图链接')
   }
+  if (k.welcomeChannelEnabled && !k.welcomeChannelId) fail(ERR.BAD_REQUEST, '开启频道欢迎前请选择或填写欢迎频道 ID')
   if (k.roleSyncEnabled && !k.roleGuildId) fail(ERR.BAD_REQUEST, '开启身份与权限同步前请选择或填写目标 KOOK 服务器 ID')
   if (k.roleSyncEnabled && k.vipCardEnabled && !String(k.vipCardContent || '').trim() && !String(k.vipCardImage || '').trim()) {
     fail(ERR.BAD_REQUEST, '开启 VIP 升级贺卡前请填写贺卡文案或配图链接')
