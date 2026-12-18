@@ -6,6 +6,7 @@ import { Refresh } from '@element-plus/icons-vue'
 import { DEFAULT_WELCOME_CONTENT, DEFAULT_WELCOME_IMAGE } from '@/mock/seed.js'
 import { kookApi, settingsApi } from '../api'
 import KookChannelMembersDialog from './KookChannelMembersDialog.vue'
+import KookReportSettings from './KookReportSettings.vue'
 import KookWelcomeEditor from './KookWelcomeEditor.vue'
 import KookWelcomeRecordsDialog from './KookWelcomeRecordsDialog.vue'
 import KookWelcomePreview from './KookWelcomePreview.vue'
@@ -183,6 +184,11 @@ function onDialogUpdated({ id, name, isPrivate }) {
   if (form.boosterChannelId.trim() === id) form.boosterChannelName = name
 }
 
+function onReportsSaved(settings) {
+  emit('saved', settings)
+  load()
+}
+
 async function saveDispatch() {
   if (!validId(form.csChannelId) || !validId(form.boosterChannelId)) {
     ElMessage.warning('频道 ID 只能是数字')
@@ -352,7 +358,7 @@ async function retry() {
 
 <template>
   <div class="panel">
-    <h3 class="panel-title">KOOK 机器人 <span class="extra muted">同一个机器人令牌即可同时负责派单频道通知和新人欢迎私信</span></h3>
+    <h3 class="panel-title">KOOK 机器人 <span class="extra muted">派单通知、欢迎私信、个人战报和经营报告共用一个机器人</span></h3>
 
     <div v-if="status" class="state">
       <div class="cell">
@@ -563,6 +569,14 @@ async function retry() {
           </div>
         </el-form-item>
       </el-form>
+    </div>
+
+    <div class="section-box">
+      <div class="section-head">
+        <h4>三、战报与经营报告</h4>
+        <span class="muted">按北京时间发送，日报为每天 24:00，周报为周日 24:00（周一至周日）。两项都开时周日晚发两份。</span>
+      </div>
+      <KookReportSettings :initial="initial" :reports="status?.reports" @saved="onReportsSaved" />
     </div>
 
     <KookWelcomeRecordsDialog v-model="welcomeRecordsOpen" />

@@ -259,7 +259,7 @@ function readOrderTypes(v) {
   return out
 }
 
-function readSettings(patch, current) {
+function readSettings(patch, current, now) {
   const s = { ...current }
   if ('shopName' in patch) {
     s.shopName = trimStr(patch.shopName)
@@ -295,12 +295,12 @@ function readSettings(patch, current) {
     if (v.some((n, i) => i && n <= v[i - 1])) fail(ERR.BAD_REQUEST, 'VIP 门槛要一档比一档高')
     s.vipThresholds = v
   }
-  if ('kook' in patch) s.kook = readKook(patch.kook, kookSettings(current))
+  if ('kook' in patch) s.kook = readKook(patch.kook, kookSettings(current), now)
   return s
 }
 
 // 频道编号只保存数字。开启时至少要有一个频道，机器人令牌另存在服务端，不经过设置接口。
-function readKook(patch, current) {
+function readKook(patch, current, now) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) fail(ERR.BAD_REQUEST, 'KOOK 设置格式错误')
   const k = { ...current }
   for (const key of ['csChannelId', 'boosterChannelId', 'guildId', 'welcomeGuildId']) {
@@ -321,6 +321,14 @@ function readKook(patch, current) {
   }
   if ('enabled' in patch) k.enabled = patch.enabled === true
   if ('mentionAll' in patch) k.mentionAll = patch.mentionAll === true
+  for (const field of ['reportDaily', 'reportWeekly', 'reportAdminDaily', 'reportAdminWeekly', 'reportQuery']) {
+    const key = field + 'Enabled'
+    if (!(key in patch)) continue
+    if (typeof patch[key] !== 'boolean') fail(ERR.BAD_REQUEST, '战报开关需要布尔值')
+    // 首次开启或重新开启只从下一个结算时点开始。时间由服务端记录。
+    if (field !== 'reportQuery' && !k[key] && patch[key]) k[field + 'Since'] = now
+    k[key] = patch[key]
+  }
   if ('welcomeEnabled' in patch) k.welcomeEnabled = patch.welcomeEnabled === true
   if ('welcomeContent' in patch) {
     if (typeof patch.welcomeContent !== 'string') fail(ERR.BAD_REQUEST, '欢迎文案格式错误')
@@ -1053,7 +1061,7 @@ export function adminRoutes(ctx, svc) {
     'GET /admin/settings': () => { const s = ctx.settings(); return { ...s, kook: kookSettings(s), storageChars: ctx.db.usage() } },
 
     'POST /admin/settings': (patch) => {
-      const s = readSettings(patch, ctx.settings())
+      const s = readSettings(patch, ctx.settings(), now())
       ctx.save('settings', s)
       return { ...s, kook: kookSettings(s), storageChars: ctx.db.usage() }
     },

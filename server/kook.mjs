@@ -8,6 +8,7 @@ import { createClickHandler } from './kook-actions.mjs'
 import { loadChannelMembers, loadChannels, updateChannelUser } from './kook-channels.mjs'
 import { applyMemberSync, memberPlan, normalizeMembers } from './kook-members.mjs'
 import { refOf, renderCard, testCard } from './kook-cards.mjs'
+import { createReports } from './kook-reports.mjs'
 import { createGateway, KOOK_API } from './kook-gateway.mjs'
 import { attachMemberNames, createWelcomeHandler, listWelcomeRecords, WELCOME_STATUSES } from './kook-welcome.mjs'
 
@@ -155,6 +156,7 @@ export function createKookBot({
   const staffById = () => new Map(db.load('staff').map((s) => [s.id, s]))
   const env_ = () => ({ staffById: staffById(), origin: publicOrigin() || null, kook: settings() })
   const call = token ? kookClient({ token, fetch, now }) : null
+  const reports = createReports({ db, call, now, log, timers })
   const welcome = call ? createWelcomeHandler({ db, call, now, log, timers, ...(welcomePaceMs !== undefined && { paceMs: welcomePaceMs }) }) : null
   // 按钮还能用的卡片，以及每种卡片的最新一轮，都跟随订单状态更新，例如开放报名后订单又被取消。
   // 更早轮次的卡片（改派前的派单、退回后重新开放前的报名）失效后保持原样。
@@ -292,6 +294,7 @@ export function createKookBot({
         available: true, tokenConfigured: !!token, tokenError: tokenError || '', enabled: k.enabled,
         gateway: state.gateway, paused: state.paused, queued: count('queued'), failed: count('failed'),
         lastError: state.lastError || last?.last_error || '', lastTest: state.lastTest,
+        reports: reports.status(),
         welcome: welcome ? welcome.status() : { enabled: k.welcomeEnabled, pending: 0, sent: 0, blocked: 0, failed: 0, lastError: '', lastTest: null },
       }
     },
@@ -427,6 +430,7 @@ export function createKookBot({
     close() {
       closed = true
       timers.clearInterval(poll)
+      reports.close()
       welcome?.close()
       gateway?.close()
       db.setOrderHook(null)
@@ -439,7 +443,7 @@ export function createKookBot({
     poll = timers.setInterval(drain, POLL_MS)
     poll.unref?.()
     const onClick = createClickHandler({ db, api, reply, testCards, now, log })
-    gateway = createGateway({ token, fetch, WebSocket, onClick, onJoin: welcome?.onJoin, onStatus: (s) => { state.gateway = s }, log, timers, debug: env.SHOP_KOOK_DEBUG === '1' })
+    gateway = createGateway({ token, fetch, WebSocket, onClick, onJoin: welcome?.onJoin, onReport: reports.onMessage, onStatus: (s) => { state.gateway = s }, log, timers, debug: env.SHOP_KOOK_DEBUG === '1' })
     bot.kick()
   }
   return bot
