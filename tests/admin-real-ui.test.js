@@ -41,6 +41,11 @@ beforeEach(() => {
 })
 
 describe('后台真实账号', () => {
+  it('打手领取 KOOK 工作台时不提交任何指定身份或收件人', () => {
+    boosterApi.sendKookWorkbench({ id: 's2', userId: '1002' })
+    expect(post).toHaveBeenCalledWith('/booster/kook-workbench', {})
+  })
+
   it('初始化时只发送必要的字段，身份恢复不依赖本地令牌', () => {
     authApi.setupStatus()
     expect(get).toHaveBeenCalledWith('/setup')

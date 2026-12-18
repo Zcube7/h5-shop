@@ -2,7 +2,7 @@
 // 打手接齐后等待客服开始服务，开始后才可查看服务资料和报单。
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CopyDocument, Edit, Refresh } from '@element-plus/icons-vue'
+import { ChatDotRound, CopyDocument, Edit, Refresh } from '@element-plus/icons-vue'
 import BoosterAvatar from '@/components/BoosterAvatar.vue'
 import PartnerPanel from './PartnerPanel.vue'
 import { REAL_BACKEND } from '@/config'
@@ -115,11 +115,27 @@ async function toggleOnline(v) {
   try {
     await authApi.setStatus({ online: v })
     data.value.me.online = v
+    data.value.me.shift = v ? 'on' : 'break'
     ElMessage.success(v ? '已开始接单' : '已切到休息，客服派单时会看到你在休息')
   } catch {
     /* 已提示 */
   } finally {
     switching.value = false
+  }
+}
+
+const sendingWorkbench = ref(false)
+async function sendWorkbench() {
+  if (sendingWorkbench.value) return
+  sendingWorkbench.value = true
+  try {
+    const { sent } = await boosterApi.sendKookWorkbench()
+    if (sent) ElMessage.success('工作台已发送，请查看你的 KOOK 私信')
+    else ElMessage.warning('工作台未发送，请稍后重试')
+  } catch {
+    /* 请求层已提示 */
+  } finally {
+    sendingWorkbench.value = false
   }
 }
 
@@ -274,8 +290,8 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
             :loading="switching"
             inline-prompt
             active-text="接单中"
-            inactive-text="休息"
-            style="--el-switch-on-color: #10b981"
+            :inactive-text="!data.me.online && data.me.shift === 'off' ? '已下班' : '休息'"
+            style="--el-switch-on-color: #047857; --el-switch-off-color: #64748b"
             @change="toggleOnline"
           />
         </div>
@@ -297,6 +313,10 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
         <div class="me-actions">
           <el-button type="primary" @click="$router.push('/b/hall')">抢单大厅</el-button>
           <el-button :icon="Refresh" :loading="loading" circle title="刷新" @click="load" />
+        </div>
+        <div v-if="REAL_BACKEND && auth.role === 'booster'" class="kook-entry">
+          <el-button :icon="ChatDotRound" :loading="sendingWorkbench" @click="sendWorkbench">领取 KOOK 工作台</el-button>
+          <span class="muted small">仅本人可见。私信机器人“工作台”也可领取。</span>
         </div>
       </div>
 
@@ -542,6 +562,15 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
   gap: 8px;
   align-items: center;
 }
+.kook-entry {
+  display: flex;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  align-items: center;
+  gap: 8px 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
 .spacer {
   flex: 1;
 }
@@ -771,6 +800,7 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
   .me .spacer { display: none; }
   .me-actions { width: 100%; }
   .me-actions .el-button--primary { flex: 1; height: 40px; font-size: 15px; }
+  .kook-entry .el-button { width: 100%; height: 40px; }
   .card { padding: 12px; }
   /* 手机上主操作按钮放大，好点 */
   .c-foot .el-button:not(.is-link) { height: 36px; padding: 0 16px; font-size: 14px; }

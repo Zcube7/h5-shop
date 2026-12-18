@@ -42,6 +42,7 @@ export const actionLabels = {
 
   'POST /admin/me/profile': '打手修改个人资料',
   'POST /admin/me/status': '打手更新接单设置',
+  'POST /admin/booster/kook-workbench': '打手申请 KOOK 私信工作台',
   'POST /admin/booster/partner/invite': '发送固排邀请',
   'POST /admin/booster/partner/cancel': '撤回固排邀请',
   'POST /admin/booster/partner/respond': '处理固排邀请',

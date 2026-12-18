@@ -31,7 +31,7 @@
 | `must_change_password` | 1 = 下次登录必须改密 |
 | `created_at`、`last_login_at` | 毫秒时间戳 |
 | `booster_archive` | 打手转岗后保留的原展示资料，转回打手时恢复。只由程序使用 |
-| `extra` | 其他未拆成列的字段（JSON） |
+| `extra` | JSON 扩展字段。`offDuty` 记录本人下班标记，`kookWorkbench` 仅保存本人绑定的 KOOK ID 和当前私信卡片编号，不保存私信正文 |
 
 ### `booster_profiles` 打手档案
 
@@ -40,7 +40,7 @@
 | 列 | 说明 |
 | --- | --- |
 | `staff_id` | 对应 `staff.id` |
-| `online` | 1 = 接单中，0 = 休息 |
+| `online` | 1 为接单中。0 时，本人工作台根据 `staff.extra.offDuty` 区分休息和下班，其他页面沿用休息状态 |
 | `max_active` | 同时接单上限（1～20） |
 | `rank` | 等级，从高到低：明星、魔王、PRO、顶级、技术S、技术A、娱乐 |
 | `gender` | `male`、`female` 或空 |

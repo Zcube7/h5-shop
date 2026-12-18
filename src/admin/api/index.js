@@ -47,6 +47,7 @@ export const boosterApi = {
   apply: (orderId, mode, partnerId, version) => post('/booster/hall/apply', { orderId, mode, partnerId, version }),
   withdrawApplication: (orderId, version) => post('/booster/hall/withdraw', { orderId, version }),
   workbench: () => get('/booster/workbench', undefined, { silent: true }),
+  sendKookWorkbench: () => post('/booster/kook-workbench', {}),
   /** month：'YYYY-MM' */
   orders: (month) => get('/booster/orders', { month }),
   detail: (id) => get('/booster/order', { id }),

@@ -5,10 +5,10 @@ import { boosterRankOrder } from '../constants/staff.js'
 import { boosterProfile } from './boosterProfiles.js'
 import { assignedBoosterIds } from './dispatch.js'
 import { dispatchPartners } from './partners.js'
-import { EMPTY_PERF, isBoosterActive, staffPerformance } from './stats.js'
+import { EMPTY_PERF, staffPerformance } from './stats.js'
 import { boosterInfo, gameCategories } from './staff.js'
 import { boosterOrderView, boosterStage, staffOrderView, viewContext } from './views.js'
-import { DAY, fail, monthStart } from './util.js'
+import { DAY, dayStart, fail, monthStart } from './util.js'
 
 const STAFF = ['admin', 'cs']
 const BOOSTER = ['booster']
@@ -24,6 +24,7 @@ export const WORK_ROUTE_ROLES = {
   'POST /admin/orders/confirm': ['admin'],
   'POST /admin/orders/reject-report': ['admin'],
   'GET /admin/booster/workbench': BOOSTER,
+  'POST /admin/booster/kook-workbench': BOOSTER,
   'GET /admin/booster/orders': BOOSTER,
   'GET /admin/booster/order': BOOSTER,
   'POST /admin/booster/accept': BOOSTER,
@@ -133,7 +134,9 @@ export function workRoutes(ctx, svc) {
       const c = viewContext(ctx, me)
       const t = now()
       const mine = ctx.load('orders').filter((o) => assignedBoosterIds(o).includes(me.id))
-      const month = staffPerformance(mine, monthStart(t)).get(me.id) || EMPTY_PERF
+      // 真实服务统一使用 Asia/Shanghai，今日与本月都按确认完成时间统计个人分成。
+      const today = staffPerformance(mine, dayStart(t), dayStart(t, 1)).get(me.id) || EMPTY_PERF
+      const month = staffPerformance(mine, monthStart(t), monthStart(t, 1)).get(me.id) || EMPTY_PERF
       const tabs = { assigned: [], awaitingStart: [], serving: [], confirming: [], completed: [] }
       for (const o of mine) {
         const stage = boosterStage(o)
@@ -144,7 +147,11 @@ export function workRoutes(ctx, svc) {
       for (const k of BOOSTER_ACTIVE_STATUSES) tabs[k].sort((a, b) => wait(a) - wait(b))
       tabs.completed.sort((a, b) => b.deliveredAt - a.deliveredAt)
       return {
-        me: { ...boosterInfo(me), ...(ctx.real && { hasLogin: !!me.passwordHash }), maxActive: me.maxActive, active: mine.filter(isBoosterActive).length },
+        me: {
+          ...boosterInfo(me), ...(ctx.real && { hasLogin: !!me.passwordHash }), maxActive: me.maxActive, active: month.active,
+          shift: me.online ? 'on' : me.offDuty ? 'off' : 'break',
+        },
+        today: { done: today.done, income: today.income },
         month: { done: month.done, income: month.income },
         tabs: Object.fromEntries(Object.entries(tabs).map(([k, list]) => [k, list.map((o) => boosterOrderView(o, c))])),
         serverNow: t,

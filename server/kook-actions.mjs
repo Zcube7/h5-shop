@@ -30,7 +30,25 @@ const ACTIONS = {
 const CARD_ACTIONS = { created: ['release'], released: ['apply', 'pair', 'withdraw'], dispatched: ['accept', 'decline'] }
 const channelOf = (kind, k) => (kind === 'created' ? k.csChannelId : k.boosterChannelId)
 
-export function createClickHandler({ db, api, reply, testCards, now = Date.now, log = console }) {
+// 订单卡与个人工作台共用。由业务接口在事务内再次核实当前绑定和账号状态。
+export function kookStaff(db, kookId) {
+  const st = db.load('staff').find((s) => s.kookId === kookId)
+  if (!st) fail(403, '你的 KOOK 账号还没有绑定店铺员工，请联系管理员')
+  if (st.status !== 'active') fail(403, '你的员工账号已停用')
+  if (!st.passwordHash) fail(403, '你的员工账号还没有开通后台登录，请联系管理员')
+  if (st.mustChangePassword) fail(403, '请先登录后台修改临时密码，再使用 KOOK 按钮')
+  return st
+}
+
+// 只保留事件编号。私信命令与按钮都可能在重连后被重复投递。
+export function claimKookEvent(db, eventId, at) {
+  return db.transaction(() => {
+    db.sql.prepare('DELETE FROM kook_clicks WHERE at<?').run(at - CLICK_TTL)
+    return db.sql.prepare('INSERT OR IGNORE INTO kook_clicks VALUES(?,?)').run(eventId, at).changes === 1
+  })
+}
+
+export function createClickHandler({ db, api, reply, testCards, workbench, now = Date.now, log = console }) {
   const { sql } = db
   const recent = new Map()
 
@@ -48,16 +66,6 @@ export function createClickHandler({ db, api, reply, testCards, now = Date.now, 
     return link ? (link.from === id ? link.to : link.from) : ''
   }
 
-  // 在业务事务内重新读取员工，停用、未开通登录或需要改密的账号一律不能操作。
-  const subject = (kookId) => () => {
-    const st = findStaff(kookId)
-    if (!st) fail(403, '你的 KOOK 账号还没有绑定店铺员工，请联系管理员')
-    if (st.status !== 'active') fail(403, '你的员工账号已停用')
-    if (!st.passwordHash) fail(403, '你的员工账号还没有开通后台登录，请联系管理员')
-    if (st.mustChangePassword) fail(403, '请先登录后台修改临时密码，再使用 KOOK 按钮')
-    return st
-  }
-
   return async function onClick(event) {
     const body = event?.extra?.body || {}
     const eventId = String(event?.msg_id ?? '')
@@ -73,11 +81,13 @@ export function createClickHandler({ db, api, reply, testCards, now = Date.now, 
     if (!/^[a-z]{1,16}(:[\w-]{1,32}){1,3}$/.test(value)) return ignore('按钮值格式不符')
 
     // 同一个事件只处理一次。保留 7 天，足够覆盖断线重连后的重复送达。
-    const fresh = db.transaction(() => {
-      sql.prepare('DELETE FROM kook_clicks WHERE at<?').run(now() - CLICK_TTL)
-      return sql.prepare('INSERT OR IGNORE INTO kook_clicks VALUES(?,?)').run(eventId, now()).changes === 1
-    })
-    if (!fresh) return
+    if (!claimKookEvent(db, eventId, now())) return
+
+    // 工作台只走私信链路，绝不使用频道回复（包括临时消息）。
+    if (value.startsWith('desk:')) {
+      if (event.channel_type !== 'PERSON') return
+      return workbench?.click({ userId, msgId, value })
+    }
 
     const [action, orderId, ...extra] = value.split(':')
     const k = kookSettings(db.load('settings'))
@@ -103,10 +113,11 @@ export function createClickHandler({ db, api, reply, testCards, now = Date.now, 
     if (channel !== channelOf(card.kind, k)) return reply(channel, userId, '这张卡片所在的频道已不再使用，请打开网页处理')
     const spec = ACTIONS[action]
     try {
-      const me = subject(userId)()
+      const subject = () => kookStaff(db, userId)
+      const me = subject()
       const data = spec.data(orderId, me, { partnerOf }, extra)
       if (action === 'pair' && !data.partnerId) fail(409, '你还没有固排搭档，请先在后台邀请')
-      api('POST', spec.path, data, { subject: subject(userId), key: 'kook-' + eventId, via: 'kook' })
+      api('POST', spec.path, data, { subject, key: 'kook-' + eventId, via: 'kook' })
       return reply(channel, userId, typeof spec.ok === 'function' ? spec.ok(data) : spec.ok)
     } catch (error) {
       if (!(error instanceof ApiError)) log.error('KOOK 按钮操作失败', error.message)

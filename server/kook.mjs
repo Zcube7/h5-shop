@@ -9,6 +9,7 @@ import { loadChannelMembers, loadChannels, updateChannelUser } from './kook-chan
 import { applyMemberSync, memberPlan, normalizeMembers } from './kook-members.mjs'
 import { refOf, renderCard, testCard } from './kook-cards.mjs'
 import { createGateway, KOOK_API } from './kook-gateway.mjs'
+import { createWorkbench } from './kook-workbench.mjs'
 import { attachMemberNames, createWelcomeHandler, listWelcomeRecords, WELCOME_STATUSES } from './kook-welcome.mjs'
 
 const POLL_MS = 5000
@@ -155,6 +156,7 @@ export function createKookBot({
   const staffById = () => new Map(db.load('staff').map((s) => [s.id, s]))
   const env_ = () => ({ staffById: staffById(), origin: publicOrigin() || null, kook: settings() })
   const call = token ? kookClient({ token, fetch, now }) : null
+  const workbench = call ? createWorkbench({ db, api, call, now, log }) : null
   const welcome = call ? createWelcomeHandler({ db, call, now, log, timers, ...(welcomePaceMs !== undefined && { paceMs: welcomePaceMs }) }) : null
   // 按钮还能用的卡片，以及每种卡片的最新一轮，都跟随订单状态更新，例如开放报名后订单又被取消。
   // 更早轮次的卡片（改派前的派单、退回后重新开放前的报名）失效后保持原样。
@@ -283,6 +285,10 @@ export function createKookBot({
 
   const bot = {
     ready: !!token,
+    workbench(me) {
+      if (!workbench) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
+      return workbench.issue(me)
+    },
     kick() { if (call && !closed) setImmediate(drain) },
     status() {
       const k = settings()
@@ -428,6 +434,7 @@ export function createKookBot({
       closed = true
       timers.clearInterval(poll)
       welcome?.close()
+      workbench?.close()
       gateway?.close()
       db.setOrderHook(null)
     },
@@ -438,17 +445,24 @@ export function createKookBot({
     db.setOrderHook(enqueue)
     poll = timers.setInterval(drain, POLL_MS)
     poll.unref?.()
-    const onClick = createClickHandler({ db, api, reply, testCards, now, log })
-    gateway = createGateway({ token, fetch, WebSocket, onClick, onJoin: welcome?.onJoin, onStatus: (s) => { state.gateway = s }, log, timers, debug: env.SHOP_KOOK_DEBUG === '1' })
+    const onClick = createClickHandler({ db, api, reply, testCards, workbench, now, log })
+    gateway = createGateway({
+      token, fetch, WebSocket, onClick, onJoin: welcome?.onJoin, onWorkbench: workbench.onCommand,
+      onStatus: (s) => { state.gateway = s }, log, timers, debug: env.SHOP_KOOK_DEBUG === '1',
+    })
     bot.kick()
   }
   return bot
 }
 
-/** 管理员接口。没有配置令牌时也能查看状态，便于排查。 */
+/** 打手仅允许领取本人私信工作台，其他接口仅管理员可用。 */
 export function kookRoutes(db) {
   const bot = () => db.kook || fail(404, '接口不存在')
   return {
+    'POST /admin/booster/kook-workbench': (data, { me }) => {
+      if (Object.keys(data).length) fail(400, '工作台只发给本人，不能指定接收人')
+      return bot().workbench(me)
+    },
     'GET /admin/kook/status': () => bot().status(),
     'POST /admin/kook/test': () => { bot().test(); return true },
     'GET /admin/kook/welcome/records': (d) => bot().welcomeRecords({
