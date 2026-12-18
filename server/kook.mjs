@@ -9,7 +9,7 @@ import { loadChannelMembers, loadChannels, updateChannelUser } from './kook-chan
 import { applyMemberSync, memberPlan, normalizeMembers } from './kook-members.mjs'
 import { refOf, renderCard, testCard } from './kook-cards.mjs'
 import { createGateway, KOOK_API } from './kook-gateway.mjs'
-import { createWelcomeHandler } from './kook-welcome.mjs'
+import { attachMemberNames, createWelcomeHandler, listWelcomeRecords, WELCOME_STATUSES } from './kook-welcome.mjs'
 
 const POLL_MS = 5000
 const BATCH = 20
@@ -148,6 +148,7 @@ export function createKookBot({
   // 成员快照只在内存里，30 分钟后过期。status：idle | loading | ready | error
   let roster = { status: 'idle', guilds: [] }
   const channelCache = new Map()
+  const welcomeNames = new Map()
 
   const settings = () => kookSettings(db.load('settings'))
   const loadOrder = (id) => db.load('orders').find((o) => o.id === id)
@@ -303,6 +304,13 @@ export function createKookBot({
       if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
       setImmediate(() => test().catch((error) => log.error('KOOK 测试失败', error.message)))
     },
+    // 欢迎私信记录。没配令牌时也能看，只是不显示昵称。
+    welcomeRecords({ status = '', page = 1, pageSize = 20 } = {}) {
+      if (status && !WELCOME_STATUSES.includes(status)) fail(400, '状态筛选不正确')
+      const result = listWelcomeRecords(sql, { status, page, pageSize })
+      if (!call || !result.items.length) return result
+      return { __async: async () => ({ ...result, items: await attachMemberNames(call, result.items, welcomeNames, now) }) }
+    },
     testWelcome(userId) {
       if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
       if (!/^\d{1,20}$/.test(userId || '')) fail(400, '请先绑定你的 KOOK 账号，或输入要接收测试私信的 KOOK 用户 ID')
@@ -443,6 +451,11 @@ export function kookRoutes(db) {
   return {
     'GET /admin/kook/status': () => bot().status(),
     'POST /admin/kook/test': () => { bot().test(); return true },
+    'GET /admin/kook/welcome/records': (d) => bot().welcomeRecords({
+      status: String(d?.status ?? '').trim(),
+      page: Math.max(1, Math.floor(Number(d?.page)) || 1),
+      pageSize: Math.min(100, Math.max(10, Math.floor(Number(d?.pageSize)) || 20)),
+    }),
     'POST /admin/kook/welcome/test': (d, meta) => {
       const target = String(d?.userId ?? '').trim() || String(meta?.me?.kookId || '')
       bot().testWelcome(target)

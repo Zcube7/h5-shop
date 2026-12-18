@@ -33,6 +33,8 @@ function fakeKook({ selfId = BOT_ID, bots = new Set() } = {}) {
   const dmFailures = []
   const assetFailures = []
   const emojiFailures = []
+  const hiddenUsers = new Set()
+  let userViews = 0
   const json = (body, init) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' }, ...init })
 
   async function fetch(url, init = {}) {
@@ -42,7 +44,9 @@ function fakeKook({ selfId = BOT_ID, bots = new Set() } = {}) {
     if (path === '/user/me') return json({ code: 0, data: { id: selfId, username: '小玩', bot: true } })
     if (path === '/user/view') {
       const uid = parsed.searchParams.get('user_id')
-      return json({ code: 0, data: { id: uid, bot: bots.has(uid) } })
+      userViews += 1
+      if (hiddenUsers.has(uid)) return json({ code: 40000, message: '用户不存在' }, { status: 400 })
+      return json({ code: 0, data: { id: uid, bot: bots.has(uid), nickname: '新人' + uid, username: 'u' + uid, identify_num: '0' + uid.slice(-3) } })
     }
     if (path === '/guild-emoji/list') {
       const fail = emojiFailures.shift()
@@ -87,7 +91,7 @@ function fakeKook({ selfId = BOT_ID, bots = new Set() } = {}) {
     emit(msg) { this.onmessage?.({ data: JSON.stringify(msg) }) }
   }
 
-  return { calls, sockets, dmFailures, assetFailures, emojiFailures, fetch, WebSocket }
+  return { calls, sockets, dmFailures, assetFailures, emojiFailures, hiddenUsers, userViews: () => userViews, fetch, WebSocket }
 }
 
 let shop
@@ -309,6 +313,44 @@ describe('KOOK 新人进服欢迎私信', () => {
     await Promise.all([t.join('8002'), t.join('8003')])
     await until(() => t.dms().length === 2, '两条限速私信发送完成')
     expect(Date.now() - started).toBeGreaterThanOrEqual(45)
+  })
+
+  it('管理员可查看欢迎私信记录：按进服时间倒序、按状态筛选、分页，并用机器人显示昵称（查不到的留空）', async () => {
+    const t = await setup()
+    // 客服不能看
+    expect((await t.cs.request('/admin/kook/welcome/records')).code).toBe(403)
+    expect((await t.admin.get('/admin/kook/welcome/records'))).toMatchObject({ total: 0, items: [], counts: { all: 0 } })
+
+    const insert = shop.db.sql.prepare('INSERT INTO kook_welcomes(guild_id,user_id,event_id,status,attempts,created_at,sent_at,last_error) VALUES(?,?,?,?,?,?,?,?)')
+    const base = Date.now() - 3600e3
+    insert.run(GUILD_ID, '3101', 'e1', 'sent', 1, base + 1000, base + 2000, null)
+    insert.run(GUILD_ID, '3102', 'e2', 'blocked', 1, base + 3000, null, '令牌无效或机器人没有权限：对方已关闭私信 (code 40300)')
+    insert.run(GUILD_ID, '3103', 'e3', 'sent', 3, base + 5000, base + 9000, null)
+    insert.run(GUILD_ID, '3104', 'e4', 'skipped', 0, base + 7000, null, '跳过机器人账号')
+    for (let i = 0; i < 21; i++) insert.run(GUILD_ID, String(4000 + i), 'f' + i, 'sent', 1, base - (i + 1) * 1000, base, null)
+    t.kook.hiddenUsers.add('3103')
+
+    const all = await t.admin.get('/admin/kook/welcome/records')
+    expect(all).toMatchObject({ total: 25, page: 1, pageSize: 20, counts: { all: 25, sent: 23, blocked: 1, skipped: 1, failed: 0, pending: 0 } })
+    expect(all.items).toHaveLength(20)
+    expect(all.items.slice(0, 4).map((r) => r.userId)).toEqual(['3104', '3103', '3102', '3101'])
+    expect(all.items[3]).toMatchObject({ status: 'sent', nickname: '新人3101', username: 'u3101', identifyNum: '0101', sentAt: base + 2000, lastError: '' })
+    expect(all.items[1]).toMatchObject({ userId: '3103', attempts: 3, nickname: '' })
+    expect(all.items[2]).toMatchObject({ status: 'blocked', lastError: expect.stringContaining('40300') })
+
+    const page2 = await t.admin.get('/admin/kook/welcome/records', { page: 2 })
+    expect(page2.items.map((r) => r.userId)).toEqual(['4016', '4017', '4018', '4019', '4020'])
+
+    const blocked = await t.admin.get('/admin/kook/welcome/records', { status: 'blocked' })
+    expect(blocked).toMatchObject({ total: 1, items: [{ userId: '3102' }] })
+    expect((await t.admin.request('/admin/kook/welcome/records?status=nope')).code).toBe(400)
+
+    // 昵称缓存：再看同一页不重复向 KOOK 查已查到的人
+    const views = t.kook.userViews()
+    await t.admin.get('/admin/kook/welcome/records', { status: 'blocked' })
+    expect(t.kook.userViews()).toBe(views)
+    // 只读：查看记录不会改动任何一条
+    expect(t.rows()).toHaveLength(25)
   })
 
   it('测试欢迎私信接口不写去重表且仅管理员可调用，设置校验要求明确填写欢迎服务器和 https 配图', async () => {

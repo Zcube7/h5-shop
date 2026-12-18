@@ -13,6 +13,60 @@ function isBlockedError(error) {
   return /私信|拒收|拉黑|屏蔽/.test(error.message || '')
 }
 
+export const WELCOME_STATUSES = ['pending', 'sent', 'blocked', 'skipped', 'failed']
+const NAME_TTL = 30 * 60e3
+const NAME_CACHE_LIMIT = 2000
+const NAME_CONCURRENCY = 4
+
+/** 读取真实进服新人的欢迎私信记录（测试私信不在这里）：按进服时间倒序分页，可按状态筛选。 */
+export function listWelcomeRecords(sql, { status = '', page = 1, pageSize = 20 } = {}) {
+  const where = status ? 'WHERE status=?' : ''
+  const args = status ? [status] : []
+  const total = Number(sql.prepare(`SELECT count(*) AS n FROM kook_welcomes ${where}`).get(...args).n)
+  const rows = sql.prepare(`SELECT guild_id,user_id,status,attempts,created_at,sent_at,last_error FROM kook_welcomes ${where}
+    ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`).all(...args, pageSize, (page - 1) * pageSize)
+  const counts = Object.fromEntries([['all', 0], ...WELCOME_STATUSES.map((s) => [s, 0])])
+  for (const r of sql.prepare('SELECT status, count(*) AS n FROM kook_welcomes GROUP BY status').all()) {
+    counts[r.status] = Number(r.n)
+    counts.all += Number(r.n)
+  }
+  return {
+    total, page, pageSize, counts,
+    items: rows.map((r) => ({
+      guildId: r.guild_id, userId: r.user_id, status: r.status, attempts: Number(r.attempts),
+      createdAt: Number(r.created_at), sentAt: r.sent_at == null ? null : Number(r.sent_at), lastError: r.last_error || '',
+      nickname: '', username: '', identifyNum: '',
+    })),
+  }
+}
+
+/** 用机器人把记录里的 KOOK 用户 ID 换成昵称：最多 4 个同时查，结果缓存 30 分钟；查不到的留空，不影响列表。 */
+export async function attachMemberNames(call, items, cache, now = Date.now) {
+  const out = items.map((it) => ({ ...it }))
+  let next = 0
+  const worker = async () => {
+    while (next < out.length) {
+      const it = out[next++]
+      const key = it.guildId + ':' + it.userId
+      let hit = cache.get(key)
+      if (!hit || now() - hit.at > NAME_TTL) {
+        try {
+          const u = await call.get('/user/view', { user_id: it.userId, guild_id: it.guildId })
+          hit = { at: now(), nickname: String(u?.nickname || u?.username || ''), username: String(u?.username || ''), identifyNum: String(u?.identify_num || '') }
+          cache.delete(key)
+          if (cache.size >= NAME_CACHE_LIMIT) cache.delete(cache.keys().next().value)
+          cache.set(key, hit)
+        } catch {
+          hit = null
+        }
+      }
+      if (hit) Object.assign(it, { nickname: hit.nickname, username: hit.username, identifyNum: hit.identifyNum })
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(NAME_CONCURRENCY, out.length) }, worker))
+  return out
+}
+
 export function createWelcomeHandler({ db, call, now = Date.now, log = console, timers = globalThis, paceMs = 1000 }) {
   const { sql } = db
   const { setTimeout, clearTimeout } = timers

@@ -7,6 +7,7 @@ import { DEFAULT_WELCOME_CONTENT, DEFAULT_WELCOME_IMAGE } from '@/mock/seed.js'
 import { kookApi, settingsApi } from '../api'
 import KookChannelMembersDialog from './KookChannelMembersDialog.vue'
 import KookWelcomeEditor from './KookWelcomeEditor.vue'
+import KookWelcomeRecordsDialog from './KookWelcomeRecordsDialog.vue'
 import KookWelcomePreview from './KookWelcomePreview.vue'
 
 const props = defineProps({ initial: { type: Object, required: true } })
@@ -39,6 +40,7 @@ const selectedGuildId = ref(props.initial?.guildId || '')
 const botProfile = ref(null)
 const channelData = ref({ guilds: [], guildId: '', guildName: '', channels: [], resolved: {} })
 const membersDialog = reactive({ open: false, channelId: '', channelName: '', kind: '' })
+const welcomeRecordsOpen = ref(false)
 let timer = 0
 let cooldownTimer = 0
 
@@ -543,6 +545,7 @@ async function retry() {
         <el-form-item v-if="status?.welcome" label="欢迎发送统计">
           <div class="welcome-meta">
             <span>待发 <b>{{ status.welcome.pending }}</b> · 已发 <b>{{ status.welcome.sent }}</b> · 拒收 <b>{{ status.welcome.blocked }}</b> · 失败 <b :class="{ warn: status.welcome.failed }">{{ status.welcome.failed }}</b></span>
+            <el-button link type="primary" @click="welcomeRecordsOpen = true">查看记录</el-button>
             <div v-if="status.welcome.lastError" class="error">{{ status.welcome.lastError }}</div>
           </div>
         </el-form-item>
@@ -562,6 +565,7 @@ async function retry() {
       </el-form>
     </div>
 
+    <KookWelcomeRecordsDialog v-model="welcomeRecordsOpen" />
     <KookChannelMembersDialog
       v-model="membersDialog.open"
       :channel-id="membersDialog.channelId"
@@ -660,6 +664,7 @@ async function retry() {
 }
 .image-row .el-input { flex: 1; min-width: 0; }
 .welcome-meta { width: 100%; font-size: 13px; color: var(--text-2, #4e5969); }
+.welcome-meta .el-button { margin-left: 10px; vertical-align: baseline; }
 .warn { color: var(--bad, #f53f3f); }
 
 @media (max-width: 760px) {

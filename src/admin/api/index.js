@@ -182,6 +182,8 @@ export const kookApi = {
   status: () => get('/kook/status'),
   test: () => post('/kook/test'),
   testWelcome: (userId = '') => post('/kook/welcome/test', { userId }),
+  /** 新人欢迎私信记录：{ status?, page, pageSize } → { total, counts, items } */
+  welcomeRecords: ({ status = '', page = 1, pageSize = 20 } = {}) => get('/kook/welcome/records', { ...(status ? { status } : {}), page, pageSize }),
   uploadAsset: (dataUrl) => post('/kook/asset', { dataUrl }),
   emojis: (guildId = '') => get('/kook/emojis', guildId ? { guildId } : undefined, { silent: true }),
   channels: ({ guildId = '', channelIds = [] } = {}) => get('/kook/channels', {
