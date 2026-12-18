@@ -1,5 +1,5 @@
 // 各角色的菜单和能进的页面。路由守卫、左侧菜单都用这一份（真正的权限在接口里检查）。
-import { Connection, Cpu, DataLine, DocumentAdd, DocumentChecked, Goods, Headset, House, Lightning, Menu as MenuIcon, Odometer, Picture, Postcard, Setting, Tickets, Trophy, User, UserFilled } from '@element-plus/icons-vue'
+import { Connection, Cpu, DataLine, Promotion, DocumentAdd, DocumentChecked, Goods, Headset, House, Lightning, Menu as MenuIcon, Odometer, Picture, Postcard, Setting, Tickets, Trophy, User, UserFilled } from '@element-plus/icons-vue'
 import { REAL_BACKEND } from '@/config'
 import { ROLE_HOME } from '@/constants/staff'
 
@@ -22,6 +22,7 @@ export const MENU = [
   { path: '/users', group: 'people', title: '商城用户', icon: User, roles: ADMIN },
   { path: '/customers', group: 'people', title: 'KOOK 顾客名册', icon: Postcard, roles: ADMIN },
   { path: '/kook', group: 'kook', title: 'KOOK 看板', icon: DataLine, roles: REAL_BACKEND ? ADMIN : [] },
+  { path: '/kook-invites', group: 'kook', title: '推广渠道', icon: Promotion, roles: REAL_BACKEND ? ADMIN : [] },
   { path: '/kook-members', group: 'kook', title: 'KOOK 成员', icon: Connection, roles: REAL_BACKEND ? ADMIN : [] },
   { path: '/kook-bot', group: 'kook', title: 'KOOK 机器人', icon: Cpu, roles: REAL_BACKEND ? ADMIN : [] },
   { path: '/categories', group: 'goods', title: '分类', icon: MenuIcon, roles: ADMIN },

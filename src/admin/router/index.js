@@ -30,6 +30,7 @@ const routes = [
       { path: 'customers', name: 'customers', component: () => import('../views/users/CustomerRoster.vue'), meta: { title: 'KOOK 顾客名册', menu: '/customers', desc: '从 KOOK 整理的顾客（VIP 和板板）；关联商城用户后，KOOK 等级作为商城 VIP 保底' } },
       ...(REAL_BACKEND ? [
         { path: 'kook', name: 'kook-dashboard', component: () => import('../views/kook/KookDashboard.vue'), meta: { title: 'KOOK 看板', menu: '/kook', desc: 'KOOK 服务器每天的新进、退出、活跃、回流和在线人数' } },
+        { path: 'kook-invites', name: 'kook-invites', component: () => import('../views/kook/KookInvites.vue'), meta: { title: '推广渠道', menu: '/kook-invites', desc: '每个推广来源一条专属 KOOK 邀请链接，比较各渠道带来的人进服、留存和消费' } },
         { path: 'kook-members', name: 'kook-members', component: () => import('../views/staff/KookMembers.vue'), meta: { title: 'KOOK 成员', menu: '/kook-members', desc: '读取 KOOK 服务器成员，绑定员工账号、更新 KOOK 顾客名册' } },
         { path: 'kook-bot', name: 'kook-bot', component: () => import('../views/kook/KookBot.vue'), meta: { title: 'KOOK 机器人', menu: '/kook-bot', desc: '派单通知频道、频道人员管理和新人欢迎私信' } },
       ] : []),

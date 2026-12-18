@@ -261,5 +261,8 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
     if (timer) timers.clearTimeout(timer)
   }
 
-  return { start, sync, refresh, record, onJoin, onExit, dashboard, close, state }
+  /** 最近一次采集到的成员名单 { guildId, byId, at }，推广渠道用它把被邀请的人对上成员。 */
+  const latestMembers = () => latest
+
+  return { start, sync, refresh, record, onJoin, onExit, dashboard, latestMembers, close, state }
 }
