@@ -23,7 +23,7 @@ const emit = defineEmits(['saved'])
 const form = reactive({
   enabled: false, csChannelId: '', csChannelName: '', boosterChannelId: '', boosterChannelName: '', mentionAll: true, guildId: '',
   welcomeEnabled: false, welcomeGuildId: '', welcomeContent: '', welcomeImage: '',
-  welcomeChannelEnabled: false, welcomeChannelId: '', welcomeChannelName: '',
+  welcomeChannelEnabled: false, welcomeChannelId: '', welcomeChannelName: '', welcomeChannelLines: [],
   ...props.initial,
 })
 const { saving: savingDispatch, conflict: dispatchConflict, submit: submitDispatch } = useKookSettings(form, [
@@ -31,11 +31,18 @@ const { saving: savingDispatch, conflict: dispatchConflict, submit: submitDispat
 ])
 const { saving: savingWelcome, conflict: welcomeConflict, submit: submitWelcome, saved: savedWelcome } = useKookSettings(form, [
   'welcomeEnabled', 'welcomeGuildId', 'welcomeContent', 'welcomeImage',
-  'welcomeChannelEnabled', 'welcomeChannelId', 'welcomeChannelName',
+  'welcomeChannelEnabled', 'welcomeChannelId', 'welcomeChannelName', 'welcomeChannelLines',
 ])
 const welcomeDirty = computed(() =>
-  form.welcomeContent !== savedWelcome.welcomeContent || form.welcomeImage.trim() !== savedWelcome.welcomeImage,
+  form.welcomeContent !== savedWelcome.welcomeContent || form.welcomeImage.trim() !== savedWelcome.welcomeImage
+  || JSON.stringify(greetingLines.value) !== JSON.stringify(savedWelcome.welcomeChannelLines || []),
 )
+// 编辑框一行一句，原样保存每一行（含空行），服务端再去掉空行和重复。
+const greetingText = computed({
+  get: () => (form.welcomeChannelLines || []).join('\n'),
+  set: (value) => { form.welcomeChannelLines = String(value).split('\n') },
+})
+const greetingLines = computed(() => [...new Set((form.welcomeChannelLines || []).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean))])
 
 const imagePicker = ref(null)
 const status = ref(null)
@@ -622,6 +629,19 @@ async function retry() {
           </div>
           <div class="hint">机器人在这个频道需要有“发送文字消息”的权限。</div>
         </el-form-item>
+        <el-form-item v-if="form.welcomeChannelEnabled" label="频道随机欢迎语">
+          <el-input
+            v-model="greetingText"
+            type="textarea"
+            :autosize="{ minRows: 4, maxRows: 12 }"
+            placeholder="一行一句，例如：欢迎 {user} 来到玩神电竞！"
+          />
+          <div class="hint">
+            每位新人随机抽一句放在频道欢迎卡片的第一行，<code>{user}</code> 是 @ 新人的位置；没写 <code>{user}</code> 的句子会把 @ 放在开头。
+            按普通文字发送，最多 300 句、每句不超过 100 字；留空则第一行只 @ 新人。私信不带欢迎语。
+            当前 <b>{{ greetingLines.length }}</b> 句。
+          </div>
+        </el-form-item>
 
         <div class="welcome-layout">
           <div class="welcome-editor">
@@ -648,6 +668,7 @@ async function retry() {
             :bot-name="botProfile?.username || ''"
             :bot-avatar="botProfile?.avatar || ''"
             :channel-name="form.welcomeChannelEnabled ? (channelDisplayName('welcome') || '欢迎频道') : ''"
+            :greetings="greetingLines"
           />
         </div>
 

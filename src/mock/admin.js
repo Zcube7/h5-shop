@@ -359,6 +359,21 @@ function readRoleId(raw, label = 'KOOK 角色 ID') {
   return v
 }
 
+// 频道随机欢迎语：一行一句，空行和重复的句子去掉。
+function readWelcomeLines(value) {
+  if (!Array.isArray(value)) fail(ERR.BAD_REQUEST, '频道欢迎语格式错误')
+  const lines = []
+  for (const raw of value) {
+    if (typeof raw !== 'string') fail(ERR.BAD_REQUEST, '频道欢迎语格式错误')
+    const line = raw.replace(/\s+/g, ' ').trim()
+    if (!line || lines.includes(line)) continue
+    if (textLen(line) > 100) fail(ERR.BAD_REQUEST, '每句频道欢迎语最多 100 个字')
+    lines.push(line)
+  }
+  if (lines.length > 300) fail(ERR.BAD_REQUEST, '频道欢迎语最多 300 句')
+  return lines
+}
+
 // 频道编号只保存数字。开启时至少要有一个频道，机器人令牌另存在服务端，不经过设置接口。
 function readKook(patch, current, now) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) fail(ERR.BAD_REQUEST, 'KOOK 设置格式错误')
@@ -399,6 +414,7 @@ function readKook(patch, current, now) {
   }
   if ('welcomeEnabled' in patch) k.welcomeEnabled = patch.welcomeEnabled === true
   if ('welcomeChannelEnabled' in patch) k.welcomeChannelEnabled = patch.welcomeChannelEnabled === true
+  if ('welcomeChannelLines' in patch) k.welcomeChannelLines = readWelcomeLines(patch.welcomeChannelLines)
   if ('welcomeContent' in patch) {
     if (typeof patch.welcomeContent !== 'string') fail(ERR.BAD_REQUEST, '欢迎文案格式错误')
     const content = patch.welcomeContent.replace(/\r\n?/g, '\n').trimEnd()

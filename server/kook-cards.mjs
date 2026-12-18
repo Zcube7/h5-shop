@@ -148,10 +148,22 @@ export function welcomeCard({ content, image }) {
   return welcomeCardWith({ content, image })
 }
 
-/** 欢迎频道里的同一张卡，第一行 @ 新人。用户 ID 不合法或没有内容时返回空串，不发送。 */
-export function welcomeChannelCard({ content, image, userId }) {
+/**
+ * 欢迎频道里的同一张卡，第一行是随机欢迎语并 @ 新人（没有欢迎语时只 @）。
+ * 欢迎语按普通文字处理，{user} 换成 @；用户 ID 不合法或没有内容时返回空串，不发送。
+ */
+export function welcomeChannelCard({ content, image, userId, greeting = '' }) {
   const mention = met(String(userId ?? ''))
-  return mention ? welcomeCardWith({ content, image, mention }) : ''
+  return mention ? welcomeCardWith({ content, image, mention: greetingLine(greeting, mention) }) : ''
+}
+
+const escapeText = (value) => String(value).replace(/\s+/g, ' ').replace(/[\\*~[\]()>\-_`:|#]/g, '\\$&')
+
+function greetingLine(greeting, mention) {
+  const line = String(greeting ?? '').replace(/\s+/g, ' ').trim()
+  if (!line) return mention
+  if (!line.includes('{user}')) return mention + ' ' + escapeText(line)
+  return line.split('{user}').map(escapeText).join(mention).trim()
 }
 
 function welcomeCardWith({ content, image, mention = '' }) {

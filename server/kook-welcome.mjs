@@ -78,6 +78,19 @@ export function createWelcomeHandler({ db, call, now = Date.now, log = console, 
   let closed = false
   let lastSendAt = 0
   let queue = Promise.resolve()
+  const recentGreetings = []
+
+  // 均匀随机抽一句，避开最近抽过的（句库有 n 句时最多避开 min(10, n-1) 句），连着几位新人不会撞句。
+  function pickGreeting(lines) {
+    const pool = (Array.isArray(lines) ? lines : []).filter((l) => typeof l === 'string' && l.trim())
+    if (!pool.length) return ''
+    const avoid = new Set(recentGreetings.slice(-Math.min(10, pool.length - 1)))
+    const candidates = pool.filter((l) => !avoid.has(l))
+    const pick = (candidates.length ? candidates : pool)[Math.floor(Math.random() * (candidates.length || pool.length))]
+    recentGreetings.push(pick)
+    if (recentGreetings.length > 20) recentGreetings.shift()
+    return pick
+  }
 
   // 启动时收尾上一次异常退出或重启中断的 pending 记录，不自动重发，宁可漏发也不重复。
   sql.prepare("UPDATE kook_welcomes SET status='failed',last_error='重启中断，不确定是否送达' WHERE status='pending'").run()
@@ -175,7 +188,8 @@ export function createWelcomeHandler({ db, call, now = Date.now, log = console, 
     if (closed) return
     const k = kookSettings(db.load('settings'))
     if (!k.welcomeChannelEnabled || !k.welcomeChannelId) return
-    const content = welcomeChannelCard({ content: k.welcomeContent, image: k.welcomeImage, userId })
+    const greeting = pickGreeting(k.welcomeChannelLines)
+    const content = welcomeChannelCard({ content: k.welcomeContent, image: k.welcomeImage, userId, greeting })
     if (!content) return
     try {
       const res = await sendWithRateLimit('/message/create', { type: 10, target_id: k.welcomeChannelId, content })
@@ -225,7 +239,7 @@ export function createWelcomeHandler({ db, call, now = Date.now, log = console, 
       const k = kookSettings(db.load('settings'))
       if (channel) {
         if (!k.welcomeChannelId) throw new Error('请先选择并保存欢迎频道')
-        const content = welcomeChannelCard({ content: k.welcomeContent, image: k.welcomeImage, userId })
+        const content = welcomeChannelCard({ content: k.welcomeContent, image: k.welcomeImage, userId, greeting: pickGreeting(k.welcomeChannelLines) })
         if (!content) throw new Error('请先填写欢迎文案或配图链接')
         await call('/message/create', { type: 10, target_id: k.welcomeChannelId, content })
         state.lastTest = { at, ok: true, message: '已在欢迎频道发送测试消息' }

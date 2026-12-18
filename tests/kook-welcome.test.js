@@ -560,6 +560,46 @@ describe('KOOK 新人欢迎：欢迎频道 @ 新人', () => {
     expect(t.posts().at(-1).body.content).toContain('(met)5204(met)')
   })
 
+  it('频道卡片第一行用随机欢迎语：{user} 换成 @，没写 {user} 时 @ 放开头，按普通文字转义；私信卡片不受影响', () => {
+    const first = (greeting) => JSON.parse(welcomeChannelCard({ content: '正文', image: '', userId: '5001', greeting }))[0].modules[0].text.content
+    expect(first('欢迎 {user} 来到玩神电竞！')).toBe('欢迎 (met)5001(met) 来到玩神电竞！\n正文')
+    expect(first('{user} 上线了，{user} 再次上线')).toBe('(met)5001(met) 上线了，(met)5001(met) 再次上线\n正文')
+    expect(first('大家好呀')).toBe('(met)5001(met) 大家好呀\n正文')
+    expect(first('{user} 发起了 *挑战 (met)all(met)')).toBe('(met)5001(met) 发起了 \\*挑战 \\(met\\)all\\(met\\)\n正文')
+    expect(first('   ')).toBe('(met)5001(met)\n正文')
+    expect(welcomeCard({ content: '正文', image: '' })).not.toContain('(met)')
+  })
+
+  it('欢迎语库在设置里保存：去掉空行和重复、限制长度和数量；进服时随机抽句且不连着重复，私信不带欢迎语', async () => {
+    const t = await setup({ welcomeChannelId: WELCOME_CHANNEL })
+    const save = (lines) => t.admin.request('/admin/settings', { method: 'POST', body: { kook: { welcomeChannelLines: lines } } })
+    expect((await save('一句')).message).toMatch(/格式错误/)
+    expect((await save(['x'.repeat(101)])).message).toMatch(/100 个字/)
+    expect((await save(Array.from({ length: 301 }, (_, i) => '第 ' + i + ' 句 {user}'))).message).toMatch(/300 句/)
+
+    await t.admin.post('/admin/settings', { kook: { welcomeChannelLines: ['  欢迎 {user} 来到玩神电竞！ ', '', '欢迎 {user} 来到玩神电竞！', '{user} 上线了'] } })
+    expect((await t.admin.get('/admin/settings')).kook.welcomeChannelLines).toEqual(['欢迎 {user} 来到玩神电竞！', '{user} 上线了'])
+
+    const firstLine = (post) => JSON.parse(post.body.content)[0].modules[0].text.content.split('\n')[0]
+    for (const [i, uid] of ['5301', '5302', '5303', '5304'].entries()) {
+      await t.join(uid)
+      await until(() => t.posts().length === i + 1, uid + ' 频道欢迎')
+    }
+    const lines = t.posts().map(firstLine)
+    for (const [i, uid] of ['5301', '5302', '5303', '5304'].entries()) {
+      expect([`欢迎 (met)${uid}(met) 来到玩神电竞！`, `(met)${uid}(met) 上线了`]).toContain(lines[i])
+    }
+    // 两句的库：相邻两位新人一定抽到不同的句子
+    const kinds = lines.map((l) => l.startsWith('欢迎'))
+    expect(kinds[0]).not.toBe(kinds[1])
+    expect(kinds[1]).not.toBe(kinds[2])
+    expect(kinds[2]).not.toBe(kinds[3])
+    for (const dm of t.dms()) {
+      expect(dm.body.content).not.toContain('来到玩神电竞！')
+      expect(dm.body.content).not.toContain('上线了')
+    }
+  })
+
   it('设置校验欢迎频道 ID，频道测试发到已保存的欢迎频道并 @ 指定用户，不写去重表', async () => {
     const t = await setup()
     expect((await t.admin.request('/admin/settings', {

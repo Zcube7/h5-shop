@@ -10,6 +10,8 @@ const props = defineProps({
   botAvatar: { type: String, default: '' },
   // 有值时可切换到「欢迎频道」视图：同一张卡，第一行 @ 新人。
   channelName: { type: String, default: '' },
+  // 频道视图第一行从这些欢迎语里随机抽一句，{user} 显示成 @新成员。
+  greetings: { type: Array, default: () => [] },
 })
 
 const view = ref('dm')
@@ -30,6 +32,23 @@ const avatarLetter = computed(() => displayBotName.value.slice(0, 1) || '玩')
 const lines = computed(() => parseKookMarkdown(props.content))
 const hasBody = computed(() => lines.value.length > 0 || !!imageSrc.value)
 const showMention = computed(() => inChannel.value && hasBody.value)
+const greetingIndex = ref(0)
+const greeting = computed(() => props.greetings[greetingIndex.value % Math.max(1, props.greetings.length)] || '')
+// 拆成文字和 @ 两种片段，按普通文字显示。
+const greetingParts = computed(() => {
+  const line = greeting.value
+  if (!line) return [{ mention: true }]
+  if (!line.includes('{user}')) return [{ mention: true }, { text: ' ' + line }]
+  return line.split('{user}').flatMap((text, i) => (i ? [{ mention: true }, { text }] : [{ text }])).filter((p) => p.mention || p.text)
+})
+function nextGreeting() {
+  const n = props.greetings.length
+  if (n < 2) return
+  let i = greetingIndex.value
+  while (i === greetingIndex.value) i = Math.floor(Math.random() * n)
+  greetingIndex.value = i
+}
+watch(() => props.greetings.length, () => { greetingIndex.value = 0 })
 const nowLabel = computed(() => {
   const d = new Date()
   const hh = String(d.getHours()).padStart(2, '0')
@@ -92,7 +111,13 @@ function onEmojiError(key) {
 
         <div v-if="hasBody" class="card">
           <div v-if="lines.length || showMention" class="section">
-            <div v-if="showMention" class="line"><span class="k-mention">@新成员</span></div>
+            <div v-if="showMention" class="line">
+              <template v-for="(p, pi) in greetingParts" :key="pi">
+                <span v-if="p.mention" class="k-mention">@新成员</span>
+                <template v-else>{{ p.text }}</template>
+              </template>
+              <button v-if="greetings.length > 1" type="button" class="next-greeting" @click="nextGreeting">换一句</button>
+            </div>
             <template v-for="(line, li) in lines" :key="li">
               <div v-if="line.blank" class="spacer" />
               <div v-else class="line">
@@ -187,6 +212,17 @@ function onEmojiError(key) {
 }
 .bar-left { display: flex; align-items: center; gap: 8px; }
 .bar-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.next-greeting {
+  margin-left: 8px;
+  padding: 0 6px;
+  border: 1px solid var(--kp-border, rgba(127, 127, 127, 0.35));
+  border-radius: 4px;
+  background: transparent;
+  color: var(--kp-muted, inherit);
+  font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+}
 .title { font-size: 12px; font-weight: 600; color: var(--kp-text); }
 .badge-dirty {
   font-size: 11px;

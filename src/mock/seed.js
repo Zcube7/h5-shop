@@ -82,6 +82,8 @@ export const DEFAULT_SETTINGS = {
     welcomeEnabled: false, welcomeGuildId: '', welcomeContent: DEFAULT_WELCOME_CONTENT, welcomeImage: DEFAULT_WELCOME_IMAGE,
     // 欢迎频道：私信之外，再在这个频道发同样的欢迎卡片并 @ 新人。只在开启欢迎私信时生效。
     welcomeChannelEnabled: false, welcomeChannelId: '', welcomeChannelName: '',
+    // 频道随机欢迎语：每句一行，{user} 是 @ 新人的位置。留空时频道卡片第一行只 @ 新人。私信不用。
+    welcomeChannelLines: [],
     roleSyncEnabled: false,
     roleGuildId: '',
     vipRoleIds: { ...EMPTY_VIP_ROLE_IDS },
@@ -106,6 +108,7 @@ export const kookSettings = (settings) => {
     vipRoleIds: { ...EMPTY_VIP_ROLE_IDS, ...(raw.vipRoleIds || {}) },
     boosterRoleIds: { ...EMPTY_BOOSTER_ROLE_IDS, ...(raw.boosterRoleIds || {}) },
     extraStaffRoleIds: Array.isArray(raw.extraStaffRoleIds) ? [...raw.extraStaffRoleIds] : [],
+    welcomeChannelLines: Array.isArray(raw.welcomeChannelLines) ? [...raw.welcomeChannelLines] : [],
   }
 }
 
