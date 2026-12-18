@@ -2,13 +2,14 @@
 // 新商品用独立编号，避免历史订单里的商品快照指向另一件商品。
 import { ERR } from '../api/errors.js'
 import { SHOP_CATEGORIES } from '../constants/catalog.js'
+import { DEFAULT_WELCOME_CHANNEL_LINES } from '../constants/kookWelcomeLines.js'
 import { BOOSTER_RANKS } from '../constants/staff.js'
 import { buildPosters } from './posters.js'
 import { DEFAULT_VIP_THRESHOLDS, normalizeVipTags } from '../constants/vip.js'
 import { ALNUM, DAY, DIGITS, fail, LOWER, makeRandStr } from './util.js'
 import { realFormField } from '../utils/serviceForm.js'
 
-export { realFormField }
+export { DEFAULT_WELCOME_CHANNEL_LINES, realFormField }
 
 export function mulberry32(seed) {
   let a = seed >>> 0
@@ -82,8 +83,8 @@ export const DEFAULT_SETTINGS = {
     welcomeEnabled: false, welcomeGuildId: '', welcomeContent: DEFAULT_WELCOME_CONTENT, welcomeImage: DEFAULT_WELCOME_IMAGE,
     // 欢迎频道：私信之外，再在这个频道发同样的欢迎卡片并 @ 新人。只在开启欢迎私信时生效。
     welcomeChannelEnabled: false, welcomeChannelId: '', welcomeChannelName: '',
-    // 频道随机欢迎语：每句一行，{user} 是 @ 新人的位置。留空时频道卡片第一行只 @ 新人。私信不用。
-    welcomeChannelLines: [],
+    // 频道随机欢迎语：每句一行，{user} 是 @ 新人的位置。默认预置 188 句精选欢迎语，清空时频道卡片第一行只 @ 新人。私信不用。
+    welcomeChannelLines: [...DEFAULT_WELCOME_CHANNEL_LINES],
     roleSyncEnabled: false,
     roleGuildId: '',
     vipRoleIds: { ...EMPTY_VIP_ROLE_IDS },
@@ -108,7 +109,7 @@ export const kookSettings = (settings) => {
     vipRoleIds: { ...EMPTY_VIP_ROLE_IDS, ...(raw.vipRoleIds || {}) },
     boosterRoleIds: { ...EMPTY_BOOSTER_ROLE_IDS, ...(raw.boosterRoleIds || {}) },
     extraStaffRoleIds: Array.isArray(raw.extraStaffRoleIds) ? [...raw.extraStaffRoleIds] : [],
-    welcomeChannelLines: Array.isArray(raw.welcomeChannelLines) ? [...raw.welcomeChannelLines] : [],
+    welcomeChannelLines: Array.isArray(raw.welcomeChannelLines) ? [...raw.welcomeChannelLines] : [...DEFAULT_WELCOME_CHANNEL_LINES],
   }
 }
 

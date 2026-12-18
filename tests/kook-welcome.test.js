@@ -8,7 +8,7 @@ import { SCHEMA_VERSION } from '../server/database.mjs'
 import { startServer } from '../server/index.mjs'
 import { welcomeCard, welcomeChannelCard } from '../server/kook-cards.mjs'
 import { extractKookEmojis, parseKookMarkdown, serializeKookDom } from '../src/admin/utils/kookMarkdown.js'
-import { DEFAULT_SETTINGS, DEFAULT_WELCOME_CONTENT, DEFAULT_WELCOME_IMAGE } from '../src/mock/seed.js'
+import { DEFAULT_SETTINGS, DEFAULT_WELCOME_CHANNEL_LINES, DEFAULT_WELCOME_CONTENT, DEFAULT_WELCOME_IMAGE, kookSettings } from '../src/mock/seed.js'
 import { localShop } from './local-helpers.js'
 
 const GUILD_ID = '3076809726117191'
@@ -570,8 +570,15 @@ describe('KOOK 新人欢迎：欢迎频道 @ 新人', () => {
     expect(welcomeCard({ content: '正文', image: '' })).not.toContain('(met)')
   })
 
-  it('欢迎语库在设置里保存：去掉空行和重复、限制长度和数量；进服时随机抽句且不连着重复，私信不带欢迎语', async () => {
+  it('欢迎语库默认预置 188 句精选欢迎语（旧库自动补齐、清空后保留为空）；保存时去掉空行和重复、限制长度和数量，进服随机抽句且私信不带欢迎语', async () => {
+    expect(DEFAULT_WELCOME_CHANNEL_LINES).toHaveLength(188)
+    expect(new Set(DEFAULT_WELCOME_CHANNEL_LINES).size).toBe(188)
+    expect(DEFAULT_WELCOME_CHANNEL_LINES.every((l) => l === l.replace(/\s+/g, ' ').trim() && l.includes('{user}') && [...l].length <= 100)).toBe(true)
+    expect(kookSettings({ kook: {} }).welcomeChannelLines).toEqual(DEFAULT_WELCOME_CHANNEL_LINES)
+    expect(kookSettings({ kook: { welcomeChannelLines: [] } }).welcomeChannelLines).toEqual([])
+
     const t = await setup({ welcomeChannelId: WELCOME_CHANNEL })
+    expect((await t.admin.get('/admin/settings')).kook.welcomeChannelLines).toEqual(DEFAULT_WELCOME_CHANNEL_LINES)
     const save = (lines) => t.admin.request('/admin/settings', { method: 'POST', body: { kook: { welcomeChannelLines: lines } } })
     expect((await save('一句')).message).toMatch(/格式错误/)
     expect((await save(['x'.repeat(101)])).message).toMatch(/100 个字/)
@@ -598,6 +605,13 @@ describe('KOOK 新人欢迎：欢迎频道 @ 新人', () => {
       expect(dm.body.content).not.toContain('来到玩神电竞！')
       expect(dm.body.content).not.toContain('上线了')
     }
+
+    // 显式清空保存后不会回填默认预设，第一行只 @ 新人
+    await t.admin.post('/admin/settings', { kook: { welcomeChannelLines: [] } })
+    expect((await t.admin.get('/admin/settings')).kook.welcomeChannelLines).toEqual([])
+    await t.join('5305')
+    await until(() => t.posts().length === 5, '5305 频道欢迎')
+    expect(firstLine(t.posts()[4])).toBe('(met)5305(met)')
   })
 
   it('设置校验欢迎频道 ID，频道测试发到已保存的欢迎频道并 @ 指定用户，不写去重表', async () => {

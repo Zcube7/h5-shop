@@ -3,7 +3,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { DEFAULT_WELCOME_CONTENT, DEFAULT_WELCOME_IMAGE } from '@/mock/seed.js'
+import { DEFAULT_WELCOME_CHANNEL_LINES, DEFAULT_WELCOME_CONTENT, DEFAULT_WELCOME_IMAGE } from '@/mock/seed.js'
 import { kookApi } from '../api'
 import { useKookSettings } from '../utils/useSettingsPatch'
 import KookSettingsConflict from './KookSettingsConflict.vue'
@@ -23,7 +23,7 @@ const emit = defineEmits(['saved'])
 const form = reactive({
   enabled: false, csChannelId: '', csChannelName: '', boosterChannelId: '', boosterChannelName: '', mentionAll: true, guildId: '',
   welcomeEnabled: false, welcomeGuildId: '', welcomeContent: '', welcomeImage: '',
-  welcomeChannelEnabled: false, welcomeChannelId: '', welcomeChannelName: '', welcomeChannelLines: [],
+  welcomeChannelEnabled: false, welcomeChannelId: '', welcomeChannelName: '', welcomeChannelLines: [...DEFAULT_WELCOME_CHANNEL_LINES],
   ...props.initial,
 })
 const { saving: savingDispatch, conflict: dispatchConflict, submit: submitDispatch } = useKookSettings(form, [
@@ -43,6 +43,7 @@ const greetingText = computed({
   set: (value) => { form.welcomeChannelLines = String(value).split('\n') },
 })
 const greetingLines = computed(() => [...new Set((form.welcomeChannelLines || []).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean))])
+const isDefaultGreetings = computed(() => JSON.stringify(greetingLines.value) === JSON.stringify(DEFAULT_WELCOME_CHANNEL_LINES))
 
 const imagePicker = ref(null)
 const status = ref(null)
@@ -311,13 +312,23 @@ async function test() {
 
 async function resetWelcome() {
   const ok = await ElMessageBox.confirm(
-    '将欢迎文案和配图恢复为默认模板？（恢复后需点「保存欢迎私信设置」才会生效）',
+    '将欢迎文案和配图恢复为默认模板？（恢复后需点「保存欢迎设置」才会生效）',
     '恢复默认模板',
     { confirmButtonText: '恢复默认', cancelButtonText: '取消', type: 'warning' },
   ).catch(() => null)
   if (!ok) return
   form.welcomeContent = DEFAULT_WELCOME_CONTENT
   form.welcomeImage = DEFAULT_WELCOME_IMAGE
+}
+
+async function resetGreetingLines() {
+  const ok = await ElMessageBox.confirm(
+    `将频道随机欢迎语恢复为默认预设的 ${DEFAULT_WELCOME_CHANNEL_LINES.length} 句？（恢复后需点「保存欢迎设置」才会生效）`,
+    '恢复默认欢迎语',
+    { confirmButtonText: '恢复默认', cancelButtonText: '取消', type: 'warning' },
+  ).catch(() => null)
+  if (!ok) return
+  form.welcomeChannelLines = [...DEFAULT_WELCOME_CHANNEL_LINES]
 }
 
 function readAsDataUrl(file) {
@@ -638,8 +649,9 @@ async function retry() {
           />
           <div class="hint">
             每位新人随机抽一句放在频道欢迎卡片的第一行，<code>{user}</code> 是 @ 新人的位置；没写 <code>{user}</code> 的句子会把 @ 放在开头。
-            按普通文字发送，最多 300 句、每句不超过 100 字；留空则第一行只 @ 新人。私信不带欢迎语。
+            按普通文字发送，最多 300 句、每句不超过 100 字；清空则第一行只 @ 新人。私信不带欢迎语。
             当前 <b>{{ greetingLines.length }}</b> 句。
+            <el-button v-if="!isDefaultGreetings" link type="primary" @click="resetGreetingLines">恢复默认预设（{{ DEFAULT_WELCOME_CHANNEL_LINES.length }} 句）</el-button>
           </div>
         </el-form-item>
 
