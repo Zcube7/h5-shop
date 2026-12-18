@@ -112,6 +112,7 @@ async function findBuyer(keyword) {
       <el-form label-width="90px" @submit.prevent="save">
         <el-form-item label="KOOK 昵称" required>
           <el-input v-model.trim="form.kookName" maxlength="32" placeholder="可同名，请核对 KOOK ID" />
+          <span v-if="customer?.kookProfile" class="muted hint">这里修改本地记录。最新昵称和曾用名请在顾客详情中查看。</span>
         </el-form-item>
         <el-form-item label="KOOK ID">
           <el-input v-model.trim="form.kookId" maxlength="20" placeholder="完整的数字用户 ID，不是 # 后的四位编号" />

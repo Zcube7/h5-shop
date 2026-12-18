@@ -259,7 +259,7 @@ async function submit() {
               v-for="b in visibleBoosters" :key="b.id" type="button" class="choice person"
               :aria-pressed="boosterIds.includes(b.id)" :disabled="busy || (full && !boosterIds.includes(b.id))" @click="toggleBooster(b.id)"
             >
-              <span class="avatar" aria-hidden="true"><BoosterAvatar :id="b.id" :name="b.name" :avatar="b.avatar" /></span>
+              <span class="avatar" aria-hidden="true"><BoosterAvatar :id="b.id" :name="b.name" :avatar="b.avatar" :kook-avatar="b.kookAvatar" /></span>
               <b>{{ b.name }}<small v-if="b.family">小窝</small><span v-if="b.rank" class="rank">{{ b.rank }}</span></b>
               <van-icon v-if="boosterIds.includes(b.id)" name="checked" class="check" />
             </button>

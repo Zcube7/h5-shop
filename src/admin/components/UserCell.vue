@@ -1,19 +1,17 @@
 <script setup>
-// 头像（昵称首字 + 底色，和商城一样）+ 昵称 + ID
+import ProfileAvatar from '@/components/ProfileAvatar.vue'
+
 // 插槽：tag 跟在昵称后面（比如「商城当前用户」）；sub 换掉第二行（默认是 ID）
 defineProps({
-  user: { type: Object, required: true }, // { id, nickname, avatarColor, status? }
+  user: { type: Object, required: true },
   size: { type: Number, default: 32 },
   showId: { type: Boolean, default: true },
 })
-const initial = (name) => Array.from(name || '?')[0]
 </script>
 
 <template>
   <span class="user-cell">
-    <span class="avatar" :style="{ width: `${size}px`, height: `${size}px`, background: user.avatarColor, fontSize: `${size * 0.45}px` }">
-      {{ initial(user.nickname) }}
-    </span>
+    <ProfileAvatar :avatar="user.avatar" :kook-avatar="user.kookAvatar" :name="user.nickname" :color="user.avatarColor" :size="size" />
     <span class="t">
       <span class="name-row">
         <span class="name ellipsis">{{ user.nickname }}</span>
@@ -33,15 +31,6 @@ const initial = (name) => Array.from(name || '?')[0]
   align-items: center;
   min-width: 0;
   max-width: 100%;
-}
-.avatar {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  font-weight: 600;
-  color: #fff;
-  border-radius: 50%;
 }
 .t {
   display: flex;

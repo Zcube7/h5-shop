@@ -129,7 +129,7 @@ onUnmounted(() => {
           <div class="members">
             <div v-for="member in shownMembers(row)" :key="member.id" class="member">
               <div class="portrait">
-                <BoosterAvatar :id="member.id" :name="member.name" :avatar="member.avatar" />
+                <BoosterAvatar :id="member.id" :name="member.name" :avatar="member.avatar" :kook-avatar="member.kookAvatar" />
               </div>
               <div class="details">
                 <div :class="{ ellipsis: expandedId !== row.id && row.members.length > 2, match: matches(member) }" :title="member.name">{{ member.name }}</div>

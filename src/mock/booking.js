@@ -40,7 +40,7 @@ export function bookingStaff(ctx) {
 }
 
 // 选人、商品详情和提交订单使用同一份接单状态。意向不占用派单名额。
-export function boosterRoster(staff, orders, categoryIds, user, level) {
+export function boosterRoster(staff, orders, categoryIds, user, level, profiles) {
   const active = new Map()
   const members = family(user, level)
   for (const order of orders) {
@@ -54,17 +54,19 @@ export function boosterRoster(staff, orders, categoryIds, user, level) {
     if (!games.length) continue
     const full = (active.get(s.id) || 0) >= s.maxActive
     const status = !s.online ? 'offline' : full ? 'busy' : 'available'
-    const { avatar, ...profile } = boosterProfile(s)
+    const { avatar, ...profile } = boosterProfile(s, profiles)
     roster.push({ id: s.id, name: s.name, categoryIds: games, status, family: members.has(s.id),
       ...profile, ...(avatar && { avatar }) })
   }
   return roster.sort((a, b) => Number(b.family) - Number(a.family) || boosterRankOrder(a.rank) - boosterRankOrder(b.rank))
 }
 
-export function availableBoosters(staff, orders, categoryId, user, level) {
-  return boosterRoster(staff, orders, new Set([categoryId]), user, level)
+export function availableBoosters(staff, orders, categoryId, user, level, profiles) {
+  return boosterRoster(staff, orders, new Set([categoryId]), user, level, profiles)
     .filter((s) => s.status === 'available')
-    .map(({ id, name, family, rank, avatar }) => ({ id, name, family, rank, ...(avatar && { avatar }) }))
+    .map(({ id, name, family, rank, avatar, kookAvatar }) => ({
+      id, name, family, rank, ...(avatar && { avatar }), ...(kookAvatar && { kookAvatar }),
+    }))
 }
 
 function discounts(g, item, vip, birthday) {

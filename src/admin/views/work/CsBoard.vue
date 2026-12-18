@@ -324,7 +324,7 @@ async function rejectReport(o) {
                 <div v-else-if="!assignees(o).length" class="unassigned">尚未派单</div>
                 <div v-if="isPartnerTeam(o)" class="team-badge">固排搭档</div>
                 <div v-for="b in assignees(o)" :key="b.id" class="person" :title="b.name">
-                  <span class="avatar" aria-hidden="true"><BoosterAvatar :id="b.id" :name="b.name" :avatar="staff.get(b.id)?.avatar" /></span>
+                  <span class="avatar" aria-hidden="true"><BoosterAvatar :id="b.id" :name="b.name" :avatar="staff.get(b.id)?.avatar" :kook-avatar="staff.get(b.id)?.kookAvatar" /></span>
                   <strong>{{ b.name }}</strong>
                   <span v-if="o.status === 'assigned'" class="response" :class="{ accepted: b.accepted }">{{ b.accepted ? '已接单' : '待接单' }}</span>
                   <span v-else-if="isPair(o)" class="share">分成 {{ yuan(b.split) }}</span>

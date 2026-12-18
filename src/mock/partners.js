@@ -16,9 +16,9 @@ export const PARTNER_ROUTE_ROLES = {
 const involves = (link, id) => link.from === id || link.to === id
 const eligible = (s) => s.role === ROLE.BOOSTER && s.status === 'active' && !!s.passwordHash
 
-function publicPerson(s) {
-  const { rank, avatar } = boosterProfile(s)
-  return { id: s.id, name: s.name, avatar, rank, online: !!s.online }
+function publicPerson(s, profiles) {
+  const { rank, avatar, kookAvatar } = boosterProfile(s, profiles)
+  return { id: s.id, name: s.name, avatar, ...(kookAvatar && { kookAvatar }), rank, online: !!s.online }
 }
 
 function peerId(links, id) {
@@ -32,7 +32,7 @@ export function partnerOf(ctx, boosterId) {
   if (!other) return null
   const staff = ctx.load('staff').filter(eligible)
   const peer = staff.find((s) => s.id === other)
-  return peer && staff.some((s) => s.id === boosterId) ? publicPerson(peer) : null
+  return peer && staff.some((s) => s.id === boosterId) ? publicPerson(peer, ctx.kookProfiles?.()) : null
 }
 
 // 派单台和员工列表共用一次批量查询。只展示已确认的搭档，不公开待处理的邀请。
@@ -62,14 +62,15 @@ function state(ctx, id) {
   const people = new Map(ctx.load('staff').filter(eligible).map((s) => [s.id, s]))
   if (!people.has(id)) fail(ERR.FORBIDDEN, '仅已启用的打手账号可管理固排')
   const links = ctx.load('partners').filter((link) => people.has(link.from) && people.has(link.to))
-  return { people, links }
+  return { people, links, profiles: ctx.kookProfiles?.() }
 }
 
-function view({ people, links }, id) {
+function view({ people, links, profiles }, id) {
+  const person = (s) => publicPerson(s, profiles)
   const peer = peerId(links, id)
   const result = { partner: null, incoming: [], outgoing: [], candidates: [] }
   if (peer) {
-    result.partner = publicPerson(people.get(peer))
+    result.partner = person(people.get(peer))
     return result
   }
   const excluded = new Set([id])
@@ -79,13 +80,13 @@ function view({ people, links }, id) {
       excluded.add(to)
     } else if (from === id) {
       excluded.add(to)
-      result.outgoing.push(publicPerson(people.get(to)))
+      result.outgoing.push(person(people.get(to)))
     } else if (to === id) {
       excluded.add(from)
-      result.incoming.push(publicPerson(people.get(from)))
+      result.incoming.push(person(people.get(from)))
     }
   }
-  result.candidates = [...people.values()].filter((s) => !excluded.has(s.id)).map(publicPerson)
+  result.candidates = [...people.values()].filter((s) => !excluded.has(s.id)).map(person)
     .sort((a, b) => Number(b.online) - Number(a.online) || boosterRankOrder(a.rank) - boosterRankOrder(b.rank))
   return result
 }

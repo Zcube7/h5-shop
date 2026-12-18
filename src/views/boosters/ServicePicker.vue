@@ -71,7 +71,7 @@ function book(g) {
   <van-popup :show="true" round position="bottom" closeable safe-area-inset-bottom teleport="body" @update:show="emit('close')">
     <div class="picker">
       <div class="head">
-        <div class="photo"><BoosterAvatar :id="booster.id" :name="booster.name" :avatar="booster.avatar" /></div>
+        <div class="photo"><BoosterAvatar :id="booster.id" :name="booster.name" :avatar="booster.avatar" :kook-avatar="booster.kookAvatar" /></div>
         <div class="title"><h2>选择服务</h2><span>已选 {{ booster.name }} · 下单时可再选 1 人</span></div>
       </div>
       <nav aria-label="可接专区">

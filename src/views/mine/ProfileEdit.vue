@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { showToast } from 'vant'
 import UserAvatar from '@/components/UserAvatar.vue'
@@ -8,6 +8,7 @@ import { useUserStore } from '@/stores/user'
 import { REAL_BACKEND } from '@/config'
 import { compressImage } from '@/admin/utils/file'
 import { goBack } from '@/utils/nav'
+import { avatarUploadPatch, safeKookAvatar } from '@/utils/kookAvatar'
 
 const router = useRouter()
 const user = useUserStore()
@@ -15,7 +16,9 @@ const user = useUserStore()
 const form = reactive({ nickname: '', avatarColor: AVATAR_COLORS[0], phone: '', email: '', bio: '' })
 const ready = ref(false)
 const saving = ref(false)
-const avatar = ref(null)
+const editedAvatar = ref(null)
+const localAvatar = computed(() => editedAvatar.value ?? user.profile?.avatar ?? '')
+const kookAvatar = computed(() => safeKookAvatar(user.profile?.kookAvatar))
 const upload = ref(null)
 const compressing = ref(false)
 
@@ -28,7 +31,7 @@ async function pickAvatar(event) {
   try {
     const { url } = await compressImage(file, { square: true, maxW: 320 })
     if (url.length > 200_000) return showToast('头像压缩后仍过大，请换一张图片')
-    avatar.value = url
+    editedAvatar.value = url
   } catch (err) {
     showToast(err.message || '图片读取失败')
   } finally {
@@ -53,7 +56,7 @@ async function onSubmit() {
   if (saving.value || compressing.value) return
   saving.value = true
   try {
-    await user.update({ ...form, ...(avatar.value !== null && { avatar: avatar.value }) })
+    await user.update({ ...form, ...avatarUploadPatch(editedAvatar.value) })
     showToast('已保存')
     goBack(router, '/mine')
   } catch {
@@ -70,16 +73,16 @@ async function onSubmit() {
 
     <template v-if="ready">
       <div class="card avatar-card">
-        <UserAvatar :name="form.nickname" :color="form.avatarColor" :size="72" :src="avatar ?? user.profile?.avatar" />
+        <UserAvatar :name="form.nickname" :color="form.avatarColor" :size="72" :src="localAvatar" :kook-avatar="kookAvatar" />
         <template v-if="REAL_BACKEND">
           <input ref="upload" type="file" hidden accept="image/png,image/jpeg,image/webp" @change="pickAvatar" />
           <div class="avatar-actions">
-            <van-button size="small" round plain type="primary" :loading="compressing" :disabled="saving" @click="upload.click()">上传头像</van-button>
-            <van-button v-if="avatar ?? user.profile?.avatar" size="small" round :disabled="saving || compressing" @click="avatar = ''">恢复默认</van-button>
+            <van-button size="small" round plain type="primary" :loading="compressing" :disabled="saving" @click="upload.click()">{{ localAvatar ? '更换头像' : '上传头像' }}</van-button>
+            <van-button v-if="localAvatar" size="small" round :disabled="saving || compressing" @click="editedAvatar = ''">{{ kookAvatar ? '改用 KOOK 头像' : '恢复默认' }}</van-button>
           </div>
           <div class="muted tip">支持 JPG、PNG、WebP，自动居中裁成正方形</div>
         </template>
-        <div v-if="!(avatar ?? user.profile?.avatar)" class="swatches">
+        <div v-if="!localAvatar" class="swatches">
           <span
             v-for="c in AVATAR_COLORS"
             :key="c"
@@ -89,7 +92,9 @@ async function onSubmit() {
             @click="form.avatarColor = c"
           />
         </div>
-        <div v-if="!(avatar ?? user.profile?.avatar)" class="muted tip">头像用昵称首字显示，点上面的颜色换底色</div>
+        <div v-if="!localAvatar" class="muted tip">
+          {{ kookAvatar ? '默认使用 KOOK 头像。加载失败时，昵称首字会使用上面选的底色。' : '头像用昵称首字显示，点上面的颜色换底色' }}
+        </div>
       </div>
 
       <van-form @submit="onSubmit">
@@ -145,6 +150,7 @@ async function onSubmit() {
 .tip {
   margin-top: 10px;
   font-size: 12px;
+  text-align: center;
 }
 .submit {
   margin: 24px 16px;

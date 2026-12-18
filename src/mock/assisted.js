@@ -1,6 +1,7 @@
 // 客服按明确选择的顾客开单。昵称不能用于确定已有订单、消费或 VIP 的归属。
 import { ERR } from '../api/errors.js'
 import { VIP_NAMES } from '../constants/vip.js'
+import { matchKookProfile } from '../utils/kookProfile.js'
 import { availableBoosters, bookingStaff, quoteService } from './booking.js'
 import { nextCustomerId, saveCustomers } from './identity.js'
 import { summarizeByUser, vipLevelOf } from './stats.js'
@@ -26,6 +27,9 @@ function readKookName(value) {
 // 只给客服看下单需要的字段，不带名册备注。
 const customerView = (c, level = c.vipFloor) => ({
   id: c.id, userId: c.userId, kookName: c.kookName, kookTag: c.kookTag, kookId: c.kookId || '',
+  ...(c.shopName && c.shopName !== c.kookName && { shopName: c.shopName }),
+  ...(c.avatar && { avatar: c.avatar }),
+  ...(c.kookProfile?.avatar && { kookAvatar: c.kookProfile.avatar }),
   vipFloor: c.vipFloor, vipName: level ? VIP_NAMES[level] : '普通', linked: !!c.userId,
 })
 
@@ -46,10 +50,16 @@ export function assistedRoutes(ctx, svc) {
   // 纯商城顾客也可以代下单，无需为了选人另建一份 KOOK 资料。
   function allCustomers() {
     const roster = new Map(ctx.load('customers').map(c => [c.userId, c]))
-    return ctx.load('users').map(u => ({
-      id: null, userId: u.id, kookName: u.nickname, kookTag: '', kookId: '', vipFloor: u.vipFloor || 0,
-      ...roster.get(u.id), shopName: u.nickname,
-    }))
+    const profiles = ctx.kookProfiles?.()
+    return ctx.load('users').map(u => {
+      const c = roster.get(u.id)
+      const kookProfile = profiles?.get(c?.kookId)
+      return {
+        id: c?.id ?? null, userId: u.id, avatar: u.avatar, shopName: u.nickname,
+        kookName: kookProfile?.nickname || c?.kookName || u.nickname, localName: c?.kookName,
+        kookTag: c?.kookTag || '', kookId: c?.kookId || '', vipFloor: u.vipFloor || 0, kookProfile,
+      }
+    })
   }
 
   function findCustomer({ customerId, userId, kookId }) {
@@ -75,7 +85,8 @@ export function assistedRoutes(ctx, svc) {
       const sums = summarizeByUser(ctx.load('orders'))
       const { vipThresholds } = ctx.settings()
       const list = allCustomers()
-        .filter(c => !kw || [c.userId, c.kookName, c.shopName, c.kookTag, c.kookId].some(v => String(v || '').toLowerCase().includes(kw)))
+        .filter(c => !kw || [c.userId, c.kookName, c.localName, c.shopName, c.kookTag, c.kookId]
+          .some(v => String(v || '').toLowerCase().includes(kw)) || matchKookProfile(c.kookProfile, kw))
         .map(c => ({ ...c, level: vipLevelOf(sums.get(c.userId)?.spent || 0, vipThresholds, c.vipFloor) }))
         .sort((a, b) => b.level - a.level || a.kookName.localeCompare(b.kookName, 'zh-CN'))
       return { list: list.slice(0, 30).map(c => customerView(c, c.level)), total: list.length }
@@ -96,7 +107,7 @@ export function assistedRoutes(ctx, svc) {
       const user = shopperOf(customer)
       const orders = ctx.load('orders')
       const quote = quoteService(g, user.id ? orders : [], user, ctx.settings(), now())
-      const boosters = availableBoosters(bookingStaff(ctx), orders, g.categoryId, user, quote.vip.level)
+      const boosters = availableBoosters(bookingStaff(ctx), orders, g.categoryId, user, quote.vip.level, ctx.kookProfiles?.())
       return {
         goods: {
           id: g.id, title: g.title, categoryName: category?.name || '', unit: g.deliver.unit || '', min: g.deliver.min || 1, limit: g.limit,
@@ -104,7 +115,8 @@ export function assistedRoutes(ctx, svc) {
         },
         vip: { level: quote.vip.level, name: VIP_NAMES[quote.vip.level] },
         options: quote.options,
-        boosters: boosters.map((b) => ({ id: b.id, name: b.name, family: !!b.family })),
+        boosters: boosters.map((b) => ({ id: b.id, name: b.name, family: !!b.family,
+          ...(b.avatar && { avatar: b.avatar }), ...(b.kookAvatar && { kookAvatar: b.kookAvatar }) })),
       }
     },
 
@@ -116,7 +128,7 @@ export function assistedRoutes(ctx, svc) {
       } else {
         const list = ctx.load('customers')
         const kookName = readKookName(d.kookName)
-        if (allCustomers().some(c => [c.kookName, c.shopName, c.userId, c.kookId].includes(kookName))) {
+        if (allCustomers().some(c => [c.kookName, c.localName, c.shopName, c.userId, c.kookId, ...(c.kookProfile?.aliases || [])].includes(kookName))) {
           fail(ERR.STATE, '已有同名顾客，请核对顾客编号或 KOOK ID 后选择。确为新人请管理员建档')
         }
         const t = now()

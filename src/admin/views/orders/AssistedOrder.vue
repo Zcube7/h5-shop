@@ -3,6 +3,8 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import BoosterAvatar from '@/components/BoosterAvatar.vue'
+import ProfileAvatar from '@/components/ProfileAvatar.vue'
 import { servicePrice } from '@/constants/vip'
 import { assistedApi } from '../../api'
 import { yuan } from '../../utils/fmt'
@@ -195,17 +197,28 @@ loadGoods()
       <h3 class="panel-title">顾客</h3>
       <el-select
         v-model="form.customer" filterable remote allow-create clearable
-        :remote-method="searchCustomers" :loading="searching" placeholder="搜索顾客编号、昵称或 KOOK ID，也可输入新昵称"
-        style="width: 420px"
+        :remote-method="searchCustomers" :loading="searching" placeholder="搜索顾客编号、昵称、曾用名或 KOOK ID，也可输入新昵称"
+        style="width: min(510px, 100%)"
       >
+        <template #prefix>
+          <ProfileAvatar v-if="picked" :avatar="picked.avatar" :kook-avatar="picked.kookAvatar" :name="picked.kookName" :size="22" />
+        </template>
         <el-option v-for="c in customers" :key="c.userId" :label="c.kookName" :value="Number(c.userId)">
-          <span>{{ c.kookName }} · {{ c.userId }}</span>
-          <span class="opt-meta">{{ c.vipName }} · KOOK {{ c.kookId || '未绑定' }}</span>
+          <span class="person-option">
+            <ProfileAvatar :avatar="c.avatar" :kook-avatar="c.kookAvatar" :name="c.kookName" :size="24" />
+            <span class="ellipsis" :title="c.kookName">
+              {{ c.kookName }}
+              <span v-if="c.shopName && c.shopName !== c.kookName" class="muted small"> · 本地 {{ c.shopName }}</span>
+            </span>
+            <span class="num">· {{ c.userId }}</span>
+            <span class="opt-meta">{{ c.vipName }} · KOOK {{ c.kookId || '未绑定' }}</span>
+          </span>
         </el-option>
       </el-select>
       <div v-if="picked" class="who">
         <span class="pill brand">{{ picked.vipName }}</span>
         <span>顾客 {{ picked.userId }}</span>
+        <span v-if="picked.shopName && picked.shopName !== picked.kookName" class="muted small">本地昵称 {{ picked.shopName }}</span>
         <span :class="['pill', picked.kookId ? 'good' : 'warn']">KOOK {{ picked.kookId || '未绑定，请核对本人' }}</span>
       </div>
       <div v-else-if="isNew" class="who">
@@ -245,7 +258,13 @@ loadGoods()
           </el-form-item>
           <el-form-item label="意向打手">
             <el-select v-model="form.boosterIds" multiple :multiple-limit="2" clearable placeholder="不指定（最多 2 人，只列当前可接单的）" style="width: 360px">
-              <el-option v-for="b in quote.boosters" :key="b.id" :label="b.name + (b.family ? '（小窝）' : '')" :value="b.id" />
+              <el-option v-for="b in quote.boosters" :key="b.id" :label="b.name + (b.family ? '（小窝）' : '')" :value="b.id">
+                <span class="person-option">
+                  <span class="portrait"><BoosterAvatar :id="b.id" :name="b.name" :avatar="b.avatar" :kook-avatar="b.kookAvatar" /></span>
+                  <span class="ellipsis">{{ b.name }}</span>
+                  <span v-if="b.family" class="pill brand">小窝</span>
+                </span>
+              </el-option>
             </el-select>
           </el-form-item>
         </el-form>
@@ -290,9 +309,23 @@ loadGoods()
 </template>
 
 <style scoped>
+.person-option {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+}
+.portrait {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  overflow: hidden;
+  border-radius: 50%;
+}
 .opt-meta {
-  float: right;
-  margin-left: 16px;
+  flex: none;
+  margin-left: auto;
   font-size: 12px;
   color: var(--text-3);
 }

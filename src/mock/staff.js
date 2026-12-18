@@ -4,7 +4,8 @@ import { ERR } from '../api/errors.js'
 import { ROLE, ROLE_TEXT } from '../constants/staff.js'
 import { FAMILY_SIZES, VIP_NAMES } from '../constants/vip.js'
 import { sha256 } from './sha256.js'
-import { boosterProfile, readBoosterInput } from './boosterProfiles.js'
+import { boosterProfile, readBoosterInput, staffAvatars } from './boosterProfiles.js'
+import { matchKookProfile } from '../utils/kookProfile.js'
 import { fixedFamilyIds } from './vipFamily.js'
 import { dispatchPartners, dropPartnerLinks } from './partners.js'
 import { clearApplications } from './hall.js'
@@ -73,9 +74,9 @@ export function readEmployeeNo(value) {
 }
 
 // 始终用同一个员工编号关联选人、预约、派单和会员小窝。
-export function boosterInfo(st) {
+export function boosterInfo(st, profiles) {
   const { id, name, games, online } = st
-  return { id, name, games, online, ...boosterProfile(st) }
+  return { id, name, games, online, ...boosterProfile(st, profiles) }
 }
 
 // 预约和抢单仍只判断 online。下班标记保存在员工 extra 中，仅供本人的工作台区分休息和下班。
@@ -155,13 +156,17 @@ export function staffRoutes(ctx, svc) {
 
   const activeAdmins = (list) => list.filter((s) => s.role === 'admin' && s.status === 'active')
 
-  const meView = (st) => ({ ...staffPublic(st), roleText: ROLE_TEXT[st.role], shopName: ctx.settings().shopName, serverNow: now() })
+  const meView = (st) => ({
+    ...staffPublic(st), ...staffAvatars(st, st.kookId && ctx.kookProfiles?.()),
+    roleText: ROLE_TEXT[st.role], shopName: ctx.settings().shopName, serverNow: now(),
+  })
 
   // 员工筛选：列表和导出共用。客服只能看到在职打手，且只能用打手相关的条件。
   function staffRows(d = {}, me) {
     const perf = staffPerformance(ctx.load('orders'), now() - 30 * DAY)
     const isAdmin = me.role === ROLE.ADMIN
     const visible = ctx.load('staff').filter((st) => isAdmin || (st.role === ROLE.BOOSTER && st.status === 'active'))
+    const profiles = ctx.kookProfiles?.()
     const kw = trimStr(d.keyword).toLowerCase()
     const rows = visible.filter((st) => {
       const booster = st.role === ROLE.BOOSTER
@@ -175,12 +180,13 @@ export function staffRoutes(ctx, svc) {
       // 有空位：在职、能登录接单、手上单数小于上限。
       if (d.vacancy === '1' && !(booster && st.status === 'active' && (!ctx.real || st.passwordHash) && active < st.maxActive)) return false
       if (kw) {
-        const fields = isAdmin ? [st.name, st.username, st.employeeNo] : [st.name]
-        if (!fields.some((v) => String(v || '').toLowerCase().includes(kw))) return false
+        const fields = isAdmin ? [st.id, st.name, st.username, st.employeeNo, st.kookId] : [st.name]
+        if (!fields.some((v) => String(v || '').toLowerCase().includes(kw))
+            && !(isAdmin && st.kookId && matchKookProfile(profiles?.get(st.kookId), kw))) return false
       }
       return true
     })
-    return { rows, perf, partners: dispatchPartners(ctx, visible), isAdmin }
+    return { rows, perf, partners: dispatchPartners(ctx, visible), isAdmin, profiles }
   }
 
   function setPassword(st, password) {
@@ -240,7 +246,7 @@ export function staffRoutes(ctx, svc) {
       const st = findStaff(list, me.id)
       Object.assign(st, boosterFields(d, st))
       ctx.save('staff', list)
-      return boosterInfo(st)
+      return boosterInfo(st, ctx.kookProfiles?.())
     },
 
     'POST /admin/me/password': ({ oldPassword, newPassword }, meta) => {
@@ -300,22 +306,23 @@ export function staffRoutes(ctx, svc) {
     // 客服只能读取已启用打手的展示资料和接单信息。
     'GET /admin/staff/list': (d, meta) => {
       const games = new Map(gameCategories(ctx).map((c) => [c.id, c.name]))
-      const { rows, perf, partners, isAdmin } = staffRows(d, meta.me)
+      const { rows, perf, partners, isAdmin, profiles } = staffRows(d, meta.me)
       return rows.map((st) => {
         const p = perf.get(st.id) || EMPTY_PERF
         const gameNames = st.games.map((id) => games.get(id)).filter(Boolean)
         const partner = partners.get(st.id) || null
         if (!isAdmin) {
           return {
-            ...boosterInfo(st), role: st.role, status: st.status, gameNames, partner,
+            ...boosterInfo(st, profiles), role: st.role, status: st.status, gameNames, partner,
             ...(ctx.real ? { hasLogin: !!st.passwordHash } : {}),
             maxActive: st.maxActive, active: p.active, done30: p.done,
           }
         }
-        const profile = st.role === ROLE.BOOSTER ? { ...boosterProfile(st), partner } : {}
+        const profile = st.role === ROLE.BOOSTER ? { ...boosterProfile(st, profiles), partner } : staffAvatars(st, profiles)
+        const kookProfile = st.kookId && profiles?.get(st.kookId)
         return {
           ...staffPublic(st), ...profile, hasLogin: !!st.passwordHash, internalNote: st.internalNote || '',
-          gameNames, active: p.active, perf30: { ...p },
+          ...(kookProfile && { kookProfile }), gameNames, active: p.active, perf30: { ...p },
         }
       })
     },
@@ -371,7 +378,7 @@ export function staffRoutes(ctx, svc) {
       }
       Object.assign(st, fields)
       ctx.save('staff', list)
-      return boosterInfo(st)
+      return boosterInfo(st, ctx.kookProfiles?.())
     },
 
     'POST /admin/staff/save': (d, meta) => {

@@ -63,11 +63,12 @@ export function workRoutes(ctx, svc) {
     const perf = staffPerformance(orders, now() - 30 * DAY)
     const games = new Map(gameCategories(ctx).map((c) => [c.id, c.name]))
     const partners = dispatchPartners(ctx, staff)
+    const profiles = ctx.kookProfiles?.()
     return staff
       .filter((s) => s.role === 'booster' && s.status === 'active')
       .map((s) => {
         const p = perf.get(s.id) || EMPTY_PERF
-        const { rank, avatar } = boosterProfile(s)
+        const { rank, avatar, kookAvatar } = boosterProfile(s, profiles)
         return {
           id: s.id,
           name: s.name,
@@ -75,6 +76,7 @@ export function workRoutes(ctx, svc) {
           partner: partners.get(s.id) || null,
           rank,
           ...(avatar && { avatar }),
+          ...(kookAvatar && { kookAvatar }),
           online: s.online,
           maxActive: s.maxActive,
           active: p.active,
@@ -147,7 +149,7 @@ export function workRoutes(ctx, svc) {
       tabs.completed.sort((a, b) => b.deliveredAt - a.deliveredAt)
       return {
         me: {
-          ...boosterInfo(me), ...(ctx.real && { hasLogin: !!me.passwordHash }), maxActive: me.maxActive, active: month.active,
+          ...boosterInfo(me, ctx.kookProfiles?.()), ...(ctx.real && { hasLogin: !!me.passwordHash }), maxActive: me.maxActive, active: month.active,
           shift: me.online ? 'on' : me.offDuty ? 'off' : 'break',
         },
         today: { done: today.done, income: today.income },

@@ -64,6 +64,8 @@ async function load() {
 function profileSaved(profile) {
   Object.assign(data.value.me, profile)
   auth.name = profile.name
+  auth.avatar = profile.avatar || ''
+  auth.kookAvatar = profile.kookAvatar || ''
   load()
 }
 
@@ -261,7 +263,7 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
       <div class="panel me">
         <div class="me-name">
           <div class="portrait">
-            <BoosterAvatar :id="data.me.id" :name="data.me.name" :avatar="data.me.avatar" />
+            <BoosterAvatar :id="data.me.id" :name="data.me.name" :avatar="data.me.avatar" :kook-avatar="data.me.kookAvatar" />
           </div>
           <div class="identity">
             <div class="me-title">

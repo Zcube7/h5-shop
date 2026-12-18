@@ -2,6 +2,7 @@
 import { BOOSTER_ACTIVE_STATUSES, ORDER_STATUS as S, PAID_STATUSES } from '../constants/order.js'
 import { VIP_NAMES } from '../constants/vip.js'
 import { assignedBoosterIds } from './dispatch.js'
+import { staffAvatars } from './boosterProfiles.js'
 import { publicImage } from './placeholder.js'
 import { DAY, dateKey, dayStart, monthStart } from './util.js'
 
@@ -81,7 +82,7 @@ export function staffPerformance(orders, from = 0, to = Infinity) {
 export const EMPTY_PERF = Object.freeze({ active: 0, done: 0, income: 0, declines: 0, giveups: 0, dispatches: 0, confirms: 0, avgMinutes: 0 })
 
 /** 概览「团队」一栏 */
-export function teamSummary(orders, staff, now) {
+export function teamSummary(orders, staff, now, kookProfiles) {
   const today0 = dayStart(now)
   const month0 = monthStart(now)
   const boosters = staff.filter((s) => s.role === 'booster' && s.status === 'active')
@@ -107,7 +108,10 @@ export function teamSummary(orders, staff, now) {
     doneToday,
     month: { gmv, share, keep: gmv - share, done },
     rank: boosters
-      .map((b) => ({ id: b.id, name: b.name, online: b.online, done: month.get(b.id)?.done || 0, income: month.get(b.id)?.income || 0 }))
+      .map((b) => ({
+        id: b.id, name: b.name, online: b.online, ...staffAvatars(b, kookProfiles),
+        done: month.get(b.id)?.done || 0, income: month.get(b.id)?.income || 0,
+      }))
       .sort((a, b) => b.income - a.income || b.done - a.done || a.id.localeCompare(b.id)),
     cs: staff
       .filter((s) => s.role === 'cs' && s.status === 'active')
@@ -311,7 +315,7 @@ export function lowStockGoods(goods, cards, threshold) {
 }
 
 /** 后台概览 */
-export function dashboardSummary({ orders, users, goods, cards, settings, now, days, staff = [] }) {
+export function dashboardSummary({ orders, users, goods, cards, settings, now, days, staff = [], kookProfiles }) {
   const today0 = dayStart(now)
   const tomorrow0 = dayStart(now, 1)
   const yesterday0 = dayStart(now, -1)
@@ -352,7 +356,7 @@ export function dashboardSummary({ orders, users, goods, cards, settings, now, d
       refunding: orders.filter((o) => o.status === S.REFUNDING).length,
       lowStock: low.length,
     },
-    team: teamSummary(orders, staff, now),
+    team: teamSummary(orders, staff, now, kookProfiles),
     lowStock: low.slice(0, 10),
     trend,
     topGoods,

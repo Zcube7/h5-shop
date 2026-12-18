@@ -1,15 +1,23 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { avatarSources } from '@/utils/kookAvatar'
 
 const props = defineProps({
   id: { type: String, default: '' },
   name: { type: String, default: '' },
   avatar: { type: String, default: '' },
+  kookAvatar: { type: String, default: '' },
 })
 
 const label = computed(() => props.name ? props.name + '的头像' : '打手头像')
-const failed = ref(false)
-watch(() => props.avatar, () => { failed.value = false })
+const sources = computed(() => avatarSources(props.avatar, props.kookAvatar))
+const image = ref(null)
+const attempt = ref(0)
+const src = computed(() => sources.value[attempt.value])
+watch(sources, () => { attempt.value = 0 })
+function fallback(event) {
+  if (event.currentTarget === image.value) attempt.value++
+}
 
 // 背景、轮廓、瞳色和歪头角度。按员工 ID 选造型，改昵称不影响头像。
 const portraits = {
@@ -26,12 +34,14 @@ const portrait = computed(() => Object.hasOwn(portraits, props.id) ? portraits[p
 
 <template>
   <img
-    v-if="(avatar?.startsWith('data:image/') || avatar?.startsWith('/api/files/')) && !failed"
+    v-if="src"
+    :key="src"
+    ref="image"
     class="booster-avatar"
-    :src="avatar"
+    :src="src"
     referrerpolicy="no-referrer"
     :alt="label"
-    @error="failed = true"
+    @error="fallback"
   />
   <svg
     v-else

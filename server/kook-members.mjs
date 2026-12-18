@@ -1,6 +1,7 @@
 // KOOK 成员同步：把机器人读到的服务器成员归类，给出员工绑定建议和顾客名册变更，确认后写入。
 // 归类沿用导入名单的标签规则（server/kook-import.mjs）；成员列表只在内存里，不写数据库和日志。
 import { BOOSTER_RANKS, ROLE_TEXT } from '../src/constants/staff.js'
+import { safeKookAvatar } from '../src/utils/kookAvatar.js'
 import { nextCustomerId, saveCustomers } from '../src/mock/identity.js'
 import { fail, textLen } from '../src/mock/util.js'
 import { classify, NAME_LIMIT, newStaffRecord, staffName } from './kook-import.mjs'
@@ -40,13 +41,14 @@ export function normalizeMembers(items, roleNames) {
     const roles = (m.roles || []).map((id) => roleNames.get(String(id))).filter(Boolean)
     return {
       id: String(m.id), nickname, username: String(m.username || ''), identifyNum: String(m.identify_num || ''),
+      avatar: safeKookAvatar(m.avatar) || safeKookAvatar(m.vip_avatar),
       roles, ...classifyMember(nickname, roles), customer: customerRole(nickname, roles),
     }
   })
 }
 
-const memberView = ({ id, nickname, username, identifyNum, kind, rank, vipFloor, tag, customer }) =>
-  ({ id, nickname, username, identifyNum, kind, rank: rank || '', vipFloor: vipFloor ?? null, tag, customerTag: customer?.tag || '' })
+const memberView = ({ id, nickname, username, identifyNum, avatar, kind, rank, vipFloor, tag, customer }) =>
+  ({ id, nickname, username, identifyNum, ...(avatar && { avatar }), kind, rank: rank || '', vipFloor: vipFloor ?? null, tag, customerTag: customer?.tag || '' })
 
 /**
  * 生成预览：员工绑定建议、名册变更、只列不改的人。members 为 normalizeMembers 的结果。

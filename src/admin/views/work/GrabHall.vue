@@ -127,7 +127,7 @@ async function act(order, mode) {
   <div class="grab-hall">
     <div class="identity-row">
       <section v-if="me" class="self">
-        <div class="portrait"><BoosterAvatar :id="me.id" :name="me.name" :avatar="me.avatar" /></div>
+        <div class="portrait"><BoosterAvatar :id="me.id" :name="me.name" :avatar="me.avatar" :kook-avatar="me.kookAvatar" /></div>
         <div class="identity">
           <b>{{ me.name }}</b><RankTag :rank="me.rank" class="rank" />
           <p>手上 {{ me.active }} / {{ me.maxActive }} 单</p>

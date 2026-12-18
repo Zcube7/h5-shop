@@ -132,7 +132,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="partner-panel" aria-label="我的固排">
     <span class="portrait">
-      <BoosterAvatar v-if="partner" :id="partner.id" :name="partner.name" :avatar="partner.avatar" />
+      <BoosterAvatar v-if="partner" :id="partner.id" :name="partner.name" :avatar="partner.avatar" :kook-avatar="partner.kookAvatar" />
       <el-icon v-else :size="19"><Link /></el-icon>
     </span>
     <div class="profile" aria-live="polite">
@@ -176,7 +176,7 @@ onBeforeUnmount(() => {
           <el-input v-if="group.search" v-model="keyword" :prefix-icon="Search" placeholder="搜索打手昵称" aria-label="搜索打手昵称" clearable />
           <div v-for="b in group.people" :key="b.id" class="person">
             <span class="portrait">
-              <BoosterAvatar :id="b.id" :name="b.name" :avatar="b.avatar" />
+              <BoosterAvatar :id="b.id" :name="b.name" :avatar="b.avatar" :kook-avatar="b.kookAvatar" />
             </span>
             <div class="profile">
               <strong>{{ b.name }}</strong>

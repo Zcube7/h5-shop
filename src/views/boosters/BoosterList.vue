@@ -139,7 +139,7 @@ function reward(p) {
       </van-empty>
       <article v-for="p in results" v-else :key="p.id" class="player-card">
         <button class="portrait" :aria-label="'查看' + p.name + '的资料'" @click="details(p)">
-          <BoosterAvatar :id="p.id" :name="p.name" :avatar="p.avatar" />
+          <BoosterAvatar :id="p.id" :name="p.name" :avatar="p.avatar" :kook-avatar="p.kookAvatar" />
           <span class="status" :class="p.status">{{ statusLabel[p.status] }}</span>
         </button>
         <div class="intro">
@@ -184,7 +184,7 @@ function reward(p) {
     <van-popup v-model:show="profile" position="bottom" round closeable safe-area-inset-bottom teleport="body">
       <div v-if="person" class="profile">
         <div :key="person.id" class="profile-content">
-          <div class="portrait"><BoosterAvatar :id="person.id" :name="person.name" :avatar="person.avatar" /></div>
+          <div class="portrait"><BoosterAvatar :id="person.id" :name="person.name" :avatar="person.avatar" :kook-avatar="person.kookAvatar" /></div>
           <h2>{{ person.name }}<small>{{ statusLabel[person.status] }}</small></h2>
           <div class="meta">
             <span v-if="person.gender" :class="person.gender">{{ genderLabel[person.gender] }}</span>

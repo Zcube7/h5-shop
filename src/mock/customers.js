@@ -1,6 +1,7 @@
 // 顾客管理仅限管理员。顾客编号用 userId，名册行号仅在内部读写 KOOK 资料时使用。
 import { nextCustomerId, readKookId, saveCustomers } from './identity.js'
 import { ERR } from '../api/errors.js'
+import { matchKookProfile } from '../utils/kookProfile.js'
 import { VIP_NAMES } from '../constants/vip.js'
 import { fail, paginate, textLen, toInt, trimStr } from './util.js'
 
@@ -67,6 +68,7 @@ export function customerRoutes(ctx) {
   return {
     'GET /admin/customers/list': (d) => {
       const users = userMap()
+      const profiles = ctx.kookProfiles?.()
       const all = ctx.load('customers')
       const kw = trimStr(d.keyword).toLowerCase()
       const level = d.level === '' || d.level == null ? null : toInt(d.level)
@@ -80,7 +82,7 @@ export function customerRoutes(ctx) {
           if (kw) {
             const u = c.userId ? users.get(c.userId) : null
             const fields = [c.kookName, c.kookTag, c.note, c.userId, u?.nickname, c.kookId]
-            if (!fields.some((v) => String(v || '').toLowerCase().includes(kw))) return false
+            if (!fields.some(v => String(v || '').toLowerCase().includes(kw)) && !matchKookProfile(profiles?.get(c.kookId), kw)) return false
           }
           return true
         })
@@ -88,7 +90,7 @@ export function customerRoutes(ctx) {
       const res = paginate(rows, d.page, d.size, 100)
       return {
         ...res,
-        list: res.list.map((c) => view(c, users)),
+        list: res.list.map(c => ({ ...view(c, users), ...(ctx.real && { kookProfile: profiles?.get(c.kookId) || null }) })),
         summary: {
           total: all.length,
           vip: all.filter((c) => c.vipFloor > 0).length,

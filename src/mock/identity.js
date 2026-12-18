@@ -12,6 +12,18 @@ export function nextCustomerId(list, ctx) {
   return list.reduce((max, c) => Math.max(max, c.id), ctx?.customerCounters?.().roster || 0) + 1
 }
 
+// 订单和用户资料只按现有的 userId ↔ KOOK ID 关系读取，不靠昵称认人。
+export function profilesByBuyer(ctx) {
+  const profiles = ctx.kookProfiles?.()
+  const result = new Map()
+  if (!profiles?.size) return result
+  for (const c of ctx.load('customers')) {
+    const profile = profiles.get(c.kookId)
+    if (profile && c.userId) result.set(c.userId, profile)
+  }
+  return result
+}
+
 export function saveCustomers(ctx, list) {
   const users = ctx.load('users')
   const ids = new Map(users.map(u => [u.id, u]))

@@ -4,6 +4,8 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ChatLineSquare, Download, Plus, Search } from '@element-plus/icons-vue'
 import BoosterAvatar from '@/components/BoosterAvatar.vue'
+import ProfileAvatar from '@/components/ProfileAvatar.vue'
+import KookProfile from '../../components/KookProfile.vue'
 import RankTag from '../../components/RankTag.vue'
 import BoosterEditor from './BoosterEditor.vue'
 import StaffAccount from './StaffAccount.vue'
@@ -35,6 +37,7 @@ function params() {
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== ''))
 }
 const editing = ref(null)
+const viewingKook = ref(null)
 const account = ref(null)
 const isSelf = (row) => auth.id ? row.id === auth.id : row.username === auth.username
 let revision = 0
@@ -235,7 +238,8 @@ async function toggle(r) {
         <el-radio-button value="cs">客服</el-radio-button>
         <el-radio-button value="booster">打手</el-radio-button>
       </el-radio-group>
-      <el-input v-model="f.keyword" clearable :placeholder="isAdmin ? '搜索姓名、账号或工号' : '搜索昵称'" :prefix-icon="Search" style="width: 200px" />
+      <el-input v-model="f.keyword" clearable :placeholder="isAdmin ? (REAL_BACKEND ? '姓名、工号、KOOK ID、现名、曾用名或用户名#编号' : '搜索姓名、账号或工号') : '搜索昵称'"
+        :prefix-icon="Search" :style="{ width: isAdmin && REAL_BACKEND ? '355px' : '200px' }" />
       <span class="spacer" />
       <el-dropdown v-if="isAdmin" trigger="click" @command="(cmd) => exportCsv(cmd === 'note')">
         <el-button :icon="Download" :loading="exporting">导出 CSV<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
@@ -282,12 +286,14 @@ async function toggle(r) {
     </div>
 
     <el-table v-loading="loading" :data="shown" row-key="id" :empty-text="emptyText">
-      <el-table-column :label="isAdmin ? '员工与打手' : '打手资料'" min-width="220">
+      <el-table-column :label="isAdmin ? '员工与打手' : '打手资料'" :min-width="isAdmin && REAL_BACKEND ? 265 : 220">
         <template #default="{ row }">
           <div class="who">
             <div v-if="row.role === 'booster'" class="portrait">
-              <BoosterAvatar :id="row.id" :name="row.name" :avatar="row.avatar" />
+              <BoosterAvatar :id="row.id" :name="row.name" :avatar="row.avatar" :kook-avatar="row.kookAvatar" />
             </div>
+            <ProfileAvatar v-else-if="row.kookAvatar" :name="row.name" :kook-avatar="row.kookAvatar"
+              :size="44" :color="row.role === 'cs' ? 'var(--accent)' : 'var(--brand)'" />
             <div v-else class="initial" :class="'role-' + row.role" aria-hidden="true">{{ Array.from(row.name || '?')[0] }}</div>
             <div class="person">
               <div class="name-line">
@@ -300,10 +306,16 @@ async function toggle(r) {
               <div v-if="row.employeeNo" class="small mono employee-no">工号 {{ row.employeeNo }}</div>
               <div v-if="row.role === 'booster' && row.gender" class="small meta">{{ row.gender === 'male' ? '男神' : '女神' }}</div>
               <div v-if="isAdmin" class="muted small mono">{{ row.username }}</div>
-              <div v-if="REAL_BACKEND && isAdmin" class="badges">
-                <span class="pill" :class="row.kookId ? 'good' : 'warn'" :title="row.kookId ? 'KOOK 用户 ID ' + row.kookId : ''">{{ row.kookId ? 'KOOK ' + row.kookId : '未绑定 KOOK' }}</span>
-                <span v-if="row.mustChangePassword" class="pill warn">下次登录需改密</span>
-              </div>
+              <template v-if="REAL_BACKEND && isAdmin">
+                <button v-if="row.kookProfile" type="button" class="kook-link"
+                  :aria-label="'查看' + row.name + '的 KOOK 资料'" @click="viewingKook = row">
+                  <KookProfile :profile="row.kookProfile" :kook-id="row.kookId" compact />
+                </button>
+                <div v-if="!row.kookProfile || row.mustChangePassword" class="badges">
+                  <span v-if="!row.kookProfile" class="pill" :class="row.kookId ? '' : 'warn'">{{ row.kookId ? 'KOOK ' + row.kookId + ' · 待同步' : '未绑定 KOOK' }}</span>
+                  <span v-if="row.mustChangePassword" class="pill warn">下次登录需改密</span>
+                </div>
+              </template>
             </div>
           </div>
         </template>
@@ -368,6 +380,11 @@ async function toggle(r) {
         </template>
       </el-table-column>
     </el-table>
+    <el-dialog v-if="isAdmin && viewingKook" :model-value="true" :title="'KOOK 资料 · ' + viewingKook.name"
+      width="min(505px, 94vw)" append-to-body @close="viewingKook = null">
+      <KookProfile :profile="viewingKook.kookProfile" :kook-id="viewingKook.kookId" />
+      <p class="muted small">KOOK 在线状态仅供参考。店铺接单状态和岗位由后台单独管理。</p>
+    </el-dialog>
     <BoosterEditor v-if="editing" :record="editing" @close="editing = null" @saved="saved" />
     <StaffAccount v-if="REAL_BACKEND && isAdmin && account" v-bind="account" @close="account = null" @saved="saved" />
     <el-dialog v-model="note.open" title="工号与内部备注" width="min(460px, 94vw)" append-to-body>
@@ -439,6 +456,20 @@ async function toggle(r) {
 .initial.role-admin { background: linear-gradient(135deg, var(--brand-2), var(--brand)); }
 .initial.role-cs { background: linear-gradient(135deg, #5b8def, var(--accent)); }
 .person { min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
+.kook-link {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  padding: 5px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  text-align: left;
+  color: var(--brand);
+  font: inherit;
+  cursor: pointer;
+}
+.kook-link:hover { text-decoration: underline; }
 .person b { font-weight: 650; }
 .meta { color: var(--text-2); }
 .hint { color: var(--warn); }

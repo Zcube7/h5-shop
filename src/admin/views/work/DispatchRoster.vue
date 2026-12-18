@@ -39,7 +39,7 @@ const people = computed(() => props.boosters.map((b) => {
         @click="boosterId = boosterId === b.id ? '' : b.id"
       >
         <span class="portrait" aria-hidden="true">
-          <BoosterAvatar :id="b.id" :name="b.name" :avatar="b.avatar" />
+          <BoosterAvatar :id="b.id" :name="b.name" :avatar="b.avatar" :kook-avatar="b.kookAvatar" />
         </span>
         <span class="info">
           <span class="identity">

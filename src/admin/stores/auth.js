@@ -23,14 +23,17 @@ export const useAuthStore = defineStore('auth', {
     mustChangePassword: false,
     role: saved?.role || '', // admin | cs | booster
     name: saved?.name || '',
+    avatar: '',
+    kookAvatar: '',
     username: saved?.username || '',
   }),
   getters: {
     loggedIn: (s) => REAL_BACKEND ? !!s.id && ['admin', 'cs', 'booster'].includes(s.role) : !!s.token,
   },
   actions: {
-    set({ id, token, role, name, username, mustChangePassword }) {
+    set({ id, token, role, name, username, mustChangePassword, avatar = '', kookAvatar = '' }) {
       Object.assign(this, {
+        avatar, kookAvatar,
         id: id || '', token: REAL_BACKEND ? '' : token, role, name: name || '', username: username || '',
         mustChangePassword: REAL_BACKEND && !!mustChangePassword,
       })
@@ -42,7 +45,7 @@ export const useAuthStore = defineStore('auth', {
       }
     },
     clear() {
-      Object.assign(this, { id: '', token: '', role: '', name: '', username: '', mustChangePassword: false })
+      Object.assign(this, { id: '', token: '', role: '', name: '', username: '', mustChangePassword: false, avatar: '', kookAvatar: '' })
       if (REAL_BACKEND) return
       try {
         localStorage.removeItem(KEY)

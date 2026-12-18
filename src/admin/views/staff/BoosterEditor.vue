@@ -112,12 +112,13 @@ async function save() {
     <el-form ref="formRef" :model="form" :rules="rules" :disabled="saving" label-position="top" @submit.prevent>
       <div class="upload">
         <div v-loading="uploading" class="portrait">
-          <BoosterAvatar :id="current.id" :name="form.name" :avatar="form.avatar" />
+          <BoosterAvatar :id="current.id" :name="form.name" :avatar="form.avatar" :kook-avatar="current.kookAvatar" />
         </div>
         <div>
           <input ref="fileRef" type="file" hidden accept="image/jpeg,image/png,image/webp" aria-label="选择头像文件" @change="upload" />
           <el-button :icon="Upload" :disabled="uploading" @click="fileRef.click()">{{ form.avatar ? '更换头像' : '上传头像' }}</el-button>
-          <el-button v-if="form.avatar" link type="primary" :disabled="uploading" @click="form.avatar = ''">恢复默认</el-button>
+          <el-button v-if="form.avatar" link type="primary" :disabled="uploading" @click="form.avatar = ''">{{ current.kookAvatar ? '改用 KOOK 头像' : '恢复默认' }}</el-button>
+          <p v-else-if="current.kookAvatar">使用 KOOK 头像，上传后优先使用新头像。</p>
           <p>支持 JPG、PNG、WebP，自动居中裁成正方形。</p>
         </div>
       </div>

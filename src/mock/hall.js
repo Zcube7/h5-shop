@@ -115,7 +115,7 @@ function getHall(ctx, me, orderId) {
   const orders = visible.map((o) => hallOrder(o, c, covers))
   orders.sort((a, b) => Number(b.named) - Number(a.named) || (b.paidAt || b.releasedAt) - (a.paidAt || a.releasedAt))
   return {
-    me: { id: me.id, name: me.name, online: me.online, active: c.active.get(me.id) || 0, maxActive: me.maxActive, ...boosterProfile(me) },
+    me: { id: me.id, name: me.name, online: me.online, active: c.active.get(me.id) || 0, maxActive: me.maxActive, ...boosterProfile(me, ctx.kookProfiles?.()) },
     partner: c.partner, orders,
   }
 }

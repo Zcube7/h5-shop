@@ -1,11 +1,12 @@
 <script setup>
 // KOOK 成员同步：读取机器人所在服务器的成员，给员工绑定 KOOK 账号、更新顾客名册。
-// 成员资料只在服务端内存里保留 30 分钟；勾选确认后才写入。
+// 手动预览只在内存保留 30 分钟。已绑定人员的只读展示资料由看板统一同步。
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { BOOSTER_RANKS } from '@/constants/staff'
 import { VIP_NAMES } from '@/constants/vip'
+import ProfileAvatar from '@/components/ProfileAvatar.vue'
 import { kookApi } from '../../api'
 import RankTag from '../../components/RankTag.vue'
 import { useAdminStore } from '../../stores/admin'
@@ -163,7 +164,7 @@ async function apply() {
         <span v-else-if="data?.expired" class="muted small">上次读取的结果已过期，请重新读取</span>
       </div>
       <p class="tip">
-        机器人需要在成员所在的 KOOK 服务器里。读取后只做预览，勾选确认后才写入。绑定后员工可在 KOOK 卡片上直接操作，相当于用该员工账号登录后台，请只勾选确认无误的。
+        已绑定账号的头像、昵称和角色随看板每 10 分钟自动更新。此处用于手动核对绑定和业务资料。绑定后员工可在 KOOK 卡片上直接操作，请按账号 ID 核对本人。
       </p>
       <div v-if="plan" class="chips">
         <div class="chip"><span class="muted">成员</span><b class="num">{{ plan.counts.members }}</b></div>
@@ -198,6 +199,7 @@ async function apply() {
           <el-table-column label="KOOK 成员" min-width="280">
             <template #default="{ row }">
               <template v-if="row.status === 'auto'">
+                <ProfileAvatar class="candidate" :kook-avatar="row.candidates[0].avatar" :name="row.candidates[0].nickname" :size="22" />
                 {{ who(row.candidates[0]) }}
                 <span v-if="row.candidates[0].mismatch" class="hint small">KOOK 上是{{ KIND[row.candidates[0].kind] }}</span>
                 <span v-if="row.candidates[0].customerTag" class="muted small"> · 也是顾客 {{ row.candidates[0].customerTag }}</span>
@@ -212,10 +214,14 @@ async function apply() {
                 @change="(v) => (bindOn[row.staffId] = !!v)"
               >
                 <el-option v-for="c in row.candidates" :key="c.id" :label="who(c)" :value="c.id">
-                  {{ who(c) }}<span v-if="c.mismatch" class="hint small"> · KOOK 上是{{ KIND[c.kind] }}</span>
+                  <ProfileAvatar class="candidate" :kook-avatar="c.avatar" :name="c.nickname" :size="22" />
+                  {{ who(c) }} · {{ c.id }}<span v-if="c.mismatch" class="hint small"> · KOOK 上是{{ KIND[c.kind] }}</span>
                 </el-option>
               </el-select>
-              <template v-else-if="row.status === 'bound'">{{ who(row.member) }}</template>
+              <template v-else-if="row.status === 'bound'">
+                <ProfileAvatar class="candidate" :kook-avatar="row.member.avatar" :name="row.member.nickname" :size="22" />
+                {{ who(row.member) }}
+              </template>
               <span v-else-if="row.status === 'away'" class="muted small">KOOK ID {{ row.kookId }}</span>
               <span v-else class="muted small">没有找到同名成员，可在「员工与打手」里手动绑定</span>
             </template>
@@ -250,6 +256,7 @@ async function apply() {
             <template #default="{ row }">
               <span v-if="row.problem" class="hint small">{{ row.problem }}，已跳过</span>
               <template v-else-if="row.status === 'auto'">
+                <ProfileAvatar class="candidate" :kook-avatar="row.candidates[0].avatar" :name="row.candidates[0].nickname" :size="22" />
                 {{ who(row.candidates[0]) }}
                 <span v-if="row.candidates[0].customerTag" class="muted small"> · 也是顾客 {{ row.candidates[0].customerTag }}</span>
               </template>
@@ -263,7 +270,8 @@ async function apply() {
                   @change="(v) => (newOn[row.key] = !!v)"
                 >
                   <el-option v-for="c in row.candidates" :key="c.id" :label="who(c)" :value="c.id">
-                    {{ who(c) }}<span class="muted small"> · {{ c.tag }}</span>
+                    <ProfileAvatar class="candidate" :kook-avatar="c.avatar" :name="c.nickname" :size="22" />
+                    {{ who(c) }} · {{ c.id }}<span class="muted small"> · {{ c.tag }}</span>
                   </el-option>
                 </el-select>
               </template>
@@ -296,6 +304,7 @@ async function apply() {
           </el-table-column>
           <el-table-column label="KOOK 成员" min-width="220">
             <template #default="{ row }">
+              <ProfileAvatar class="candidate" :kook-avatar="row.avatar" :name="row.nickname" :size="22" />
               {{ who(row) }}
               <div class="muted small">KOOK ID {{ row.id }}<template v-if="row.userId"> · 顾客 {{ row.userId }}</template></div>
               <div v-if="row.changes?.setId || row.namesake" class="hint small">{{ row.namesake ? '已有同名顾客，将另建档案' : '仅昵称相同，须核对本人' }}</div>
@@ -341,6 +350,10 @@ async function apply() {
 </template>
 
 <style scoped>
+.candidate {
+  margin-right: 6px;
+  vertical-align: middle;
+}
 .kook-members .panel + .panel {
   margin-top: 16px;
 }

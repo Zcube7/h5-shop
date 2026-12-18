@@ -2,6 +2,7 @@
 // 列表、详情和每个操作的返回结果都要经过这里，别直接把存储里的订单返回出去。
 import { ORDER_STATUS as S, SERVICE_STATUSES } from '../constants/order.js'
 import { preferredBoostersOf } from '../utils/orderBoosters.js'
+import { profilesByBuyer } from './identity.js'
 import { partnerOf } from './partners.js'
 import { hallStaffView } from './hall.js'
 import { canCancel, canEditTeamCode, canRefund, canRelease, REPORT_BUYER_TEXT } from './orders.js'
@@ -259,14 +260,17 @@ export function buyerOrderView(o, c, detail = false) {
 }
 
 /** 买家信息（带 VIP 等级） */
-export function buyerInfo(users, sums, thresholds, staffById) {
+export function buyerInfo(users, sums, thresholds, staffById, profiles) {
   const byId = new Map(users.map((u) => [u.id, u]))
   return (userId) => {
     const u = byId.get(userId)
+    const profile = profiles?.get(userId)
     const spent = (sums.get(userId) || EMPTY_SUMMARY).spent
     return {
       id: userId,
-      nickname: u?.nickname || '已注销用户',
+      nickname: (u?.managed && profile?.nickname) || u?.nickname || '已注销用户',
+      ...(u?.avatar && { avatar: u.avatar }),
+      ...(profile?.avatar && { kookAvatar: profile.avatar }),
       avatarColor: u?.avatarColor || '#909399',
       status: u?.status || 'active',
       vipLevel: vipLevelOf(spent, thresholds, u?.vipFloor),
@@ -302,7 +306,7 @@ export function viewContext(ctx, me = null) {
       return staffById
     },
     buyer(userId) {
-      if (!buyer) buyer = buyerInfo(ctx.load('users'), summarizeByUser(ctx.load('orders')), settings.vipThresholds, this.staffById)
+      if (!buyer) buyer = buyerInfo(ctx.load('users'), summarizeByUser(ctx.load('orders')), settings.vipThresholds, this.staffById, profilesByBuyer(ctx))
       return buyer(userId)
     },
     images(ids) {

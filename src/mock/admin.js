@@ -6,6 +6,8 @@ import { BOOSTER_RANKS } from '../constants/staff.js'
 import { DEFAULT_VIP_TAGS, normalizeHexColor, VIP_NAMES } from '../constants/vip.js'
 import { formatPrice, formatTime, maskPhone } from '../utils/format.js'
 import { matchesSettingsBase, needsSettingsBase } from '../utils/settingsPatch.js'
+import { matchKookProfile } from '../utils/kookProfile.js'
+import { profilesByBuyer } from './identity.js'
 import { CURRENT_USER_ID } from './demo.js'
 import { assignedBoosterIds } from './dispatch.js'
 import { familyList, lockedFamily } from './vipFamily.js'
@@ -597,6 +599,12 @@ export function adminRoutes(ctx, svc) {
     const nick = new Map(users.map((u) => [u.id, u.nickname.toLowerCase()]))
     const kw = trimStr(d.keyword).toLowerCase()
     const buyer = trimStr(d.buyer).toLowerCase()
+    const matched = new Set()
+    if (buyer) {
+      for (const [userId, profile] of profilesByBuyer(ctx)) {
+        if (matchKookProfile(profile, buyer)) matched.add(userId)
+      }
+    }
     const from = toInt(d.from) || 0
     const to = toInt(d.to) || Infinity
     return orders
@@ -607,7 +615,7 @@ export function adminRoutes(ctx, svc) {
           (!d.csId || o.csId === d.csId) &&
           (!d.boosterId || assignedBoosterIds(o).includes(d.boosterId)) &&
           (!kw || o.id.includes(kw) || o.goods.title.toLowerCase().includes(kw)) &&
-          (!buyer || o.userId.includes(buyer) || (nick.get(o.userId) || '').includes(buyer)) &&
+          (!buyer || o.userId.includes(buyer) || (nick.get(o.userId) || '').includes(buyer) || matched.has(o.userId)) &&
           o.createdAt >= from &&
           o.createdAt <= to,
       )
@@ -623,6 +631,7 @@ export function adminRoutes(ctx, svc) {
   function userRows(d = {}) {
     const users = ctx.load('users')
     const roster = new Map(ctx.load('customers').map(c => [c.userId, c]))
+    const profiles = ctx.kookProfiles?.()
     const sums = summarizeByUser(ctx.load('orders'))
     const { vipThresholds } = ctx.settings()
     const t = now()
@@ -637,6 +646,7 @@ export function adminRoutes(ctx, svc) {
         return {
           user: u,
           roster: roster.get(u.id) || null,
+          kookProfile: profiles?.get(roster.get(u.id)?.kookId) || null,
           sum: s,
           vipLevel: vipLevelOf(s.spent, vipThresholds, u.vipFloor),
           spentLevel: vipLevelOf(s.spent, vipThresholds),
@@ -647,7 +657,7 @@ export function adminRoutes(ctx, svc) {
       .filter(
         (r) =>
           (!kw || [r.user.id, r.user.nickname, r.user.phone, r.roster?.kookId, r.roster?.kookName, r.roster?.kookTag, r.roster?.note]
-            .some(v => String(v || '').toLowerCase().includes(kw))) &&
+            .some(v => String(v || '').toLowerCase().includes(kw)) || matchKookProfile(r.kookProfile, kw)) &&
           (d.kind !== 'vip' || r.vipLevel > 0) &&
           (d.kind !== 'regular' || !r.vipLevel) &&
           (d.kind !== 'registered' || !r.user.managed) &&
@@ -686,6 +696,7 @@ export function adminRoutes(ctx, svc) {
         cards: ctx.load('cards'),
         settings: ctx.settings(),
         staff: ctx.load('staff'),
+        kookProfiles: ctx.kookProfiles?.(),
         now: now(),
         days: toInt(days) === 30 ? 30 : 7,
       }),
@@ -1108,7 +1119,7 @@ export function adminRoutes(ctx, svc) {
           id: r.user.id,
           nickname: r.user.nickname,
           avatarColor: r.user.avatarColor,
-          ...(ctx.real && { avatar: r.user.avatar || '' }),
+          ...(ctx.real && { avatar: r.user.avatar || '', kookAvatar: r.kookProfile?.avatar || '', kookProfile: r.kookProfile }),
           phone: maskPhone(r.user.phone),
           birthday: r.user.birthday || '',
           status: r.user.status,
@@ -1130,6 +1141,8 @@ export function adminRoutes(ctx, svc) {
     'GET /admin/users/detail': ({ id }, meta) => {
       const users = ctx.load('users')
       const u = findUser(users, id)
+      const roster = rosterOf(u.id)
+      const profile = roster?.kookId ? ctx.kookProfiles?.().get(roster.kookId) : null
       const mine = ctx.load('orders').filter((o) => o.userId === u.id)
       const s = summarizeByUser(mine).get(u.id) || EMPTY_SUMMARY
       const t = now()
@@ -1139,7 +1152,7 @@ export function adminRoutes(ctx, svc) {
         id: u.id,
         nickname: u.nickname,
         avatarColor: u.avatarColor,
-        ...(ctx.real && { avatar: u.avatar || '' }),
+        ...(ctx.real && { avatar: u.avatar || '', kookAvatar: profile?.avatar || '' }),
         phone: u.phone,
         email: u.email,
         bio: u.bio,
@@ -1151,7 +1164,8 @@ export function adminRoutes(ctx, svc) {
         registeredAt: u.managed ? null : u.registeredAt || u.joinedAt,
         vip: vipProgress(s.spent, ctx.settings().vipThresholds, u.vipFloor),
         // 顾客名册只给管理员；客服只看到等级本身。
-        roster: meta.me.role === 'admin' ? rosterOf(u.id) : null,
+        roster: meta.me.role === 'admin' ? roster : null,
+        ...(ctx.real && meta.me.role === 'admin' && { kookProfile: profile || null }),
         summary: { ...s, avg: s.spendCount ? Math.round(s.spent / s.spendCount) : 0, orderCount: mine.length },
         activity: activityOf(s, t),
         ...userSpendDetail(mine, ctx.load('categories'), t),

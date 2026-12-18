@@ -1,5 +1,5 @@
 // KOOK 服务器看板：定时拉一次成员名单（每页 100 人，约 1 秒），记下人数、在线人数、新进、退出、日活和回流。
-// 只存 KOOK 用户 ID 和时间，不存昵称、消息内容；昵称只在看板请求时从内存里的最新名单取。
+// 看板统计只存用户 ID 和时间。已绑定人员另存一份展示资料，名单中的其他成员不保存昵称、头像。
 //
 // 口径（按北京时间算天）：
 // - 新进：网关的进服事件；机器人离线期间进来的人，下次拉名单时按入服时间补记。首次启用时补记近 30 天入服、仍在服务器的人。
@@ -8,6 +8,7 @@
 // - 回流：退出后又重新加入，或 7 天以上没活跃后又活跃。
 // - 在线：KOOK 给出的在线人数，每次采集记一个点。
 import { fetchGuildMembers } from './kook-channels.mjs'
+import { fillMissingProfiles, setProfilePresence, sourceOf, writeKookProfiles } from './kook-profiles.mjs'
 import { kookSettings } from '../src/mock/seed.js'
 
 const DAY = 86400e3
@@ -23,16 +24,20 @@ export const dayOf = (ms) => new Date(ms + BEIJING).toISOString().slice(0, 10)
 const dayStart = (day) => Date.parse(day + 'T00:00:00+08:00')
 const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null)
 
-/** 看板统计哪个服务器：和「KOOK 成员」页一样，先看设置，再看派单频道所在的服务器，最后取机器人加入的第一个。 */
-export async function resolveGuildId(call, settings) {
+/** 有明确来源时，写入成员资料前必须核实服务器，不能因网络错误改用别的服。 */
+export async function resolveGuildId(call, settings, { strict = false } = {}) {
   const guilds = ((await call.get('/guild/list', { page_size: 50 }))?.items || []).map((g) => String(g.id))
   if (settings.guildId && guilds.includes(settings.guildId)) return settings.guildId
+  if (strict && settings.guildId) throw new Error('配置的 KOOK 服务器不可用，请核对机器人所在服务器')
   const channel = settings.boosterChannelId || settings.csChannelId
   if (channel) {
     try {
       const id = String((await call.get('/channel/view', { target_id: channel }))?.guild_id || '')
       if (guilds.includes(id)) return id
-    } catch { /* 读不到频道就用下一个办法 */ }
+    } catch (error) {
+      if (strict) throw error
+    }
+    if (strict) throw new Error('无法确认 KOOK 派单频道所在的服务器，请核对频道设置')
   }
   if (!guilds[0]) throw new Error('机器人还没有加入任何 KOOK 服务器')
   return guilds[0]
@@ -45,7 +50,9 @@ export async function resolveGuildId(call, settings) {
 export function createKookStats({ db, call, share, now = Date.now, log = console, timers = globalThis, intervalMs = STATS_INTERVAL, firstDelayMs = 30e3 }) {
   const { sql } = db
   const state = { guildId: '', guildName: '', lastSyncAt: 0, lastError: '', lastDurationMs: 0 }
-  let latest = null // { guildId, byId: Map, at }
+  let latest = null // { guildId, byId: Map, at, source }
+  let pendingExits = null
+  let lookupPause = null
   let running = null
   let cleanedDay = ''
   let timer = null
@@ -70,12 +77,14 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
   const hasEvent = (guildId, userId, type, since) => !!q.has.get(guildId, userId, type, since)
 
   /** 把一次拉到的名单写进统计。整次在一个事务里，失败就整次不算。 */
-  function record(guildId, members, counts, at, started = at) {
+  function record(guildId, members, counts, at, started = at, guildRoles = []) {
+    let pending = null
     db.transaction(() => {
       const known = new Map(q.activity.all(guildId).map((r) => [r.user_id, r]))
       const baseline = !q.sampled.get(guildId)
       const today = dayOf(at)
       const humans = members.filter((m) => !m.bot)
+      const accepted = []
       const onlineMembers = humans.filter((m) => m.online).length
       q.sample.run(guildId, at, counts.members || members.length, counts.online || onlineMembers, onlineMembers)
       for (const m of humans) {
@@ -109,17 +118,28 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
           if (baseline ? day === today : at - active < 2 * DAY) q.active.run(guildId, day, id)
         }
         q.upsert.run(guildId, id, joined, active, at)
+        accepted.push(m)
       }
-      // 名单里不见了、又没收到退服事件的人：名单完整、且一次少的人不多时才补记退出。
-      const complete = humans.length > 0 && (!counts.members || members.length >= counts.members * 0.98)
-      if (!baseline && complete && known.size <= Math.max(5, humans.length * 0.05)) {
+      // 突然少了很多人时，要求连续两份人数可核对的完整名单都缺席，中途进服则重新判断。
+      const complete = humans.length > 0 && counts.incomplete !== true && (!counts.members || members.length >= counts.members)
+      if (!baseline && complete) {
+        const largeDrop = known.size > Math.max(5, humans.length * 0.05)
+        if (largeDrop && counts.members === members.length) pending = { guildId, at, missing: new Map() }
         for (const [id, row] of known) {
           if (row.seen_at > started) continue
+          if (largeDrop) {
+            if (!pending) continue
+            if (pendingExits?.guildId !== guildId || pendingExits.at >= at || pendingExits.missing.get(id) !== row.seen_at) {
+              pending.missing.set(id, row.seen_at)
+              continue
+            }
+          }
           if (!hasEvent(guildId, id, 'exit', row.seen_at)) addEvent(guildId, id, 'exit', 'list', at)
           q.leave.run(id, at, guildId)
           q.drop.run(guildId, id)
         }
       }
+      writeKookProfiles(sql, { guildId, accepted, guildRoles, at, complete })
       if (cleanedDay !== today) {
         cleanedDay = today
         sql.prepare('DELETE FROM kook_guild_samples WHERE at<?').run(at - KEEP.samples)
@@ -127,6 +147,7 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
         sql.prepare('DELETE FROM kook_member_events WHERE at<?').run(at - KEEP.events)
       }
     })
+    pendingExits = pending
   }
 
   /** 拉一次名单并记录。同时只跑一次，重复调用等同一次结果。 */
@@ -135,14 +156,22 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
     running = (async () => {
       const started = now()
       try {
-        const guildId = await resolveGuildId(call, kookSettings(db.load('settings')))
+        const configured = kookSettings(db.load('settings'))
+        const stale = () => closed || sourceOf(configured) !== sourceOf(kookSettings(db.load('settings')))
+        const guildId = await resolveGuildId(call, configured, { strict: true })
+        if (stale()) return
         const fresh = await fetchGuildMembers(call, guildId)
-        if (closed) return
+        if (stale()) return
+        if (fresh.guildView?.id && String(fresh.guildView.id) !== guildId) throw new Error('KOOK 返回的服务器不匹配')
         const at = now()
-        record(guildId, fresh.rawMembers, fresh.counts, at, started)
+        record(guildId, fresh.rawMembers, fresh.counts, at, started, fresh.guildView?.roles)
         share?.(guildId, fresh, at)
-        latest = { guildId, byId: new Map(fresh.rawMembers.map((m) => [String(m.id), m])), at }
+        latest = { guildId, byId: new Map(fresh.rawMembers.map((m) => [String(m.id), m])), at, source: sourceOf(configured) }
         Object.assign(state, { guildId, guildName: String(fresh.guildView?.name || ''), lastSyncAt: at, lastError: '', lastDurationMs: at - started })
+        if (lookupPause?.guildId !== guildId || (lookupPause.retryAt || 0) <= at) {
+          const result = await fillMissingProfiles({ db, call, guildId, at, closed: stale })
+          lookupPause = result ? { guildId, ...result } : null
+        }
       } catch (error) {
         if (state.lastError !== error.message) log.warn('KOOK 看板采集失败', error.message)
         state.lastError = error.message
@@ -167,6 +196,7 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
       addEvent(guildId, userId, 'join', 'event', at)
       if (hasEvent(guildId, userId, 'exit', 0)) addEvent(guildId, userId, 'return', 'event', at, 'rejoin')
       q.upsert.run(guildId, userId, at, null, now())
+      setProfilePresence(sql, guildId, userId, true, at)
     })
   }
 
@@ -183,13 +213,18 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
       addEvent(guildId, userId, 'exit', 'event', at)
       q.leave.run(userId, at, guildId)
       q.drop.run(guildId, userId)
+      setProfilePresence(sql, guildId, userId, false, at)
     })
   }
 
   /** 看板数据。days：最近多少天的日统计（含今天）。 */
   function dashboard({ days = 30 } = {}) {
-    const guildId = state.guildId || kookSettings(db.load('settings')).guildId || ''
-    const head = { guildId, guildName: state.guildName, lastSyncAt: state.lastSyncAt, lastError: state.lastError, syncing: !!running, intervalMs }
+    const settings = kookSettings(db.load('settings'))
+    const current = latest?.source === sourceOf(settings)
+    const guildId = settings.guildId || (current ? state.guildId : '')
+    const head = { guildId, guildName: current ? state.guildName : '', lastSyncAt: current ? state.lastSyncAt : 0,
+      profileWarning: lookupPause?.guildId === guildId ? lookupPause.warning : '',
+      lastError: state.lastError, syncing: !!running, intervalMs }
     if (!guildId) return { ...head, ready: false }
     const at = now()
     const today = dayOf(at)
@@ -227,7 +262,7 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
     const curve = (day) => (byDay.get(day) || []).map((s) => [s.at - dayStart(day), s.online])
 
     // 最近新进的人：昵称从内存里的最新名单取，顺带看欢迎私信发没发。
-    const names = latest?.guildId === guildId ? latest.byId : new Map()
+    const names = current ? latest.byId : new Map()
     // 命名缓存按周期采集，实时进退服已先更新活动表，不能凭昵称缺失判为离开。
     const present = new Set(q.activity.all(guildId).map(row => row.user_id))
     const inGuild = id => {
@@ -245,16 +280,23 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
     })
 
     // 绑定了 KOOK 的在职员工，此刻是否在线（以最近一次采集为准）。
+    const profiles = db.kookProfiles()
     const staff = db.load('staff').filter((s) => s.status === 'active' && s.kookId).map((s) => {
       const m = names.get(String(s.kookId))
+      const avatar = profiles.get(s.kookId)?.avatar
       return {
         id: s.id, name: s.name, role: s.role, rank: s.profile?.rank || '',
+        ...(s.profile?.avatar && { avatar: s.profile.avatar }), ...(avatar && { kookAvatar: avatar }),
         inGuild: inGuild(String(s.kookId)), online: present.has(String(s.kookId)) && !!m?.online, activeAt: num(m?.active_time),
       }
     })
 
     return {
-      ...head, ready: true, today, trackingSince: tracking, membersAt: latest?.guildId === guildId ? latest.at : 0,
+      ...head, ready: true, today, trackingSince: tracking, membersAt: current ? latest.at : 0,
+      profileCoverage: {
+        bound: sql.prepare('SELECT count(*) n FROM kook_profile_targets').get().n,
+        avatars: [...profiles.values()].filter(p => p.avatar).length,
+      },
       now: last ? { at: last.at, members: last.members, online: last.online } : null,
       membersWeekAgo: weekAgo?.members ?? null,
       todayStats: rows.get(today),

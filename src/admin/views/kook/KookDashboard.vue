@@ -4,6 +4,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Connection, Refresh, Sunrise, SwitchButton, TrendCharts, User, UserFilled } from '@element-plus/icons-vue'
 import { kookApi } from '../../api'
+import ProfileAvatar from '@/components/ProfileAvatar.vue'
 import ChartCard from '../../components/ChartCard.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import RankTag from '../../components/RankTag.vue'
@@ -156,14 +157,16 @@ const WELCOME = { sent: ['已发', 'good'], pending: ['待发', 'accent'], block
       <el-button :icon="Refresh" :loading="refreshing" :disabled="!ready" @click="refresh">立即采集</el-button>
       <span v-if="data?.ready" class="muted small">
         {{ data.guildName || 'KOOK 服务器' }} · 最近采集 {{ hhmm(data.lastSyncAt) }}（{{ ago(data.lastSyncAt) || '还没采集' }}），每 10 分钟自动采集一次 · 北京时间
+        <template v-if="data.profileCoverage?.bound"> · 已获取头像 {{ int(data.profileCoverage.avatars) }} / {{ int(data.profileCoverage.bound) }} 个绑定账号</template>
       </span>
     </div>
 
     <div v-if="data && !data.ready" class="panel">
-      <EmptyState :text="data.reason || '还没有可统计的 KOOK 服务器'" />
+      <EmptyState :text="data.reason || data.lastError || '还没有可统计的 KOOK 服务器'" />
     </div>
     <div v-else-if="data?.lastError" class="panel warning" role="alert">最近一次采集失败：{{ data.lastError }}。稍后会自动重试，也可以点「立即采集」。</div>
-    <div v-if="ready && !data.now" class="panel muted">服务启动后约半分钟进行第一次采集，请稍后刷新页面。</div>
+    <div v-else-if="data?.profileWarning" class="panel warning" role="alert">{{ data.profileWarning }} 服务器成员资料已正常采集。</div>
+    <div v-if="ready && !data.now && !data.lastError" class="panel muted">服务启动后约半分钟进行第一次采集，请稍后刷新页面。</div>
 
     <template v-if="ready && data.now">
       <div class="grid6">
@@ -218,6 +221,7 @@ const WELCOME = { sent: ['已发', 'good'], pending: ['待发', 'accent'], block
           <div v-for="g in staffGroups" v-show="g.list.length" :key="g.key" class="staff-group">
             <div class="group-head"><b>{{ g.title }}</b> <span class="muted small">在线 {{ g.online }} / {{ g.list.length }}</span></div>
             <div v-for="s in g.list" :key="s.id" class="staff-row">
+              <ProfileAvatar :avatar="s.avatar" :kook-avatar="s.kookAvatar" :name="s.name" :size="24" />
               <span class="name ellipsis">{{ s.name }}</span>
               <span class="muted small">{{ ROLE[s.role] }}</span>
               <RankTag v-if="s.role === 'booster' && s.rank" :rank="s.rank" size="small" />
@@ -264,7 +268,8 @@ const WELCOME = { sent: ['已发', 'good'], pending: ['待发', 'accent'], block
           <li>活跃：KOOK 成员资料里的「最近活跃时间」落在当天的人。启用当天开始统计，之前的日子没有数据。</li>
           <li>回流：退出后又重新加入，或 7 天以上没活跃后又活跃。</li>
           <li>在线：KOOK 给出的在线人数，每次采集记一个点；员工在线状态以最近一次采集为准，最多晚 10 分钟。</li>
-          <li>只记录 KOOK 用户 ID 和时间，不保存昵称和聊天内容；采样保留 180 天，进出记录保留 400 天。</li>
+          <li>顾客、员工和打手共用本轮采集。头像按已绑定的 KOOK 账号去重统计，店内自传头像优先显示。</li>
+          <li>仅为已绑定账号保存展示资料和曾用名，不保存聊天内容。采样保留 180 天，进出记录保留 400 天。</li>
         </ul>
       </details>
     </template>

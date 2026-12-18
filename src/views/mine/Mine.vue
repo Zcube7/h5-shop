@@ -79,7 +79,8 @@ const openAdmin = () => window.open('./admin.html', '_blank')
       <van-icon name="arrow" class="arrow" />
     </router-link>
     <div v-else class="head" @click="router.push('/mine/profile')">
-      <UserAvatar :name="profile?.nickname || user.account?.nickname || ''" :src="profile?.avatar" :color="profile?.avatarColor" :size="60" />
+      <UserAvatar :name="profile?.nickname || user.account?.nickname || ''" :size="60"
+        :src="profile?.avatar" :kook-avatar="profile?.kookAvatar" :color="profile?.avatarColor" />
       <div class="who">
         <div class="name">{{ profile?.nickname || user.account?.nickname || '加载中…' }}</div>
         <div v-if="REAL_BACKEND" class="meta">账号 {{ user.account?.username }} · ID {{ user.account?.id }}</div>

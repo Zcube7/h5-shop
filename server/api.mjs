@@ -31,6 +31,7 @@ const unsupported = new Set(['/dev/reset', '/admin/dev/reset', '/orders/pay', '/
 export function createApi(db) {
   const random = () => randomInt(2 ** 32) / 2 ** 32
   const ctx = { db, real: true, random, randStr: makeRandStr(random), now: Date.now,
+    kookProfiles: db.kookProfiles, kookAvatarForBuyer: db.kookAvatarForBuyer,
     discardManaged: id => db.sql.prepare("DELETE FROM users WHERE id=? AND extra->>'managed'=1").run(id),
     load: db.load, save: db.save, customerCounters: db.customerCounters, settings: () => db.load('settings') }
   const svc = createOrderService(ctx)

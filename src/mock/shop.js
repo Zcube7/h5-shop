@@ -89,14 +89,14 @@ export function shopRoutes(ctx, svc) {
     const level = user.id ? buyerVip(orders, user.id, ctx.settings(), ctx.now(), user.vipFloor).level : 0
     // 仅建档的打手可以展示，不能因资料里的接单开关成为预约候选人。
     const roster = ctx.load('staff').map(s => ctx.real && !s.passwordHash ? { ...s, online: false } : s)
-    return boosterRoster(roster, orders, categoryIds, user, level)
+    return boosterRoster(roster, orders, categoryIds, user, level, ctx.kookProfiles?.())
   }
 
   function profileOf(me) {
     const vip = buyerVip(ctx.load('orders'), me.id, ctx.settings(), ctx.now(), me.vipFloor)
     const { id, nickname, avatarColor, phone, email, bio, joinedAt } = me
     return { id, nickname, avatarColor, phone, email, bio, joinedAt, vip,
-      ...(ctx.real && { username: me.username, avatar: me.avatar || '' }) }
+      ...(ctx.real && { username: me.username, avatar: me.avatar || '', kookAvatar: ctx.kookAvatarForBuyer?.(id) || '' }) }
   }
 
   function validateProfile(p) {
@@ -162,7 +162,7 @@ export function shopRoutes(ctx, svc) {
       if (g.deliver.mode === 'service') {
         const user = shopper(meta)
         booking = quoteService(g, user.id ? orders : [], user, ctx.settings(), ctx.now())
-        booking.boosters = availableBoosters(bookingStaff(ctx), orders, g.categoryId, user, booking.vip.level)
+        booking.boosters = availableBoosters(bookingStaff(ctx), orders, g.categoryId, user, booking.vip.level, ctx.kookProfiles?.())
         if (!user.id) delete booking.vip
       } else if (g.minVip || g.userLimit) {
         const rule = quoteService(g, orders, findMe(meta), ctx.settings(), ctx.now()).options[0]

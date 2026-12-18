@@ -3,10 +3,12 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { dispatchableStaff } from '../../utils/serviceFields'
+import ProfileAvatar from '@/components/ProfileAvatar.vue'
 import { FAMILY_SIZES, VIP_NAMES } from '@/constants/vip'
 import { maskPhone } from '@/utils/format'
 import { ordersApi, staffApi, usersApi } from '../../api'
 import ChartCard from '../../components/ChartCard.vue'
+import KookProfile from '../../components/KookProfile.vue'
 import MeterBar from '../../components/MeterBar.vue'
 import StatusTag from '../../components/StatusTag.vue'
 import VipTag from '../../components/VipTag.vue'
@@ -267,7 +269,6 @@ async function beforeClose(done) {
   done()
 }
 
-const initial = (name) => Array.from(name || '?')[0]
 </script>
 
 <template>
@@ -275,7 +276,7 @@ const initial = (name) => Array.from(name || '?')[0]
     <div v-loading="loading && !user" class="body">
       <template v-if="user">
         <div class="profile">
-          <span class="avatar" :style="{ background: user.avatarColor }">{{ initial(user.nickname) }}</span>
+          <ProfileAvatar :avatar="user.avatar" :kook-avatar="user.kookAvatar" :name="user.nickname" :color="user.avatarColor" :size="52" />
           <div class="who">
             <div class="name-row">
               <span class="name">{{ user.nickname }}</span>
@@ -288,7 +289,6 @@ const initial = (name) => Array.from(name || '?')[0]
               <span>ID {{ user.id }}</span>
               <span>建档于 {{ date(user.joinedAt) }}</span>
               <span v-if="user.registeredAt">注册于 {{ date(user.registeredAt) }}</span>
-              <span v-if="user.roster">KOOK {{ user.roster.kookName }} · {{ user.roster.kookId || '待核对' }}</span>
               <span v-if="user.phone">
                 手机 {{ showPhone ? user.phone : maskPhone(user.phone) }}
                 <el-button link type="primary" size="small" @click="showPhone = !showPhone">{{ showPhone ? '隐藏' : '显示' }}</el-button>
@@ -299,6 +299,20 @@ const initial = (name) => Array.from(name || '?')[0]
           </div>
         </div>
 
+        <section v-if="auth.role === 'admin' && (user.roster || user.kookProfile)" class="drawer-section">
+          <h4>KOOK 资料 <span class="muted note">仅管理员可见</span></h4>
+          <dl v-if="user.roster" class="kv-grid local-record">
+            <dt>本地记录</dt>
+            <dd>{{ user.roster.kookName }} <span class="muted">{{ user.roster.kookTag }}</span></dd>
+            <template v-if="!user.kookProfile">
+              <dt>KOOK ID</dt>
+              <dd v-if="user.roster.kookId">{{ user.roster.kookId }} <span class="muted">· 暂无同步资料</span></dd>
+              <dd v-else><span class="pill warn">待核对身份</span></dd>
+            </template>
+          </dl>
+          <KookProfile v-if="user.kookProfile" :profile="user.kookProfile" :kook-id="user.roster?.kookId" />
+        </section>
+
         <section class="drawer-section">
           <h4>VIP 等级</h4>
           <div class="vip-box">
@@ -307,8 +321,8 @@ const initial = (name) => Array.from(name || '?')[0]
               <span class="muted">{{ vipBar.text }}</span>
             </div>
             <MeterBar :ratio="vipBar.ratio" />
-            <div v-if="user.roster" class="vip-floor">
-              KOOK「{{ user.roster.kookName }}」保底 {{ user.roster.vipFloor ? VIP_NAMES[user.roster.vipFloor] : '普通' }}<template v-if="user.vip.floor > 0 && user.vip.level === user.vip.floor">，当前等级由保底决定</template>
+            <div v-if="auth.role === 'admin' && user.roster" class="vip-floor">
+              本地档案保底 {{ user.roster.vipFloor ? VIP_NAMES[user.roster.vipFloor] : '普通' }}<template v-if="user.vip.floor > 0 && user.vip.level === user.vip.floor">，当前等级由保底决定</template>
             </div>
             <div class="vip-ends muted">
               <span>{{ vipBar.left }}</span>
@@ -526,17 +540,8 @@ const initial = (name) => Array.from(name || '?')[0]
   border-radius: var(--radius);
   box-shadow: var(--shadow);
 }
-.avatar {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 52px;
-  height: 52px;
-  font-size: 22px;
-  font-weight: 600;
-  color: #fff;
-  border-radius: 50%;
+.local-record {
+  margin-bottom: 10px;
 }
 .who {
   min-width: 0;

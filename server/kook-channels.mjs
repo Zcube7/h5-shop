@@ -329,6 +329,11 @@ export async function fetchGuildMembers(call, guildId) {
   for (const data of pages) for (const m of data?.items || []) byId.set(String(m.id), m)
   // 第一页同时带回 KOOK 统计的总人数和在线人数，看板直接用。
   const counts = { members: Number(first?.user_count) || 0, online: Number(first?.online_count) || 0 }
+  // 达到翻页上限或缺页时仍可更新已读到的人，但不能据此判断其余人退服。
+  if (Number(first?.meta?.page_total) > total || Number(first?.meta?.total) > byId.size ||
+      pages.some((page, i) => !Array.isArray(page?.items) || (page.meta?.page && Number(page.meta.page) !== i + 1))) {
+    counts.incomplete = true
+  }
   return { guildView, rawMembers: [...byId.values()], counts }
 }
 

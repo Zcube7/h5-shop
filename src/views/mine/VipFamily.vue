@@ -138,7 +138,7 @@ async function submit() {
       <p v-else>已固定 {{ members.length }} / {{ family.limit }} 人，{{ family.remaining ? '还可添加 ' + family.remaining + ' 人。' : '名单已同步给客服。' }}</p>
       <div v-if="members.length" class="members">
         <div v-for="b in members.slice(0, expanded ? members.length : 4)" :key="b.id" class="member">
-          <div class="avatar"><BoosterAvatar :id="b.id" :name="b.name" :avatar="b.avatar" /></div>
+          <div class="avatar"><BoosterAvatar :id="b.id" :name="b.name" :avatar="b.avatar" :kook-avatar="b.kookAvatar" /></div>
           <div class="info">
             <b>{{ b.name }}</b>
             <small>{{ b.active ? b.rank || '已固定' : '暂不可用' }}</small>
@@ -170,7 +170,7 @@ async function submit() {
         <p v-else-if="!results.length" class="empty">没有匹配的打手</p>
         <button v-for="b in results" :key="b.id" class="option" type="button" :aria-pressed="picked.includes(b.id)"
           :disabled="saving || (!picked.includes(b.id) && picked.length >= maximum)" @click="toggle(b)">
-          <span class="avatar"><BoosterAvatar :id="b.id" :name="b.name" :avatar="b.avatar" /></span>
+          <span class="avatar"><BoosterAvatar :id="b.id" :name="b.name" :avatar="b.avatar" :kook-avatar="b.kookAvatar" /></span>
           <span class="info">
             <b>{{ b.name }}</b>
             <em v-if="b.rank">{{ b.rank }}</em>

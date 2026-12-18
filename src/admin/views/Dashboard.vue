@@ -108,7 +108,7 @@ const maxIncome = computed(() => Math.max(1, ...(team.value?.rank || []).map((r)
           <EmptyState v-if="!team.rank.length" compact text="还没有启用的打手" />
           <div v-for="(r, i) in team.rank" :key="r.id" class="rank-row">
             <span class="rank" :class="i < 3 && r.income > 0 ? 'top' + (i + 1) : ''">{{ i + 1 }}</span>
-            <span class="face" aria-hidden="true"><BoosterAvatar :id="r.id" :name="r.name" :avatar="r.avatar" /><i :class="{ on: r.online }" /></span>
+            <span class="face" aria-hidden="true"><BoosterAvatar :id="r.id" :name="r.name" :avatar="r.avatar" :kook-avatar="r.kookAvatar" /><i :class="{ on: r.online }" /></span>
             <div class="rank-main">
               <div class="who-line"><strong>{{ r.name }}</strong> <span class="online" :class="{ on: r.online }">{{ r.online ? '接单中' : '休息' }}</span></div>
               <MeterBar :ratio="r.income / maxIncome" :height="6" />

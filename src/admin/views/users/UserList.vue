@@ -6,11 +6,13 @@ import { FAMILY_SIZES, VIP_NAMES } from '@/constants/vip'
 import { REAL_BACKEND } from '@/config'
 import CustomerEditor from './CustomerEditor.vue'
 import { usersApi } from '../../api'
+import KookProfile from '../../components/KookProfile.vue'
 import MeterBar from '../../components/MeterBar.vue'
 import StatTile from '../../components/StatTile.vue'
 import UserCell from '../../components/UserCell.vue'
 import VipTag from '../../components/VipTag.vue'
 import { useAdminStore } from '../../stores/admin'
+import { useAuthStore } from '../../stores/auth'
 import { saveText } from '../../utils/file'
 import { ago, date, dayStart, int, pct, yuan, yuanShort, yuanTrim } from '../../utils/fmt'
 
@@ -29,6 +31,7 @@ const BIRTHDAY = [
 ]
 
 const admin = useAdminStore()
+const auth = useAuthStore()
 
 // ---------- 顶部指标 + VIP 分层 ----------
 const ov = ref(null)
@@ -226,7 +229,7 @@ watch(
       </el-tabs>
       <p v-if="q.kind === 'pending'" class="muted small">以下档案缺少 KOOK ID。核对本人后编辑档案，未绑定前不会自动授予 VIP 或发送升级私信。</p>
       <div class="toolbar">
-        <el-input v-model="q.keyword" placeholder="顾客编号 / KOOK / 昵称 / 手机" clearable :prefix-icon="Search" style="width: 235px" @keyup.enter="search" @clear="search" />
+        <el-input v-model="q.keyword" placeholder="顾客编号 / KOOK / 昵称或曾用名 / 手机" clearable :prefix-icon="Search" style="width: 292px" @keyup.enter="search" @clear="search" />
         <el-select v-model="q.vip" placeholder="VIP 等级" style="width: 110px" @change="search">
           <el-option label="全部等级" value="" />
           <el-option v-for="(n, i) in VIP_NAMES" :key="i" :label="n" :value="i" />
@@ -272,8 +275,7 @@ watch(
         @sort-change="onSort"
         @row-click="(row) => admin.openUser(row.id)"
       >
-        <!-- 手机号放在昵称下面（和搜索框「昵称 / ID / 手机」对上），少一列，1280 宽的屏幕也不用左右滚 -->
-        <el-table-column label="顾客" min-width="210">
+        <el-table-column label="本地顾客档案" min-width="210">
           <template #default="{ row }">
             <UserCell :user="row" :size="30">
               <template #tag>
@@ -285,11 +287,14 @@ watch(
             </UserCell>
           </template>
         </el-table-column>
-        <el-table-column label="KOOK 身份" min-width="175" show-overflow-tooltip>
+        <el-table-column v-if="auth.role === 'admin'" label="KOOK 身份" min-width="200">
           <template #default="{ row }">
-            <template v-if="row.roster">
-              <div>{{ row.roster.kookName }} <span class="muted small">{{ row.roster.kookTag }}</span></div>
-              <span v-if="row.roster.kookId" class="muted small">{{ row.roster.kookId }}</span>
+            <KookProfile v-if="row.kookProfile" :profile="row.kookProfile" :kook-id="row.roster?.kookId" compact />
+            <template v-else-if="row.roster">
+              <div class="ellipsis" :title="[row.roster.kookName, row.roster.kookTag].filter(Boolean).join(' · ')">
+                本地记录 · {{ row.roster.kookName }} <span class="muted small">{{ row.roster.kookTag }}</span>
+              </div>
+              <span v-if="row.roster.kookId" class="muted small">ID {{ row.roster.kookId }} · 暂无同步资料</span>
               <span v-else class="pill warn">待核对身份</span>
             </template>
             <span v-else class="muted small">{{ row.managed ? '待核对身份' : '未绑定' }}</span>

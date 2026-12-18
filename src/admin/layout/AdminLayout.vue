@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { ArrowDown, Switch } from '@element-plus/icons-vue'
 import { BRAND, REAL_BACKEND, SHOP_NAME, USE_MOCK } from '@/config'
 import { ROLE_TEXT, SWITCH_ACCOUNTS } from '@/constants/staff'
+import ProfileAvatar from '@/components/ProfileAvatar.vue'
 import OrderDrawer from '../views/orders/OrderDrawer.vue'
 import UserDrawer from '../views/users/UserDrawer.vue'
 import { authApi } from '../api'
@@ -126,7 +127,9 @@ async function onCommand(cmd) {
           </el-dropdown>
           <el-dropdown trigger="click" @command="onCommand">
             <span class="who">
-              <span class="me-avatar" :class="'role-' + auth.role" aria-hidden="true">{{ initial }}</span>
+              <ProfileAvatar v-if="auth.avatar || auth.kookAvatar" :name="auth.name" :avatar="auth.avatar"
+                :kook-avatar="auth.kookAvatar" :size="32" color="#64748b" />
+              <span v-else class="me-avatar" :class="'role-' + auth.role" aria-hidden="true">{{ initial }}</span>
               <span class="me-text">
                 <span class="name ellipsis" :title="auth.name">{{ auth.name }}</span>
                 <span class="role">{{ ROLE_TEXT[auth.role] }}</span>

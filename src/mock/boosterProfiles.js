@@ -1,5 +1,6 @@
 import { ERR } from '../api/errors.js'
 import { BOOSTER_RANKS } from '../constants/staff.js'
+import { safeKookAvatar } from '../utils/kookAvatar.js'
 import { fail, isImageData, isStoredImage, textLen } from './util.js'
 
 // 仅为六个演示编号提供虚构的展示资料。昵称、接单状态和专长均来自当前员工记录。
@@ -13,11 +14,18 @@ const DEMO_PROFILES = {
 }
 const EMPTY_PROFILE = { gender: '', rank: '', bio: '' }
 
+// 只在返回视图时按当前绑定查头像。接单状态、姓名、等级和上传头像始终由店铺管理。
+export function staffAvatars(st, profiles) {
+  const avatar = st.role === 'booster' && st.profile?.avatar
+  const kookAvatar = st.kookId && safeKookAvatar(profiles?.get(st.kookId)?.avatar)
+  return { ...(avatar && { avatar }), ...(kookAvatar && { kookAvatar }) }
+}
+
 // 首次编辑前，旧员工记录仍显示原有资料。保存后以整份资料为准，主动清空的字段不再回填。
-export function boosterProfile(st) {
+export function boosterProfile(st, profiles) {
   const { gender, rank, bio, avatar } = st.profile ?? DEMO_PROFILES[st.id] ?? EMPTY_PROFILE
   // 旧版自由填写的等级不自动换算，保留其他资料并等待重新选择。
-  return { gender, rank: BOOSTER_RANKS.includes(rank) ? rank : '', bio, avatar: avatar || '' }
+  return { gender, rank: BOOSTER_RANKS.includes(rank) ? rank : '', bio, avatar: avatar || '', ...staffAvatars(st, profiles) }
 }
 
 const editable = new Set(['id', 'name', 'gender', 'rank', 'bio', 'avatar', 'games', 'online'])
