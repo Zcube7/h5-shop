@@ -308,7 +308,7 @@ export function computeChannelMembers({
   }
 }
 
-/** 拉取服务器资料和全部成员：资料和成员第一页同时请求，其余页按 USER_PAGE_CONCURRENCY 并发。 */
+/** 拉取服务器资料和全部成员：资料和成员第一页同时请求，其余页按 USER_PAGE_CONCURRENCY 并发。KOOK 看板的定时采集也用它。 */
 export async function fetchGuildMembers(call, guildId) {
   const [guildView, first] = await Promise.all([
     call.get('/guild/view', { guild_id: guildId }),
@@ -327,7 +327,21 @@ export async function fetchGuildMembers(call, guildId) {
   // 翻页期间有人进出服务器时，同一人可能出现在相邻两页，按 ID 去重。
   const byId = new Map()
   for (const data of pages) for (const m of data?.items || []) byId.set(String(m.id), m)
-  return { guildView, rawMembers: [...byId.values()] }
+  // 第一页同时带回 KOOK 统计的总人数和在线人数，看板直接用。
+  const counts = { members: Number(first?.user_count) || 0, online: Number(first?.online_count) || 0 }
+  return { guildView, rawMembers: [...byId.values()], counts }
+}
+
+/** 把刚拉到的成员名单放进缓存。看板定时采集拉完名单后也放进来，频道人员管理打开时就不用再拉。 */
+export function putGuildMembers(cache, guildId, fresh, at) {
+  const entry = { ...fresh, fetchedAt: at }
+  cache.delete(guildId)
+  if (cache.size >= MAX_CACHED_GUILDS) {
+    const oldestKey = cache.keys().next().value
+    if (oldestKey !== undefined) cache.delete(oldestKey)
+  }
+  cache.set(guildId, entry)
+  return entry
 }
 
 // 同一服务器同时只拉一次，其他请求等同一个结果。按缓存对象分开记录，测试之间互不影响。
@@ -337,16 +351,9 @@ function refreshGuild(call, cache, guildId, now) {
   let inflight = inflightByCache.get(cache)
   if (!inflight) inflightByCache.set(cache, inflight = new Map())
   if (inflight.has(guildId)) return inflight.get(guildId)
-  const task = fetchGuildMembers(call, guildId).then((fresh) => {
-    const entry = { ...fresh, fetchedAt: now() }
-    cache.delete(guildId)
-    if (cache.size >= MAX_CACHED_GUILDS) {
-      const oldestKey = cache.keys().next().value
-      if (oldestKey !== undefined) cache.delete(oldestKey)
-    }
-    cache.set(guildId, entry)
-    return entry
-  }).finally(() => inflight.delete(guildId))
+  const task = fetchGuildMembers(call, guildId)
+    .then((fresh) => putGuildMembers(cache, guildId, fresh, now()))
+    .finally(() => inflight.delete(guildId))
   inflight.set(guildId, task)
   return task
 }

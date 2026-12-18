@@ -609,7 +609,7 @@ describe('顾客 VIP 头衔与员工权限双向自动同步', () => {
     expect(audit.list.some((it) => it.label === '发送 KOOK 升级贺卡测试')).toBe(true)
   }, 45000)
 
-  it('v8 数据库启动时自动升级至 v9 并创建 kook_role_tasks 表', async () => {
+  it('v8 数据库启动时自动升级到最新版本并创建 kook_role_tasks 表', async () => {
     const temp = realpathSync(tmpdir())
     const root = mkdtempSync(join(temp, 'h5-shop-v8-upgrade-'))
     try {
@@ -633,8 +633,8 @@ describe('顾客 VIP 头衔与员工权限双向自动同步', () => {
 
       const server = await startServer({ root, port: 0, autoBackup: false, kook: { env: {} } })
       try {
-        expect(SCHEMA_VERSION).toBe(9)
-        expect(server.db.sql.prepare('PRAGMA user_version').get().user_version).toBe(9)
+        expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(9)
+        expect(server.db.sql.prepare('PRAGMA user_version').get().user_version).toBe(SCHEMA_VERSION)
         const table = server.db.sql.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='kook_role_tasks'").get()
         expect(table?.name).toBe('kook_role_tasks')
       } finally {

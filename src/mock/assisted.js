@@ -63,7 +63,7 @@ export function assistedRoutes(ctx, svc) {
     const users = ctx.load('users')
     if (customer.userId) {
       const u = users.find((x) => x.id === customer.userId)
-      if (!u) fail(ERR.STATE, '名册关联的买家账号不存在，请让管理员在顾客名册里重新关联')
+      if (!u) fail(ERR.STATE, '名册关联的买家账号不存在，请让管理员在 KOOK 顾客名册里重新关联')
       return u
     }
     const t = now()

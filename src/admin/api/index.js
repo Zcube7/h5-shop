@@ -180,6 +180,17 @@ export const assistedApi = {
 
 export const kookApi = {
   status: () => get('/kook/status'),
+  /** KOOK 看板：days = 7 / 30 / 90 */
+  dashboard: (days = 30) => get('/kook/dashboard', { days }),
+  refreshDashboard: (days = 30) => post('/kook/dashboard/refresh', { days }),
+  /** 推广渠道：每个来源一条专属邀请链接 */
+  invites: () => get('/kook/invites'),
+  inviteDiscover: (force = false) => get('/kook/invites/discover', force ? { force: 1 } : {}),
+  inviteCreate: (data) => post('/kook/invites/create', data),
+  inviteImport: (data) => post('/kook/invites/import', data),
+  inviteUpdate: (data) => post('/kook/invites/update', data),
+  inviteStop: (urlCode) => post('/kook/invites/stop', { urlCode }),
+  inviteRefresh: () => post('/kook/invites/refresh'),
   test: () => post('/kook/test'),
   testWelcome: (userId = '') => post('/kook/welcome/test', { userId }),
   /** 新人欢迎私信记录：{ status?, page, pageSize } → { total, counts, items } */

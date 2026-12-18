@@ -127,9 +127,10 @@ export function lineOption({ categories, series, fmtValue, fmtAxis = compact, ar
   }
 }
 
-/** 柱状图（单系列）。highlightMax：在最大的那根柱子顶上标出数值 */
+/** 柱状图（单系列）。highlightMax：在最大的那根柱子顶上标出数值（并列最大时只标最近的一根，免得标签挤在一起） */
 export function barOption({ categories, data, name, fmtValue, fmtAxis = compact, highlightMax = true }) {
   const max = Math.max(...data)
+  const maxAt = data.lastIndexOf(max)
   return {
     textStyle: { fontFamily: FONT },
     animationDuration: 300,
@@ -140,8 +141,8 @@ export function barOption({ categories, data, name, fmtValue, fmtAxis = compact,
       {
         name,
         type: 'bar',
-        data: data.map((v) =>
-          highlightMax && v === max && max > 0
+        data: data.map((v, i) =>
+          highlightMax && i === maxAt && max > 0
             ? { value: v, label: { show: true, position: 'top', color: C.ink, fontFamily: FONT, formatter: (p) => fmtValue(p.value) } }
             : v,
         ),
@@ -151,5 +152,38 @@ export function barOption({ categories, data, name, fmtValue, fmtAxis = compact,
         emphasis: { itemStyle: { color: '#519ced' } },
       },
     ],
+  }
+}
+
+/**
+ * 分组柱状图（2 个同单位的系列，并排，共用一条纵轴），例如每天的新进和退出。
+ * series：[{ name, data: number[] }]，按顺序用系列 1、2 的颜色；相邻两根柱子之间留 2px 空隙。
+ */
+export function groupedBarOption({ categories, series, fmtValue, fmtAxis = compact }) {
+  const colors = [C.s1, C.s2]
+  return {
+    textStyle: { fontFamily: FONT },
+    animationDuration: 300,
+    ...baseAxes(categories, fmtAxis),
+    grid: { left: 8, right: 8, top: 36, bottom: 4, outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
+    tooltip: { ...axisTooltip(fmtValue), axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(0,0,0,0.04)' } } },
+    legend: {
+      top: 0,
+      left: 0,
+      icon: 'roundRect',
+      itemWidth: 10,
+      itemHeight: 10,
+      textStyle: { color: C.ink2, fontFamily: FONT },
+    },
+    series: series.map((s, i) => ({
+      name: s.name,
+      type: 'bar',
+      data: s.data,
+      color: colors[i],
+      barMaxWidth: 14,
+      barGap: '12%',
+      itemStyle: { borderRadius: [4, 4, 0, 0], borderColor: C.surface, borderWidth: 1 },
+      emphasis: { disabled: true },
+    })),
   }
 }

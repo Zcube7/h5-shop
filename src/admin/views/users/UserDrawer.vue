@@ -306,7 +306,7 @@ const initial = (name) => Array.from(name || '?')[0]
             </div>
             <MeterBar :ratio="vipBar.ratio" />
             <div v-if="user.roster" class="vip-floor">
-              顾客名册「{{ user.roster.kookName }}」保底 {{ user.roster.vipFloor ? VIP_NAMES[user.roster.vipFloor] : '普通' }}<template v-if="user.vip.floor > 0 && user.vip.level === user.vip.floor">，当前等级由保底决定</template>
+              KOOK 顾客名册「{{ user.roster.kookName }}」保底 {{ user.roster.vipFloor ? VIP_NAMES[user.roster.vipFloor] : '普通' }}<template v-if="user.vip.floor > 0 && user.vip.level === user.vip.floor">，当前等级由保底决定</template>
             </div>
             <div class="vip-ends muted">
               <span>{{ vipBar.left }}</span>

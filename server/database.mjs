@@ -35,7 +35,8 @@ const present = (field, value) => value === undefined ? {} : { [field]: value }
 // v6：顾客名册记录 KOOK 用户 ID。
 // v8：KOOK 新人进服欢迎私信去重记录。
 // v9：KOOK 身份组与频道权限自动同步任务队列及执行记录。
-export const SCHEMA_VERSION = 9
+// v10：KOOK 服务器看板（成员进出、日活、回流、在线人数采样）和推广渠道。
+export const SCHEMA_VERSION = 10
 const version = SCHEMA_VERSION
 
 /** hooks 仅供测试：afterSwap 在 v4 换表后调用，用来模拟升级中途失败。 */
@@ -240,6 +241,13 @@ export function openDatabase(path = dataDir(), hooks = {}) {
         if (sql.prepare('PRAGMA user_version').get().user_version >= 9) return
         sql.exec(readFileSync(new URL('kook-role-v9.sql', import.meta.url), 'utf8'))
         sql.exec('PRAGMA user_version=9')
+      })
+    }
+    if (current < 10) {
+      transaction(() => {
+        if (sql.prepare('PRAGMA user_version').get().user_version >= 10) return
+        sql.exec(readFileSync(new URL('kook-stats-v10.sql', import.meta.url), 'utf8'))
+        sql.exec('PRAGMA user_version=10')
       })
     }
   } catch (error) { sql.close(); throw error }

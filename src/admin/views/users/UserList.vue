@@ -272,7 +272,7 @@ watch(
         <el-table-column label="VIP" width="70">
           <template #default="{ row }">
             <VipTag :level="row.vipLevel" />
-            <div v-if="row.vipFloored" class="floored" title="等级由顾客名册保底抬高">保底</div>
+            <div v-if="row.vipFloored" class="floored" title="等级由 KOOK 顾客名册保底抬高">保底</div>
           </template>
         </el-table-column>
         <el-table-column label="累计消费" prop="spent" width="115" align="right" sortable="custom" :sort-orders="['descending', 'ascending']">

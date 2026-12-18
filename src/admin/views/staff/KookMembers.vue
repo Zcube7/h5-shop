@@ -122,7 +122,7 @@ async function apply() {
   const customers = customerRows.value.filter((c) => customerOn[c.id] && !c.problem).map((c) => c.id)
   if (!bind.length && !create.length && !customers.length) return ElMessage.info('还没有勾选要应用的项')
   const ok = await ElMessageBox.confirm(
-    `绑定 ${bind.length} 名已有员工，新建 ${create.length} 名员工并绑定 KOOK 账号，更新顾客名册 ${customers.length} 条。` +
+    `绑定 ${bind.length} 名已有员工，新建 ${create.length} 名员工并绑定 KOOK 账号，更新 KOOK 顾客名册 ${customers.length} 条。` +
       '新建的员工不开通登录，打手专区先全选，之后可在「员工与打手」里修改。绑定后，此人在 KOOK 卡片上点按钮等同于用该员工账号操作。',
     '应用所选', { type: 'warning', confirmButtonText: '应用', cancelButtonText: '再看看' },
   ).then(() => true).catch(() => false)
@@ -266,7 +266,7 @@ async function apply() {
 
       <div class="panel">
         <h3 class="panel-title">
-          顾客名册
+          KOOK 顾客名册
           <span class="extra">
             <span class="muted">已对上且无变化 {{ plan.customers.same }} 人 · 勾选：</span>
             <el-button link type="primary" size="small" @click="selectCustomers('all')">全部</el-button>
