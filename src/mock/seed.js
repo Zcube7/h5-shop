@@ -3,7 +3,7 @@
 import { ERR } from '../api/errors.js'
 import { SHOP_CATEGORIES } from '../constants/catalog.js'
 import { buildPosters } from './posters.js'
-import { DEFAULT_VIP_THRESHOLDS } from '../constants/vip.js'
+import { DEFAULT_VIP_THRESHOLDS, normalizeVipTags } from '../constants/vip.js'
 import { ALNUM, DAY, DIGITS, fail, LOWER, makeRandStr } from './util.js'
 import { realFormField } from '../utils/serviceForm.js'
 
@@ -63,6 +63,9 @@ export const DEFAULT_SETTINGS = {
 
 /** 旧店铺没有 kook 字段，按默认值补齐。 */
 export const kookSettings = (settings) => ({ ...DEFAULT_SETTINGS.kook, ...settings?.kook })
+
+/** 旧店铺没有 vipTags 字段，按名册已有标签与默认配置补齐。 */
+export const vipTagsOf = (settings, customers = []) => normalizeVipTags(settings?.vipTags, customers)
 
 // ---------- 下单信息 ----------
 // visible：booster = 打手可见；serving = 仅服务中可见（账号密码）；staff = 仅客服

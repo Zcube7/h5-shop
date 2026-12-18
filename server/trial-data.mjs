@@ -98,11 +98,13 @@ function copyImages(source, sourceRoot, db, uploads, created) {
 
 function populate(source, sourceRoot, db, uploads, created, boosters) {
   const staff = trialStaff(source, boosters)
-  const settings = source.prepare("SELECT doc->>'vipThresholds' AS vip,doc->>'orderTypes' AS types FROM settings WHERE id=1").get()
+  const settings = source.prepare("SELECT doc->>'vipThresholds' AS vip,doc->>'vipTags' AS vipTags,doc->>'orderTypes' AS types FROM settings WHERE id=1").get()
+  const parsedVipTags = settings.vipTags ? JSON.parse(settings.vipTags) : null
   db.save('settings', {
     ...db.load('settings'), shopName: '三角洲内测店', contact: '',
     notice: '仅供内测，请使用虚拟资料，不要填写真实联系方式或游戏密码，请勿付款。',
     vipThresholds: JSON.parse(settings.vip), orderTypes: JSON.parse(settings.types),
+    ...(Array.isArray(parsedVipTags) ? { vipTags: parsedVipTags.map((t) => ({ ...t, roleId: '' })) } : {}),
   })
   db.sql.exec('DELETE FROM goods_options; DELETE FROM goods; DELETE FROM banners; DELETE FROM categories;')
   for (const [table, columns] of [

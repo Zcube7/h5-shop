@@ -9,7 +9,8 @@ import { loadChannelMembers, loadChannels, updateChannelUser } from './kook-chan
 import { applyMemberSync, memberPlan, normalizeMembers } from './kook-members.mjs'
 import { refOf, renderCard, testCard } from './kook-cards.mjs'
 import { createGateway, KOOK_API } from './kook-gateway.mjs'
-import { attachMemberNames, createWelcomeHandler, listWelcomeRecords, WELCOME_STATUSES } from './kook-welcome.mjs'
+import { createWelcomeHandler, attachMemberNames, listWelcomeRecords, WELCOME_STATUSES } from './kook-welcome.mjs'
+import { loadKookVipRoles } from './kook-vip-tags.mjs'
 
 const POLL_MS = 5000
 const BATCH = 20
@@ -399,6 +400,31 @@ export function createKookBot({
         },
       }
     },
+    vipRoles({ guildId = '' } = {}) {
+      if (guildId && !/^\d{1,20}$/.test(guildId)) fail(400, '服务器 ID 格式不正确')
+      if (!call) {
+        return {
+          tokenConfigured: false,
+          tokenError: tokenError || '',
+          guilds: [],
+          guildId: '',
+          guildName: '',
+          roles: [],
+          matched: {},
+        }
+      }
+      const k = settings()
+      return {
+        __async: async () => {
+          try {
+            return await loadKookVipRoles(call, { guildId, settings: k })
+          } catch (error) {
+            if (error instanceof KookError) fail(502, error.message)
+            throw error
+          }
+        },
+      }
+    },
     channelMembers({ channelId = '', kind = '', refresh = false } = {}) {
       if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
       if (!/^\d{1,20}$/.test(channelId)) fail(400, '频道 ID 应为 1 ~ 20 位数字')
@@ -466,6 +492,9 @@ export function kookRoutes(db) {
     'GET /admin/kook/channels': (d) => bot().listChannels({
       guildId: String(d?.guildId ?? '').trim(),
       channelIds: String(d?.channelIds ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+    }),
+    'GET /admin/kook/vip-roles': (d) => bot().vipRoles({
+      guildId: String(d?.guildId ?? '').trim(),
     }),
     'GET /admin/kook/channel/members': (d) => bot().channelMembers({
       channelId: String(d?.channelId ?? '').trim(),
