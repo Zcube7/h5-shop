@@ -6,6 +6,7 @@ import { acceptedBoosterIds, assignedBoosterIds } from '../src/mock/dispatch.js'
 import { hallCapacity, hallOpen } from '../src/mock/hall.js'
 import { canRelease } from '../src/mock/orders.js'
 import { hallAudience, oneLine, orderSummary } from '../src/utils/broadcast.js'
+import { renderBoosterUpgradeText, renderVipUpgradeText } from '../src/utils/kookUpgradeCard.js'
 
 // 拒单原因只能从固定按钮里选。需要说明其他原因时去网页填写。
 export const DECLINE_REASONS = ['时间冲突', '暂时离开', '专区不熟']
@@ -150,4 +151,26 @@ export function welcomeCard({ content, image }) {
   if (imageSrc) modules.push({ type: 'container', elements: [{ type: 'image', src: imageSrc, size: 'lg' }] })
   if (!modules.length) return ''
   return JSON.stringify([{ type: 'card', theme: 'invisible', size: 'lg', modules }])
+}
+
+function dmMediaCard({ theme = 'warning', textBody = '', image = '' }) {
+  const body = String(textBody ?? '').trim()
+  const imageSrc = String(image ?? '').trim()
+  const modules = []
+  if (body) modules.push(section(body))
+  if (imageSrc) modules.push({ type: 'container', elements: [{ type: 'image', src: imageSrc, size: 'lg' }] })
+  if (!modules.length) return ''
+  return JSON.stringify([{ type: 'card', theme, size: 'lg', modules }])
+}
+
+/** 顾客消费升 VIP 私信贺卡。 */
+export function vipUpgradeCard({ template, image, name, shopName, levelNum, oldLevelNum, roleName }) {
+  const textBody = renderVipUpgradeText(template, { name, shopName, levelNum, oldLevelNum, roleName })
+  return dmMediaCard({ theme: 'warning', textBody, image })
+}
+
+/** 打手等级晋升私信贺卡。 */
+export function boosterUpgradeCard({ template, image, name, shopName, rank, oldRank, roleName }) {
+  const textBody = renderBoosterUpgradeText(template, { name, shopName, rank, oldRank, roleName })
+  return dmMediaCard({ theme: 'success', textBody, image })
 }

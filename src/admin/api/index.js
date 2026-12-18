@@ -196,6 +196,14 @@ export const kookApi = {
     ...(refresh ? { refresh: '1' } : {}),
   }),
   updateChannelUser: (data) => post('/kook/channel/user', data),
+  roles: (guildId = '') => get('/kook/roles', guildId ? { guildId } : undefined, { silent: true }),
+  roleSyncRecords: ({ status = '', kind = '', page = 1, pageSize = 20 } = {}) => get('/kook/role-sync/records', {
+    ...(status ? { status } : {}),
+    ...(kind ? { kind } : {}),
+    page,
+    pageSize,
+  }),
+  testRoleCard: (kind = 'vip', userId = '') => post('/kook/role-sync/test', { kind, userId }),
   retry: () => post('/kook/retry'),
   /** 成员同步：开始读取（guildId 可选）→ 轮询 members() → apply({ fetchedAt, bind, customers }) */
   fetchMembers: (guildId) => post('/kook/members/fetch', { guildId }),

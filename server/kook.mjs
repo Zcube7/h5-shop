@@ -9,6 +9,7 @@ import { loadChannelMembers, loadChannels, updateChannelUser } from './kook-chan
 import { applyMemberSync, memberPlan, normalizeMembers } from './kook-members.mjs'
 import { refOf, renderCard, testCard } from './kook-cards.mjs'
 import { createGateway, KOOK_API } from './kook-gateway.mjs'
+import { createRoleSyncHandler, listRoleSyncRecords, loadGuildRoles, ROLE_TASK_STATUSES, validateTestCardInput } from './kook-roles.mjs'
 import { attachMemberNames, createWelcomeHandler, listWelcomeRecords, WELCOME_STATUSES } from './kook-welcome.mjs'
 
 const POLL_MS = 5000
@@ -156,6 +157,14 @@ export function createKookBot({
   const env_ = () => ({ staffById: staffById(), origin: publicOrigin() || null, kook: settings() })
   const call = token ? kookClient({ token, fetch, now }) : null
   const welcome = call ? createWelcomeHandler({ db, call, now, log, timers, ...(welcomePaceMs !== undefined && { paceMs: welcomePaceMs }) }) : null
+  const roleSync = createRoleSyncHandler({
+    db,
+    call,
+    channelCache,
+    now,
+    log,
+    onPause: (msg) => { state.paused = msg },
+  })
   // 按钮还能用的卡片，以及每种卡片的最新一轮，都跟随订单状态更新，例如开放报名后订单又被取消。
   // 更早轮次的卡片（改派前的派单、退回后重新开放前的报名）失效后保持原样。
   const following = (card, o) => !card.closed || card.ref === refOf(card.kind, o)
@@ -244,7 +253,8 @@ export function createKookBot({
           if (state.paused || closed) break
           await deliver(row)
         }
-        if (rows.length === BATCH) again = true
+        const moreRoles = await roleSync.drainBatch(() => Boolean(state.paused || closed))
+        if (rows.length === BATCH || moreRoles) again = true
       } while (again && !closed)
     } catch (error) {
       log.error('KOOK 消息发送异常', error.message)
@@ -293,12 +303,14 @@ export function createKookBot({
         gateway: state.gateway, paused: state.paused, queued: count('queued'), failed: count('failed'),
         lastError: state.lastError || last?.last_error || '', lastTest: state.lastTest,
         welcome: welcome ? welcome.status() : { enabled: k.welcomeEnabled, pending: 0, sent: 0, blocked: 0, failed: 0, lastError: '', lastTest: null },
+        roleSync: roleSync.status(),
       }
     },
-    // 只能在请求事务内调用：把失败的消息放回队列，并解除暂停。
+    // 只能在请求事务内调用：把失败的消息和身份权限同步任务放回队列，并解除暂停。
     retry() {
       state.paused = ''
-      return sql.prepare("UPDATE kook_outbox SET status='queued',attempts=0,next_at=? WHERE status IN ('queued','failed')").run(now()).changes
+      const cards = sql.prepare("UPDATE kook_outbox SET status='queued',attempts=0,next_at=? WHERE status IN ('queued','failed')").run(now()).changes
+      return cards + roleSync.retry()
     },
     test() {
       if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
@@ -424,18 +436,71 @@ export function createKookBot({
         __async: async () => updateChannelUser(call, { channelId, userId, action }),
       }
     },
+    listRoles(guildId = '') {
+      if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
+      const target = String(guildId || '').trim()
+      if (target && !/^\d{1,20}$/.test(target)) fail(400, '服务器 ID 格式不正确')
+      const k = settings()
+      return {
+        __async: async () => {
+          try {
+            return await loadGuildRoles(call, { guildId: target, settings: k })
+          } catch (error) {
+            if (error instanceof KookError) fail(502, error.message)
+            throw error
+          }
+        },
+      }
+    },
+    roleSyncRecords({ status = '', kind = '', page = 1, pageSize = 20 } = {}) {
+      if (status && !ROLE_TASK_STATUSES.includes(status)) fail(400, '状态筛选不正确')
+      if (kind && !['vip_upgrade', 'booster_rank', 'staff_disable', 'staff_role'].includes(kind)) fail(400, '类型筛选不正确')
+      const result = listRoleSyncRecords(sql, { status, kind, page, pageSize })
+      if (!call || !result.items.some((it) => it.guildId && it.userId)) return result
+      return {
+        __async: async () => {
+          const indices = []
+          const targets = []
+          result.items.forEach((it, idx) => {
+            if (it.guildId && it.userId) {
+              indices.push(idx)
+              targets.push(it)
+            }
+          })
+          const enriched = await attachMemberNames(call, targets, welcomeNames, now)
+          const items = result.items.map((it) => ({ ...it }))
+          indices.forEach((idx, i) => { items[idx] = enriched[i] })
+          return { ...result, items }
+        },
+      }
+    },
+    testRoleCard({ kind = 'vip', userId = '' } = {}) {
+      if (!call) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
+      validateTestCardInput({ kind, userId, settings: settings() })
+      setImmediate(() => roleSync.sendTestCard(kind, userId).catch((error) => log.error('KOOK 升级贺卡测试失败', error.message)))
+    },
+    suppressSync(fn) {
+      return roleSync.suppressSync(fn)
+    },
     close() {
       closed = true
       timers.clearInterval(poll)
       welcome?.close()
       gateway?.close()
       db.setOrderHook(null)
+      db.setStaffHook(null)
     },
   }
 
   if (tokenError) log.warn(tokenError)
   if (call) {
-    db.setOrderHook(enqueue)
+    db.setOrderHook((old, o, t) => {
+      enqueue(old, o, t)
+      roleSync.onOrderWrite(old, o, t)
+    })
+    db.setStaffHook((old, st, actor, t) => {
+      roleSync.onStaffWrite(old, st, actor, t)
+    })
     poll = timers.setInterval(drain, POLL_MS)
     poll.unref?.()
     const onClick = createClickHandler({ db, api, reply, testCards, now, log })
@@ -477,6 +542,18 @@ export function kookRoutes(db) {
       userId: String(d?.userId ?? '').trim(),
       action: String(d?.action ?? '').trim(),
     }),
+    'GET /admin/kook/roles': (d) => bot().listRoles(d?.guildId),
+    'GET /admin/kook/role-sync/records': (d) => bot().roleSyncRecords({
+      status: String(d?.status ?? '').trim(),
+      kind: String(d?.kind ?? '').trim(),
+      page: Math.max(1, Math.floor(Number(d?.page)) || 1),
+      pageSize: Math.min(100, Math.max(10, Math.floor(Number(d?.pageSize)) || 20)),
+    }),
+    'POST /admin/kook/role-sync/test': (d, meta) => {
+      const target = String(d?.userId ?? '').trim() || String(meta?.me?.kookId || '')
+      bot().testRoleCard({ kind: String(d?.kind ?? 'vip').trim(), userId: target })
+      return true
+    },
     'POST /admin/kook/retry': () => ({ count: bot().retry() }),
 
     // KOOK 成员同步：开始读取 → 轮询预览 → 应用所选。成员资料只在内存里。
@@ -499,7 +576,7 @@ export function kookRoutes(db) {
       const r = bot().members()
       if (r.status !== 'ready' || r.fetchedAt !== fetchedAt) fail(409, '成员数据已过期或已重新读取，请刷新预览后再应用')
       const plan = memberPlan(r.members, db.load('staff'), db.load('customers'))
-      const result = applyMemberSync(db, plan, { bind, create, customers })
+      const result = bot().suppressSync(() => applyMemberSync(db, plan, { bind, create, customers }))
       // 记住这次用的服务器，下次默认读取它。
       const settings = db.load('settings')
       if (settings.kook?.guildId !== r.guildId) db.save('settings', { ...settings, kook: { ...kookSettings(settings), guildId: r.guildId } })

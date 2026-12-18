@@ -203,8 +203,9 @@ function runMore(row, key) {
 async function toggle(r) {
   if (!isAdmin.value || isSelf(r)) return
   const disable = r.status === 'active'
+  const kookRevokeTip = REAL_BACKEND && r.kookId ? '若已开启 KOOK 身份与权限自动同步，还会立即移除其派单频道个人权限与员工身份组。' : ''
   const tip = disable
-    ? `停用后 ${r.name} 将退出登录，无法再次登录。${r.role === 'booster' ? '待接单、待开始及进行中的订单会退回待派单，同时解除固排、撤销报名。' : ''}`
+    ? `停用后 ${r.name} 将退出登录，无法再次登录。${r.role === 'booster' ? '待接单、待开始及进行中的订单会退回待派单，同时解除固排、撤销报名。' : ''}${kookRevokeTip}`
     : r.hasLogin ? `启用后 ${r.name} 可以重新登录。` : `启用后恢复 ${r.name} 的资料，后台登录需要单独开通。`
   const ok = await ElMessageBox.confirm(tip, disable ? '停用账号' : '启用账号', {
     confirmButtonText: disable ? '停用' : '启用',

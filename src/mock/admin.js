@@ -2,6 +2,7 @@
 // 登录和员工管理在 staff.js，派单 / 报单这些在 work.js。
 import { ERR } from '../api/errors.js'
 import { ORDER_STATUS, SERVICE_UNITS, STATUS_META } from '../constants/order.js'
+import { BOOSTER_RANKS } from '../constants/staff.js'
 import { VIP_NAMES } from '../constants/vip.js'
 import { formatPrice, formatTime, maskPhone } from '../utils/format.js'
 import { CURRENT_USER_ID } from './demo.js'
@@ -299,14 +300,29 @@ function readSettings(patch, current) {
   return s
 }
 
+function readRoleId(raw, label = 'KOOK 角色 ID') {
+  const v = trimStr(raw)
+  if (!v) return ''
+  if (!/^[1-9]\d{0,14}$/.test(v) || !Number.isSafeInteger(Number(v))) {
+    fail(ERR.BAD_REQUEST, `${label}应为 1 ~ 15 位正整数（不能填 0 @全体成员）`)
+  }
+  return v
+}
+
 // 频道编号只保存数字。开启时至少要有一个频道，机器人令牌另存在服务端，不经过设置接口。
 function readKook(patch, current) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) fail(ERR.BAD_REQUEST, 'KOOK 设置格式错误')
-  const k = { ...current }
-  for (const key of ['csChannelId', 'boosterChannelId', 'guildId', 'welcomeGuildId']) {
+  const k = {
+    ...current,
+    vipRoleIds: { ...(current.vipRoleIds || {}) },
+    boosterRoleIds: { ...(current.boosterRoleIds || {}) },
+    extraStaffRoleIds: Array.isArray(current.extraStaffRoleIds) ? [...current.extraStaffRoleIds] : [],
+  }
+  for (const key of ['csChannelId', 'boosterChannelId', 'guildId', 'welcomeGuildId', 'roleGuildId']) {
     if (!(key in patch)) continue
     const v = trimStr(patch[key])
-    if (v && !/^\d{1,20}$/.test(v)) fail(ERR.BAD_REQUEST, key === 'guildId' || key === 'welcomeGuildId' ? '服务器 ID 应为 1 ~ 20 位数字' : '频道 ID 应为 1 ~ 20 位数字')
+    const isGuild = key === 'guildId' || key === 'welcomeGuildId' || key === 'roleGuildId'
+    if (v && !/^\d{1,20}$/.test(v)) fail(ERR.BAD_REQUEST, isGuild ? '服务器 ID 应为 1 ~ 20 位数字' : '频道 ID 应为 1 ~ 20 位数字')
     k[key] = v
   }
   for (const [idKey, nameKey] of [['csChannelId', 'csChannelName'], ['boosterChannelId', 'boosterChannelName']]) {
@@ -334,10 +350,73 @@ function readKook(patch, current) {
     if (img && !/^https:\/\/\S{1,490}$/.test(img)) fail(ERR.BAD_REQUEST, '配图链接需为 https:// 开头的有效地址')
     k.welcomeImage = img
   }
+  if ('roleSyncEnabled' in patch) k.roleSyncEnabled = patch.roleSyncEnabled === true
+  if ('vipRoleIds' in patch) {
+    if (!patch.vipRoleIds || typeof patch.vipRoleIds !== 'object' || Array.isArray(patch.vipRoleIds)) {
+      fail(ERR.BAD_REQUEST, 'VIP 角色映射格式错误')
+    }
+    const allowed = new Set(['0', '1', '2', '3', '4', '5', '6'])
+    for (const key of Object.keys(patch.vipRoleIds)) {
+      if (!allowed.has(String(key))) fail(ERR.BAD_REQUEST, '不支持的 VIP 等级编号')
+      const lv = Number(key)
+      k.vipRoleIds[lv] = readRoleId(patch.vipRoleIds[key], `${lv ? VIP_NAMES[lv] : '普通顾客'} 的 KOOK 角色 ID`)
+    }
+  }
+  if ('boosterRoleIds' in patch) {
+    if (!patch.boosterRoleIds || typeof patch.boosterRoleIds !== 'object' || Array.isArray(patch.boosterRoleIds)) {
+      fail(ERR.BAD_REQUEST, '打手角色映射格式错误')
+    }
+    for (const key of Object.keys(patch.boosterRoleIds)) {
+      if (!BOOSTER_RANKS.includes(key)) fail(ERR.BAD_REQUEST, '不支持的打手等级')
+      k.boosterRoleIds[key] = readRoleId(patch.boosterRoleIds[key], `打手「${key}」的 KOOK 角色 ID`)
+    }
+  }
+  if ('csRoleId' in patch) k.csRoleId = readRoleId(patch.csRoleId, '客服身份组的 KOOK 角色 ID')
+  if ('extraStaffRoleIds' in patch) {
+    if (!Array.isArray(patch.extraStaffRoleIds) || patch.extraStaffRoleIds.length > 10) {
+      fail(ERR.BAD_REQUEST, '附加员工身份组最多可配置 10 个')
+    }
+    k.extraStaffRoleIds = [...new Set(patch.extraStaffRoleIds.map((id) => readRoleId(id, '附加员工身份组 ID')).filter(Boolean))]
+  }
+  if ('vipCardEnabled' in patch) k.vipCardEnabled = patch.vipCardEnabled === true
+  if ('boosterCardEnabled' in patch) k.boosterCardEnabled = patch.boosterCardEnabled === true
+  for (const [key, label] of [['vipCardContent', 'VIP 升级贺卡文案'], ['boosterCardContent', '打手升级贺卡文案']]) {
+    if (!(key in patch)) continue
+    if (typeof patch[key] !== 'string') fail(ERR.BAD_REQUEST, `${label}格式错误`)
+    const content = patch[key].replace(/\r\n?/g, '\n').trimEnd()
+    if (textLen(content) > 2000) fail(ERR.BAD_REQUEST, `${label}最多 2000 个字`)
+    k[key] = content
+  }
+  for (const [key, label] of [['vipCardImage', 'VIP 升级贺卡配图'], ['boosterCardImage', '打手升级贺卡配图']]) {
+    if (!(key in patch)) continue
+    if (typeof patch[key] !== 'string') fail(ERR.BAD_REQUEST, `${label}链接格式错误`)
+    const img = trimStr(patch[key])
+    if (img && !/^https:\/\/\S{1,490}$/.test(img)) fail(ERR.BAD_REQUEST, `${label}链接需为 https:// 开头的有效地址`)
+    k[key] = img
+  }
+
+  // 校验角色映射不重复、顾客角色与员工角色不混用
+  const vipIds = Object.values(k.vipRoleIds).filter(Boolean)
+  if (new Set(vipIds).size < vipIds.length) fail(ERR.BAD_REQUEST, '不同 VIP 等级不能配置同一个 KOOK 角色 ID')
+  const boosterIds = Object.values(k.boosterRoleIds).filter(Boolean)
+  if (new Set(boosterIds).size < boosterIds.length) fail(ERR.BAD_REQUEST, '不同打手等级不能配置同一个 KOOK 角色 ID')
+  const vipSet = new Set(vipIds)
+  const staffIds = [...boosterIds, k.csRoleId, ...k.extraStaffRoleIds].filter(Boolean)
+  if (staffIds.some((id) => vipSet.has(id))) {
+    fail(ERR.BAD_REQUEST, '顾客 VIP 角色与员工身份组不能共用同一个 KOOK 角色 ID')
+  }
+
   if (k.enabled && !k.csChannelId && !k.boosterChannelId) fail(ERR.BAD_REQUEST, '开启 KOOK 通知前请至少填写一个频道 ID')
   if (k.welcomeEnabled && !k.welcomeGuildId) fail(ERR.BAD_REQUEST, '开启新人欢迎私信前请明确填写欢迎服务器 ID')
   if (k.welcomeEnabled && !String(k.welcomeContent || '').trim() && !String(k.welcomeImage || '').trim()) {
     fail(ERR.BAD_REQUEST, '开启新人欢迎私信前请填写欢迎文案或配图链接')
+  }
+  if (k.roleSyncEnabled && !k.roleGuildId) fail(ERR.BAD_REQUEST, '开启身份与权限同步前请选择或填写目标 KOOK 服务器 ID')
+  if (k.roleSyncEnabled && k.vipCardEnabled && !String(k.vipCardContent || '').trim() && !String(k.vipCardImage || '').trim()) {
+    fail(ERR.BAD_REQUEST, '开启 VIP 升级贺卡前请填写贺卡文案或配图链接')
+  }
+  if (k.roleSyncEnabled && k.boosterCardEnabled && !String(k.boosterCardContent || '').trim() && !String(k.boosterCardImage || '').trim()) {
+    fail(ERR.BAD_REQUEST, '开启打手升级贺卡前请填写贺卡文案或配图链接')
   }
   return k
 }

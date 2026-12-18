@@ -100,11 +100,15 @@ export function customerRoutes(ctx) {
       const existing = d.id == null || d.id === '' ? null : findCustomer(list, d.id)
       const twin = list.find((c) => c.kookName === kookName && c !== existing)
       if (twin) fail(ERR.STATE, `名册里已有「${kookName}」`)
+      const kookId = d.kookId === undefined ? (existing?.kookId || '') : trimStr(d.kookId)
+      if (kookId && !/^\d{1,20}$/.test(kookId)) fail(ERR.BAD_REQUEST, 'KOOK 用户 ID 应为 1 ~ 20 位数字')
+      const sameKook = kookId && list.find((c) => c.kookId === kookId && c !== existing)
+      if (sameKook) fail(ERR.STATE, `这个 KOOK 账号已关联名册「${sameKook.kookName}」`)
       const t = now()
       let c = existing
-      if (c) Object.assign(c, { kookName, kookTag, note, vipFloor, updatedAt: t })
+      if (c) Object.assign(c, { kookName, kookTag, kookId, note, vipFloor, updatedAt: t })
       else {
-        c = { id: nextCustomerId(list), kookName, kookTag, vipFloor, userId: '', kookId: '', note, source: '后台新增', createdAt: t, updatedAt: t }
+        c = { id: nextCustomerId(list), kookName, kookTag, vipFloor, userId: '', kookId, note, source: '后台新增', createdAt: t, updatedAt: t }
         list.push(c)
       }
       ctx.save('customers', list)
