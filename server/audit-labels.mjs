@@ -99,14 +99,23 @@ export const actionLabels = {
   'POST /admin/banners/save': '保存轮播图',
   'POST /admin/banners/move': '调整轮播图排序',
   'POST /admin/banners/delete': '删除轮播图',
+
+  'POST /mp/bind/staff': '打手绑定微信',
+  'POST /mp/bind/buyer': '顾客绑定微信',
+  'POST /mp/unbind': '解除微信绑定',
+  'POST /admin/mp/settings': '修改小程序开关',
+  'POST /admin/mp/unbind': '后台解除微信绑定',
 }
 
-// KOOK 卡片按钮执行的业务操作记为「KOOK · 原操作」，便于和网页操作区分。
+// KOOK 卡片按钮和小程序里执行的业务操作记为「KOOK · 原操作」「小程序 · 原操作」，便于和网页操作区分。
 export const KOOK_PREFIX = 'kook:'
+export const MP_PREFIX = 'mp:'
+export const CHANNEL_PREFIXES = { [KOOK_PREFIX]: 'KOOK', [MP_PREFIX]: '小程序' }
 export function labelOf(action) {
-  if (action?.startsWith(KOOK_PREFIX)) {
-    const base = action.slice(KOOK_PREFIX.length)
-    return 'KOOK · ' + (actionLabels[base] || base)
+  for (const [prefix, name] of Object.entries(CHANNEL_PREFIXES)) {
+    if (!action?.startsWith(prefix)) continue
+    const base = action.slice(prefix.length)
+    return name + ' · ' + (actionLabels[base] || base)
   }
   return actionLabels[action] || action
 }

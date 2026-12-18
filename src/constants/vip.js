@@ -6,6 +6,34 @@ export const FAMILY_SIZES = [0, 2, 4, 8, 14, 20, 30]
 export const FAMILY_FIRST_PICK = FAMILY_SIZES[1] // 第一次选满两人，后续可分批补足已解锁的名额
 export const discountText = (rate) => rate < 100 ? `${rate / 10} 折` : '原价'
 
+/** VIP1～VIP6 的称号，按权益海报的六列排列。 */
+export const VIP_TITLES = ['玩乐', '玩小酱', '玩小帅', '玩大仙', '玩神魔', '玩神']
+
+/** 某个等级（1～6）的权益明细：[名称, 内容][]，这个等级没有的权益不列出。H5 商城和小程序的 VIP 权益页共用。 */
+export function vipBenefits(n) {
+  const trial = n <= 3
+    ? `118 元绝密体验，重置 ${[1, 2, 4][n - 1]} 次`
+    : `268 元绝密周体验，每周${n === 4 ? '重置 1 次' : '无限重置'}`
+  const weekly = n <= 2 ? '绝密趣味单 9.7 折' : n <= 4 ? '绝密趣味单 9.5 折' : '机密趣味单 9.7 折'
+  const order = ['', '小窝打手绝密陪玩 9.7 折', '小窝打手绝密陪玩 9.5 折', '小窝打手机密陪玩 9.7 折', '绝密全价单 9.7 折', '绝密全价单 9.5 折']
+  const custom = ['', '', '1 次', '2 次', '冠名定制单', '冠名定制单 2 次']
+  const birthday = n <= 2 ? `绝密全价单 ${n === 1 ? '9.5' : '9.3'} 折` : `${VIP_TITLES[n - 1]}生日福利`
+  const season = ['', '', '', '赛季 33 娱乐单陪 1 小时', '赛季 33 娱乐双陪 1 小时', '每赛季永久免费帮做']
+  return [
+    ['每周一次', weekly],
+    ['点单福利', order[n - 1]],
+    ['体验福利', trial],
+    ['优先派单', '无限期'],
+    ['定制趣味玩法', custom[n - 1]],
+    ['VIP 小家庭', `${FAMILY_SIZES[n]} 名`],
+    ['KOOK 专属频道', '玩神大别野'],
+    ['指定陪玩微信', n >= 3 && `${[1, 2, 4, 6][n - 3]} 名`],
+    ['店长微信对接', n >= 4 && '支持'],
+    ['生日福利', birthday],
+    ['赛季礼遇', season[n - 1]],
+  ].filter(([, value]) => value)
+}
+
 /** KOOK 未自定义角色颜色（color = 0）时的默认圆点灰 */
 export const DEFAULT_KOOK_ROLE_COLOR = '#99aab5'
 

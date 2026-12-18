@@ -1,0 +1,39 @@
+{
+  "pages": [
+    { "path": "pages/launch/launch", "style": { "navigationBarTitleText": "玩神电竞" } },
+    { "path": "pages/bind/bind", "style": { "navigationBarTitleText": "绑定身份" } },
+    { "path": "pages/mine/mine", "style": { "navigationBarTitleText": "账号与退出" } }
+  ],
+  "subPackages": [
+    {
+      "root": "pkg-buyer",
+      "pages": [
+        { "path": "orders/orders", "style": { "navigationBarTitleText": "我的订单", "enablePullDownRefresh": true } },
+        { "path": "me/me", "style": { "navigationBarTitleText": "我的" } },
+        { "path": "order/order", "style": { "navigationBarTitleText": "订单详情", "enablePullDownRefresh": true } },
+        { "path": "vip/vip", "style": { "navigationBarTitleText": "VIP 权益" } },
+        { "path": "family/family", "style": { "navigationBarTitleText": "VIP 小家庭" } },
+        { "path": "profile/profile", "style": { "navigationBarTitleText": "个人信息" } }
+      ]
+    },
+    {
+      "root": "pkg-booster",
+      "pages": [
+        { "path": "work/work", "style": { "navigationBarTitleText": "工作台", "enablePullDownRefresh": true } },
+        { "path": "hall/hall", "style": { "navigationBarTitleText": "抢单大厅", "enablePullDownRefresh": true } },
+        { "path": "me/me", "style": { "navigationBarTitleText": "我的" } },
+        { "path": "order/order", "style": { "navigationBarTitleText": "订单详情", "enablePullDownRefresh": true } },
+        { "path": "report/report", "style": { "navigationBarTitleText": "报单" } },
+        { "path": "income/income", "style": { "navigationBarTitleText": "收入明细", "enablePullDownRefresh": true } },
+        { "path": "partner/partner", "style": { "navigationBarTitleText": "我的固排", "enablePullDownRefresh": true } },
+        { "path": "profile/profile", "style": { "navigationBarTitleText": "个人资料" } }
+      ]
+    }
+  ],
+  "globalStyle": {
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "玩神电竞",
+    "navigationBarBackgroundColor": "#ffffff",
+    "backgroundColor": "#fbf4f8"
+  }
+}

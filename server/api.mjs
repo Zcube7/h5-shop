@@ -15,6 +15,7 @@ import { createAuth } from './auth.mjs'
 import { auditRoutes } from './audit.mjs'
 import { kookRoutes } from './kook.mjs'
 import { digest } from './media.mjs'
+import { createWechat, MP_CLOSED } from './wechat.mjs'
 
 const guest = new Set([
   'GET /shop/info', 'GET /categories', 'GET /banners', 'GET /goods/feed', 'GET /goods/detail', 'GET /boosters',
@@ -25,10 +26,19 @@ const changeOnly = new Set(['GET /admin/me', 'POST /admin/me/password'])
 // 商城关闭时买家侧只留店铺信息和退出登录，其余接口一律拒绝；后台和 KOOK 按钮不受影响。
 const whileClosed = new Set(['GET /shop/info', 'POST /auth/logout'])
 export const SHOP_CLOSED = '商城暂未开放'
+// 小程序顾客端能用的买家接口：订单、售后和会员。商品、打手的浏览和下单不在其中（小程序内下单必须走微信的虚拟支付，尚未接入）。
+// 打手接口不单列，凡是打手角色可用的后台接口都放行。
+const mpBuyer = new Set([
+  'GET /shop/info', 'GET /orders/list', 'GET /orders/detail', 'GET /orders/counts',
+  'POST /orders/team-code', 'POST /orders/cancel', 'POST /orders/refund', 'POST /orders/refund-cancel',
+  'GET /user/profile', 'POST /user/profile', 'GET /user/vip-family', 'POST /user/vip-family',
+])
+// 换发和交还令牌不记操作日志，绑定和解绑才记。
+const unrecorded = new Set(['POST /mp/login', 'POST /mp/logout'])
 const needsVersion = new Set(['/admin/orders/dispatch', '/admin/orders/team-code', '/orders/team-code'])
 const unsupported = new Set(['/dev/reset', '/admin/dev/reset', '/orders/pay', '/admin/orders/deliver', '/admin/orders/refund'])
 
-export function createApi(db) {
+export function createApi(db, { wechat } = {}) {
   const random = () => randomInt(2 ** 32) / 2 ** 32
   const ctx = { db, real: true, random, randStr: makeRandStr(random), now: Date.now,
     kookProfiles: db.kookProfiles, kookAvatarForBuyer: db.kookAvatarForBuyer,
@@ -37,14 +47,16 @@ export function createApi(db) {
   const svc = createOrderService(ctx)
   const employees = staffRoutes(ctx, svc)
   const auth = createAuth(db, ctx, employees['GET /admin/me'])
+  const mp = createWechat(db, ctx, wechat)
   const routes = {
     ...shopRoutes(ctx, svc), ...adminRoutes(ctx, svc), ...employees, ...workRoutes(ctx, svc),
     ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx), ...customerRoutes(ctx), ...assistedRoutes(ctx, svc),
-    ...auth.routes, ...auditRoutes(db), ...kookRoutes(db),
+    ...auth.routes, ...auditRoutes(db), ...kookRoutes(db), ...mp.routes,
   }
 
-  function canReadReport(cookies, id, url) {
-    const me = auth.lookup('staff', cookies)
+  // who(realm)：当前请求在买家域或员工域里的登录人。
+  function canReadReport(who, id, url) {
+    const me = who('staff')
     if (me && !me.mustChangePassword) {
       if (['admin', 'cs'].includes(me.role)) return true
       try {
@@ -52,7 +64,7 @@ export function createApi(db) {
         if (view.reports?.some(r => r.images.includes(url))) return true
       } catch (error) { if (!(error instanceof ApiError)) throw error }
     }
-    const buyer = auth.lookup('buyer', cookies)
+    const buyer = who('buyer')
     if (!buyer) return false
     try {
       return routes['GET /orders/detail']({ id }, { userId: buyer.id }).report?.images.includes(url)
@@ -102,40 +114,59 @@ export function createApi(db) {
   }
 
   // subject 为函数时由调用方在同一事务内确定身份（KOOK 按钮），不读取 Cookie 会话。
-  function handle(method, path, data, { cookies = {}, key, subject: resolve, via } = {}) {
-    const result = run(method, path, data, { cookies, key, resolve, via })
+  // via 为 'mp' 时是小程序：身份来自 token 绑定的微信；登录时由入口传入刚向微信换到的 openid。
+  function handle(method, path, data, { cookies = {}, key, subject: resolve, via, token, openid } = {}) {
+    const result = run(method, path, data, { cookies, key, resolve, via, token, openid })
     // 提交后才通知机器人，网络调用不进入事务。
     if (method === 'POST') db.kook?.kick()
     return result
   }
 
-  function run(method, path, data, { cookies, key, resolve, via }) {
+  function run(method, path, data, { cookies, key, resolve, via, token, openid }) {
     const write = method === 'POST'
+    const viaMp = via === 'mp'
+    // 小程序认令牌绑定的微信，网页认 Cookie 会话，两边的登录互不通用。
+    const lookup = (realm, wx) => (viaMp ? mp.subject(wx, realm) : auth.lookup(realm, cookies))
     if (!write && path.startsWith('/files/')) {
-      return db.transaction(() => ({ file: db.media.get(path.slice(7), (id, url) => canReadReport(cookies, id, url)) }), false)
+      return db.transaction(() => {
+        const wx = viaMp ? mp.openidOf(token) : null
+        return { file: db.media.get(path.slice(7), (id, url) => canReadReport((realm) => lookup(realm, wx), id, url)) }
+      }, false)
     }
     const action = method + ' ' + path
     const route = routes[action]
     if (!route || unsupported.has(path) || path.startsWith('/admin/cards/')) fail(404, '接口不存在')
     const staff = path.startsWith('/admin/')
+    // 小程序自己的登录、绑定接口：不属于买家域或员工域，也只能从小程序通道进来。
+    const own = path.startsWith('/mp/')
+    if (own && !viaMp) fail(404, '接口不存在')
+    if (viaMp && !own) {
+      const allowed = staff ? rolesOf(action).includes('booster') && action !== 'POST /admin/logout' : mpBuyer.has(action)
+      if (!allowed) fail(403, '小程序不支持此操作')
+      if (!mp.open()[staff ? 'booster' : 'buyer']) fail(403, MP_CLOSED[staff ? 'staff' : 'buyer'])
+    }
     if (resolve && (!staff || Object.hasOwn(auth.routes, action))) fail(403, '该操作不能从外部渠道执行')
-    if (!staff && !whileClosed.has(action) && !shopOpen()) fail(403, SHOP_CLOSED)
+    // 小程序有自己的开关，不跟随商城前台的开关。
+    if (!staff && !viaMp && !whileClosed.has(action) && !shopOpen()) fail(403, SHOP_CLOSED)
     const realm = staff ? 'staff' : 'buyer'
-    const record = write || path.endsWith('/export')
+    const record = (write && !unrecorded.has(action)) || path.endsWith('/export')
     const target = Object.hasOwn(auth.routes, action) || path === '/admin/audit/unlock' ? null : data.orderId || data.id || data.boosterId
     const targetId = typeof target === 'string' && /^[\w-]{1,64}$/.test(target) ? target : null
     let actor = 'guest'
     try {
       return db.transaction(() => {
-        const subject = resolve ? resolve() : auth.lookup(realm, cookies)
+        const wx = !viaMp ? undefined : action === 'POST /mp/login' ? openid : mp.openidOf(token)
+        if (own && !wx) fail(401, '请先登录')
+        const subject = own ? null : resolve ? resolve() : lookup(realm, wx)
         if (subject && !['/auth/login', '/admin/login', '/auth/register', '/auth/recover'].includes(path)) actor = realm + ':' + subject.id
         db.identify(actor)
-        if (!guest.has(action)) {
+        if (!guest.has(action) && !own) {
           if (!subject) fail(401, '请先登录')
           if (staff && !rolesOf(action).includes(subject.role)) fail(403, '没有权限执行此操作')
           if (staff && subject.mustChangePassword && !changeOnly.has(action)) fail(403, '请先修改临时密码')
         }
-        const meta = { realm, cookies, ...(staff ? { me: subject } : { buyer: subject, userId: subject?.id }) }
+        const meta = own ? { via, openid: wx, token }
+          : { realm, cookies, via, openid: wx, ...(staff ? { me: subject } : { buyer: subject, userId: subject?.id }) }
         const run = () => route(data, meta)
         const isOrder = write && /^\/(?:orders\/|admin\/orders\/|admin\/booster\/(?:hall\/|accept|decline|give-up|report))/.test(path)
         const result = isOrder ? mutateOrder(path, data, meta, actor, key, run) : run()
@@ -149,7 +180,7 @@ export function createApi(db) {
           return { after: result.__async, cookie: meta.cookie }
         }
         return { data: result ?? null, cookie: meta.cookie }
-      }, record)
+      }, write || record)
     } catch (error) {
       if (record) db.transaction(() => {
         db.identify(actor)
@@ -163,5 +194,5 @@ export function createApi(db) {
     return db.load('settings')?.shopOpen !== false
   }
 
-  return Object.assign(handle, { routes: Object.keys(routes), shopOpen })
+  return Object.assign(handle, { routes: Object.keys(routes), shopOpen, mp: { exchange: mp.exchange } })
 }

@@ -32,6 +32,10 @@ function browser(shop) {
     }
     return res
   }
+  return client(fetchApi)
+}
+
+function client(fetchApi) {
   async function request(path, options) {
     const response = await fetchApi(path, options)
     return { status: response.status, headers: response.headers, ...await response.json() }
@@ -49,13 +53,43 @@ function browser(shop) {
   }
 }
 
+// 小程序客户端：和 wx.request 一样不带 Cookie、不带 Origin，只在请求头里带登录令牌。
+function miniProgram(shop) {
+  const api = client((path, { method = 'GET', body, headers = {} } = {}) => {
+    const h = new Headers()
+    if (api.token) h.set('Authorization', 'Bearer ' + api.token)
+    if (method === 'POST') h.set('Content-Type', 'application/json')
+    for (const [name, value] of Object.entries(headers)) {
+      if (value == null) h.delete(name)
+      else h.set(name, value)
+    }
+    return fetch(shop.origin + '/api' + path, {
+      method, headers: h, redirect: 'error', body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  })
+  api.token = ''
+  // code 相当于 wx.login 拿到的登录码。登录成功后记住令牌。
+  api.login = async (code) => {
+    const data = await api.post('/mp/login', { code })
+    api.token = data.token
+    return data
+  }
+  return api
+}
+
+// 假的微信登录接口：登录码 abc 换到 openid-abc；以 bad 开头的登录码按「已失效」处理。
+export const fakeWechat = () => ({
+  env: { SHOP_WECHAT_APPID: 'wx' + '0'.repeat(16), SHOP_WECHAT_SECRET: '0'.repeat(32) },
+  code2session: async (code) => (code.startsWith('bad') ? { errcode: 40029, errmsg: 'invalid code' } : { openid: 'openid-' + code }),
+})
+
 // options 原样传给 startServer，例如注入假的 KOOK 接口。
 // prepare(root) 在首次启动前调用，可以先放入旧版本的数据库，检验真实的升级路径。
 export async function localShop({ prepare, ...options } = {}) {
   const temp = realpathSync(tmpdir())
   const root = mkdtempSync(join(temp, 'h5-shop-test-'))
-  // 默认不读取本机环境里的 KOOK 令牌，测试不会连接真实 KOOK。
-  const start = () => startServer({ root, port: 0, autoBackup: false, kook: { env: {} }, ...options })
+  // 默认不读取本机环境里的 KOOK 令牌和小程序密钥，测试不会连接真实 KOOK 或微信。
+  const start = () => startServer({ root, port: 0, autoBackup: false, kook: { env: {} }, wechat: { env: {} }, ...options })
   const cleanup = () => {
     if (dirname(realpathSync(root)) !== temp || !/^h5-shop-test-[a-zA-Z0-9]{6}$/.test(basename(root))) {
       throw new Error('临时目录不匹配，已停止清理')
@@ -74,7 +108,9 @@ export async function localShop({ prepare, ...options } = {}) {
     root,
     get db() { return server.db },
     get origin() { return server.origin },
+    get routes() { return server.routes },
     client: () => browser(shop),
+    mp: () => miniProgram(shop),
     async restart() {
       await server.close()
       server = null

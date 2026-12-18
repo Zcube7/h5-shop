@@ -69,6 +69,8 @@ export function createAuth(db, ctx, meView) {
   }
 
   function session(meta, subject) {
+    // 小程序等外部渠道不用 Cookie 会话，登录状态由各自的通道保管。
+    if (meta.via) return
     const { realm, cookies } = meta
     const name = 'shop_' + realm
     const now = Date.now()
@@ -125,7 +127,8 @@ export function createAuth(db, ctx, meView) {
       if (d.oldPassword === d.newPassword) fail(400, '新密码不能与原密码相同')
       st.passwordHash = hashPassword(d.newPassword)
       st.mustChangePassword = false
-      ctx.revokeStaff(st.id)
+      // 在小程序里改密码时，保留当前这个微信的绑定。
+      ctx.revokeStaff(st.id, m.openid)
       return signIn(st, m)
     },
     'GET /auth/me': (_, m) => m.buyer ? fields(m.buyer) : null,

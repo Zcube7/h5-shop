@@ -1,0 +1,25 @@
+{
+  "name": "h5-shop-mp",
+  "private": true,
+  "version": "0.1.0",
+  "description": "玩神电竞微信小程序（顾客端 + 打手端），后端复用仓库根目录的 server/",
+  "scripts": {
+    "dev:mp-weixin": "uni -p mp-weixin",
+    "dev:h5": "uni -p h5",
+    "preview:api": "node scripts/preview-api.mjs",
+    "build:mp-weixin": "uni build -p mp-weixin"
+  },
+  "dependencies": {
+    "@dcloudio/uni-app": "3.0.0-5030920261208003",
+    "@dcloudio/uni-components": "3.0.0-5030920261208003",
+    "@dcloudio/uni-h5": "3.0.0-5030920261208003",
+    "@dcloudio/uni-mp-weixin": "3.0.0-5030920261208003",
+    "vue": "3.4.21"
+  },
+  "devDependencies": {
+    "@dcloudio/uni-cli-shared": "3.0.0-5030920261208003",
+    "@dcloudio/vite-plugin-uni": "3.0.0-5030920261208003",
+    "rollup": "4.14.3",
+    "vite": "5.2.8"
+  }
+}

@@ -66,7 +66,8 @@ export function mediaRepository(sql, root) {
     if (!row || (row.purpose === 'report' && !allowReport(row.owner, fileUrl(id)))) throw new ApiError(404, '图片不存在')
     const path = join(dir, id)
     if (!existsSync(path)) throw new ApiError(404, '图片不存在')
-    return { mime: row.mime, data: readFileSync(path) }
+    // open：商品图、轮播图、头像等公开图片，可以被小程序等其他来源直接引用。
+    return { mime: row.mime, data: readFileSync(path), open: row.purpose !== 'report' }
   }
   function finish(ok) {
     if (!ok) for (const path of pending) {

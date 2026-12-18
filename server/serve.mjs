@@ -36,8 +36,8 @@ export function readAccessMode(value) {
   throw new Error('SHOP_ACCESS 只能是 on 或 off')
 }
 
-// port、autoBackup 只给测试覆盖；正式启动一律读环境变量。
-export async function startServe({ root = dataDir(), env = process.env, kook, port, autoBackup = true } = {}) {
+// port、autoBackup、wechat 只给测试覆盖；正式启动一律读环境变量。
+export async function startServe({ root = dataDir(), env = process.env, kook, wechat, port, autoBackup = true } = {}) {
   const origin = readOrigin(env.SHOP_PUBLIC_ORIGIN)
   port ??= readPort(env.SHOP_PORT)
   let gate = null
@@ -46,7 +46,7 @@ export async function startServe({ root = dataDir(), env = process.env, kook, po
     if (!access) throw new Error('还没有访问口令，请先运行 npm run access:rotate；不需要口令时设置 SHOP_ACCESS=off')
     gate = createGate({ codeDigest: access.digest, key: access.key, expiresAt: null, copy: ACCESS_COPY, text: ACCESS_TEXT })
   }
-  const app = await startServer({ root, port, autoBackup, gate, secure: true, publicOrigin: () => origin, kook })
+  const app = await startServer({ root, port, autoBackup, gate, secure: true, publicOrigin: () => origin, kook, wechat })
   if (!app.db.load('staff').length) {
     gate?.close()
     await app.close()

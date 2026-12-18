@@ -1,6 +1,6 @@
 import { ApiError } from '../src/api/errors.js'
 import { fail, trimStr } from '../src/mock/util.js'
-import { actionLabels, KOOK_PREFIX, labelOf } from './audit-labels.mjs'
+import { actionLabels, CHANNEL_PREFIXES, labelOf, MP_PREFIX } from './audit-labels.mjs'
 import { digest } from './media.mjs'
 
 const threshold = 6
@@ -9,8 +9,10 @@ const windowMs = 10 * 60 * 1000
 const unlockAction = 'POST /admin/audit/unlock'
 const authActions = Object.keys(actionLabels).filter(k => k.startsWith('POST /auth/') || [
   'POST /admin/setup', 'POST /admin/login', 'POST /admin/logout', 'POST /admin/me/password',
-  'POST /admin/staff/reset-password', 'admin.recover', unlockAction,
+  'POST /admin/staff/reset-password', 'admin.recover', unlockAction, 'POST /admin/mp/unbind',
 ].includes(k))
+// 小程序里的绑定、解绑和改密码同样归入「登录与安全」。
+authActions.push(...['POST /mp/bind/staff', 'POST /mp/bind/buyer', 'POST /mp/unbind', 'POST /admin/me/password'].map(k => MP_PREFIX + k))
 const realms = { staff: '员工登录与改密', buyer: '买家登录与改密', recover: '买家找回密码' }
 
 function account(sql, realm, id) {
@@ -129,7 +131,7 @@ function listLogs(sql, data) {
   }
   if (keyword) {
     const matched = Object.keys(actionLabels).filter(k => actionLabels[k].toLowerCase().includes(keyword))
-    matched.push(...matched.map(k => KOOK_PREFIX + k))
+    matched.push(...Object.keys(CHANNEL_PREFIXES).flatMap(prefix => matched.map(k => prefix + k)))
     conditions.push("(instr(lower(actor||' '||username||' '||raw_actor||' '||action||' '||target||' '||reason), ?) > 0 OR action IN (SELECT value FROM json_each(?)))")
     args.push(keyword, JSON.stringify(matched))
   }

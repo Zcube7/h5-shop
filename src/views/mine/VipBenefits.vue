@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { showImagePreview } from 'vant'
-import { DEFAULT_VIP_THRESHOLDS, FAMILY_SIZES, VIP_NAMES } from '@/constants/vip'
+import { DEFAULT_VIP_THRESHOLDS, VIP_NAMES, VIP_TITLES, vipBenefits } from '@/constants/vip'
 import { useUserStore } from '@/stores/user'
 import { loginFor } from '@/router/buyer'
 import { useLiveRefresh } from '@/composables/useLiveRefresh'
@@ -52,31 +52,8 @@ const money = (cents) => formatPrice(cents).replace(/\.00$/, '')
 const preview = () => showImagePreview({ images: [poster], showIndex: false, closeable: true, maxZoom: 6 })
 
 // 按海报的六列编排，切换预览等级只影响权益明细。
-const titles = ['玩乐', '玩小酱', '玩小帅', '玩大仙', '玩神魔', '玩神']
-const benefits = computed(() => {
-  const n = level.value
-  const trial = n <= 3
-    ? `118 元绝密体验，重置 ${[1, 2, 4][n - 1]} 次`
-    : `268 元绝密周体验，每周${n === 4 ? '重置 1 次' : '无限重置'}`
-  const weekly = n <= 2 ? '绝密趣味单 9.7 折' : n <= 4 ? '绝密趣味单 9.5 折' : '机密趣味单 9.7 折'
-  const order = ['', '小窝打手绝密陪玩 9.7 折', '小窝打手绝密陪玩 9.5 折', '小窝打手机密陪玩 9.7 折', '绝密全价单 9.7 折', '绝密全价单 9.5 折']
-  const custom = ['', '', '1 次', '2 次', '冠名定制单', '冠名定制单 2 次']
-  const birthday = n <= 2 ? `绝密全价单 ${n === 1 ? '9.5' : '9.3'} 折` : `${titles[n - 1]}生日福利`
-  const season = ['', '', '', '赛季 33 娱乐单陪 1 小时', '赛季 33 娱乐双陪 1 小时', '每赛季永久免费帮做']
-  return [
-    ['每周一次', weekly],
-    ['点单福利', order[n - 1]],
-    ['体验福利', trial],
-    ['优先派单', '无限期'],
-    ['定制趣味玩法', custom[n - 1]],
-    ['VIP 小家庭', `${FAMILY_SIZES[n]} 名`],
-    ['KOOK 专属频道', '玩神大别野'],
-    ['指定陪玩微信', n >= 3 && `${[1, 2, 4, 6][n - 3]} 名`],
-    ['店长微信对接', n >= 4 && '支持'],
-    ['生日福利', birthday],
-    ['赛季礼遇', season[n - 1]],
-  ].filter(([, value]) => value)
-})
+const titles = VIP_TITLES
+const benefits = computed(() => vipBenefits(level.value))
 </script>
 
 <template>

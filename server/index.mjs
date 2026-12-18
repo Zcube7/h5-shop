@@ -23,7 +23,7 @@ function cookies(header, prefix) {
 
 async function payload(req, path) {
   if (!/^application\/json(;|$)/i.test(req.headers['content-type'] || '')) throw new ApiError(415, '请使用 JSON 提交')
-  const limit = /^\/(auth\/|admin\/(setup|login|me\/password))/.test(path) ? 4096 : 16 * 1024 * 1024
+  const limit = /^\/(auth\/|mp\/|admin\/(setup|login|me\/password))/.test(path) ? 4096 : 16 * 1024 * 1024
   const chunks = []
   let size = 0
   for await (const chunk of req) {
@@ -109,17 +109,27 @@ export function shopHandler(api, getOrigin, { gate, panel, secure = false } = {}
     try {
       const origin = getOrigin()
       if (!['GET', 'POST', 'HEAD'].includes(req.method)) throw new ApiError(405, '不支持的请求方式')
-      const site = req.headers['sec-fetch-site']
-      const entry = req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && !req.url.startsWith('/api/')
+      const denied = () => new ApiError(403, https ? '请从网站的 HTTPS 地址访问' : '请从本机商城或管理后台访问')
+      // 域名和 HTTPS 对所有来路都检查，小程序也不例外。
       if (!origin || (https ? 'https://' : 'http://') + req.headers.host !== origin
-        || (https && req.headers['x-forwarded-proto'] !== 'https')
-        || (!entry && site && !['same-origin', 'none'].includes(site))
-        || ((req.headers.origin || req.method === 'POST') && req.headers.origin !== origin)) {
-        throw new ApiError(403, https ? '请从网站的 HTTPS 地址访问' : '请从本机商城或管理后台访问')
-      }
-      const url = new URL(req.url, origin)
+        || (https && req.headers['x-forwarded-proto'] !== 'https')) throw denied()
+      let url
+      try { url = new URL(req.url, origin) } catch { throw new ApiError(403, '无效地址') }
       if (url.origin !== origin) throw new ApiError(403, '无效地址')
+      const path = url.pathname.startsWith('/api/') ? url.pathname.slice(4) : null
+      // 小程序通道：wx.request 不带 Cookie 和 Origin，身份只认 Authorization 里的令牌。这类请求不读 Cookie，所以不需要同源校验；
+      // 浏览器里的其他网站加不上这个请求头，也发不出 JSON（都会先被预检拦下）。
+      const mp = path !== null && !!api.mp && (path.startsWith('/mp/') || req.headers.authorization !== undefined)
+      const site = req.headers['sec-fetch-site']
+      const crossSite = !!site && !['same-origin', 'none'].includes(site)
+      const crossOrigin = !!req.headers.origin && req.headers.origin !== origin
+      // 图片允许被别处引用（小程序的图片组件、开发者工具），但一律按未登录处理：只拿得到商品图、头像等公开图片，拿不到报单截图。
+      const image = req.method !== 'POST' && /^\/(?:(?:brand|products|vip)\/|api\/files\/)/.test(url.pathname)
+      const anonymous = image && !mp && (crossSite || crossOrigin)
+      const entry = req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && path === null
+      if (!mp && !anonymous && ((!entry && crossSite) || crossOrigin || (req.method === 'POST' && req.headers.origin !== origin))) throw denied()
       if (panel && url.pathname.startsWith('/_trial')) return await panel(req, res, url)
+      if (mp && gate) throw new ApiError(403, '已开启访问口令，小程序暂不可用')
       if (gate && !await gate.authorize(req, res, url)) return
       if (https && !gate) {
         // 不用访问口令时，同样关掉内测控制页和初次建店，并且不让搜索引擎收录。
@@ -128,18 +138,28 @@ export function shopHandler(api, getOrigin, { gate, panel, secure = false } = {}
           throw new ApiError(403, '此功能仅限本机使用')
         }
       }
-      if (!url.pathname.startsWith('/api/')) {
+      if (path === null) {
         if (req.method === 'POST') throw new ApiError(405, '请求方式错误')
+        if (image) res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
         return await page(req, res, url.pathname, api.shopOpen?.() === false)
       }
-      const path = url.pathname.slice(4)
       const input = req.method === 'POST' ? await payload(req, path) : Object.fromEntries(url.searchParams)
-      const result = api(req.method, path, input, { cookies: cookies(req.headers.cookie, prefix), key: req.headers['idempotency-key'] })
+      const key = req.headers['idempotency-key']
+      let context = { cookies: anonymous ? {} : cookies(req.headers.cookie, prefix), key }
+      if (mp) {
+        const token = /^Bearer (mp\.[0-9a-f]{64})$/.exec(req.headers.authorization ?? '')?.[1]
+        if (req.headers.authorization !== undefined && !token) throw new ApiError(401, '请先登录')
+        // 向微信换身份是网络调用，要在进入数据库事务之前做完。
+        const openid = req.method === 'POST' && path === '/mp/login' ? await api.mp.exchange(input.code) : undefined
+        context = { via: 'mp', token, openid, key }
+      }
+      const result = api(req.method, path, input, context)
       if (result.file) {
+        if (result.file.open) res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
         res.setHeader('Content-Type', result.file.mime)
         return res.end(result.file.data)
       }
-      if (result.cookie) {
+      if (result.cookie && !mp) {
         const cookie = https ? result.cookie.replace('Path=/api;', 'Path=/; Secure;') : result.cookie
         res.setHeader('Set-Cookie', prefix + cookie)
       }
@@ -157,13 +177,14 @@ export function shopHandler(api, getOrigin, { gate, panel, secure = false } = {}
 
 // publicOrigin：外部能打开的地址（内测隧道或线上域名），KOOK 卡片用它生成链接。本机版没有，卡片不带链接。
 // secure：线上模式。监听地址仍是本机回环，只接受转发来的 HTTPS 请求；gate 是可选的访问口令。
-export async function startServer({ root = dataDir(), port = 4197, autoBackup = true, panel, publicOrigin, gate, secure = false, kook = {} } = {}) {
+// wechat：小程序通道的选项，测试用它注入假的微信登录接口。
+export async function startServer({ root = dataDir(), port = 4197, autoBackup = true, panel, publicOrigin, gate, secure = false, kook = {}, wechat } = {}) {
   const unlock = acquireLock(root)
   let db, stopBackup, origin
   try {
     backupBeforeUpgrade(root)
     db = openDatabase(root)
-    const api = createApi(db)
+    const api = createApi(db, { wechat })
     db.kook = createKookBot({ db, api, publicOrigin, ...kook })
     const server = createServer(gate || secure ? shopHandler(api, publicOrigin, { gate, secure: true }) : shopHandler(api, () => origin, { panel }))
     if (autoBackup) stopBackup = scheduleBackups(db)
@@ -173,7 +194,7 @@ export async function startServer({ root = dataDir(), port = 4197, autoBackup = 
     })
     origin = 'http://' + host + ':' + server.address().port
     return {
-      db, origin,
+      db, origin, routes: api.routes,
       async close() {
         stopBackup?.()
         db.kook?.close()
