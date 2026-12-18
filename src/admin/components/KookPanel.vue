@@ -33,6 +33,7 @@ const welcomeDirty = computed(() =>
 const imagePicker = ref(null)
 const status = ref(null)
 const savingDispatch = ref(false)
+const publishing = ref('')
 const savingWelcome = ref(false)
 const testing = ref(false)
 const testingWelcome = ref(false)
@@ -47,6 +48,7 @@ const membersDialog = reactive({ open: false, channelId: '', channelName: '', ki
 const welcomeRecordsOpen = ref(false)
 let timer = 0
 let cooldownTimer = 0
+let statusRevision = 0
 
 const GATEWAY = {
   off: ['未启用', 'info'], connecting: ['连接中', 'warning'], retrying: ['重连中', 'warning'],
@@ -59,8 +61,11 @@ const totalFailed = computed(() => (status.value?.failed || 0) + (status.value?.
 const time = (at) => new Date(at).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })
 
 async function load() {
+  const revision = ++statusRevision
   try {
-    status.value = await kookApi.status()
+    const current = await kookApi.status()
+    if (revision !== statusRevision) return
+    status.value = current
     if (status.value?.tokenConfigured && !channelsLoaded.value) {
       channelsLoaded.value = true
       loadChannels()
@@ -190,6 +195,7 @@ function onDialogUpdated({ id, name, isPrivate }) {
 }
 
 async function saveDispatch() {
+  if (publishing.value || savingDispatch.value) return
   if (!validId(form.csChannelId) || !validId(form.boosterChannelId)) {
     ElMessage.warning('频道 ID 只能是数字')
     return
@@ -211,11 +217,61 @@ async function saveDispatch() {
     Object.assign(form, s.kook)
     emit('saved', s)
     ElMessage.success('派单频道通知设置已保存')
-    load()
+    await load()
   } catch {
     // 请求层已提示。
   } finally {
     savingDispatch.value = false
+  }
+}
+
+// 发布目标必须与服务端当前保存的打手频道一致，不向表单里临时选择的频道发送。
+const workbench = computed(() => {
+  const card = status.value?.workbench
+  return card?.channelId === form.boosterChannelId.trim() ? card : null
+})
+const workbenchHint = computed(() => {
+  if (!status.value) return '正在读取机器人状态…'
+  if (!status.value.tokenConfigured) return '请先配置机器人令牌。'
+  if (!form.enabled) return '请先开启并保存派单通知。'
+  const id = form.boosterChannelId.trim()
+  if (!id || !validId(id)) return '请先选择打手频道并保存派单通知设置。'
+  if (!status.value.enabled || status.value.boosterChannelId !== id) return '请先保存派单通知设置，确认打手频道。'
+  return ''
+})
+
+async function publishWorkbench(replace = false) {
+  if (publishing.value || savingDispatch.value || workbenchHint.value || (replace && !workbench.value)) return
+  const channelId = form.boosterChannelId.trim()
+  const name = channelDisplayName('booster')
+  const target = name ? `# ${name}（ID ${channelId}）` : `ID ${channelId}`
+  const current = workbench.value
+  const action = replace ? '补发' : current ? '更新' : '发布'
+  const note = replace ? '请确认原卡已删除。补发后只有新卡可用。'
+    : current ? '将直接更新原卡，不会新增频道消息。' : '频道内所有人都能看到卡片，操作结果仅点击者本人可见。'
+  publishing.value = replace ? 'replace' : 'publish'
+  try {
+    const ok = await ElMessageBox.confirm(
+      `确定在打手频道 ${target} ${action}工作台吗？${note}`,
+      `${action}打手工作台`,
+      { confirmButtonText: `确认${action}`, cancelButtonText: '取消', type: replace ? 'warning' : 'info' },
+    ).catch(() => null)
+    if (!ok) return
+    if (workbenchHint.value || form.boosterChannelId.trim() !== channelId || current?.publishedAt !== workbench.value?.publishedAt) {
+      ElMessage.warning('频道设置或工作台已变更，请重新确认')
+      return
+    }
+    const result = await kookApi.publishWorkbench(channelId, replace)
+    // 丢弃发布前发出的轮询响应，避免按钮短暂退回“发布”。
+    statusRevision++
+    if (status.value.boosterChannelId === channelId) status.value.workbench = result
+    const message = result.created ? '打手工作台已发布' : '打手工作台已更新'
+    if (result.pinned) ElMessage.success(message + '并置顶')
+    else ElMessage.warning(message + '，可在 KOOK 里手动置顶，不影响使用')
+  } catch {
+    // 请求层已提示。
+  } finally {
+    publishing.value = ''
   }
 }
 
@@ -493,13 +549,36 @@ async function retry() {
         </el-form-item>
         <el-form-item>
           <div class="btn-row">
-            <el-button type="primary" :loading="savingDispatch" @click="saveDispatch">保存派单通知设置</el-button>
+            <el-button type="primary" :loading="savingDispatch" :disabled="!!publishing" @click="saveDispatch">保存派单通知设置</el-button>
             <el-button :loading="testing" :disabled="!status?.tokenConfigured" @click="test">发送频道测试卡片</el-button>
           </div>
           <div class="hint">「发送频道测试卡片」会往上面的客服、打手频道各发一张带「点我测试」按钮的卡片，用于验证频道权限和员工点击绑定回复。</div>
           <div v-if="status?.lastTest" :class="status.lastTest.ok ? 'hint' : 'error'">
             频道卡片测试（{{ time(status.lastTest.at) }}）：{{ status.lastTest.message }}
           </div>
+        </el-form-item>
+        <el-form-item label="打手工作台">
+          <div class="btn-row workbench-row">
+            <el-button
+              type="primary" plain
+              :loading="publishing === 'publish'"
+              :disabled="!!workbenchHint || savingDispatch || !!publishing"
+              @click="publishWorkbench()"
+            >{{ workbench ? '更新打手工作台' : '发布打手工作台' }}</el-button>
+            <template v-if="workbench">
+              <span class="pill dot" :class="workbench.pinned ? 'good' : 'warn'">{{ workbench.pinned ? '已置顶' : '未自动置顶' }}</span>
+              <span class="muted small">{{ time(workbench.publishedAt) }} 发布</span>
+              <el-button
+                link type="primary"
+                :loading="publishing === 'replace'"
+                :disabled="!!workbenchHint || savingDispatch || !!publishing"
+                @click="publishWorkbench(true)"
+              >原卡已删除，补发</el-button>
+            </template>
+          </div>
+          <div class="hint">打手频道共用一张卡，可切换接单状态、查看订单、收入、业绩和固排。点击结果仅本人可见。</div>
+          <div v-if="workbenchHint" class="hint">{{ workbenchHint }}</div>
+          <div v-else-if="workbench && !workbench.pinned" class="hint">卡片可正常使用。请有权限的管理员在 KOOK 里手动置顶。</div>
         </el-form-item>
       </el-form>
       <div class="hint">员工需要在「员工与打手」里由管理员绑定 KOOK 账号，才会被 @ 到，也才能在卡片上操作。</div>
@@ -641,6 +720,8 @@ async function retry() {
 .form { margin-top: 8px; }
 .btn-row { display: flex; flex-wrap: wrap; gap: 10px; width: 100%; }
 .btn-row .el-button { margin-left: 0; }
+.workbench-row { align-items: center; }
+.workbench-row .small { font-size: 12px; }
 .channel-row {
   display: flex;
   flex-wrap: wrap;

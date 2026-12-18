@@ -78,6 +78,13 @@ export function boosterInfo(st) {
   return { id, name, games, online, ...boosterProfile(st) }
 }
 
+// 预约和抢单仍只判断 online。下班标记保存在员工 extra 中，仅供本人的工作台区分休息和下班。
+function setShift(st, shift) {
+  st.online = shift === 'on'
+  if (shift === 'off') st.offDuty = true
+  else delete st.offDuty
+}
+
 /** 校验登录令牌，返回当前员工。令牌过期、员工被停用或删除都算没登录 */
 export function checkAdmin(ctx, token) {
   const t = ctx.now()
@@ -186,6 +193,7 @@ export function staffRoutes(ctx, svc) {
     const fields = readBoosterInput(d, existing)
     const games = readGames(d.games === undefined ? existing?.games : d.games, ctx)
     if (!games.length) fail(ERR.BAD_REQUEST, '请至少选择一个擅长专区')
+    if (existing?.offDuty && fields.online) fields.offDuty = false
     return { ...fields, games }
   }
 
@@ -246,10 +254,16 @@ export function staffRoutes(ctx, svc) {
     },
 
     // 打手：接单状态、擅长游戏
-    'POST /admin/me/status': ({ online, games }, meta) => {
+    'POST /admin/me/status': ({ online, shift, games }, meta) => {
       const list = ctx.load('staff')
       const st = findStaff(list, meta.me.id)
-      if (online !== undefined) st.online = !!online
+      if (shift !== undefined) {
+        if (online !== undefined || !['on', 'break', 'off'].includes(shift)) fail(ERR.BAD_REQUEST, '接单状态无效')
+        setShift(st, shift)
+      } else if (online !== undefined) {
+        if (typeof online !== 'boolean') fail(ERR.BAD_REQUEST, '接单状态无效')
+        setShift(st, online ? 'on' : 'break')
+      }
       if (games !== undefined) st.games = readGames(games, ctx)
       ctx.save('staff', list)
       return meView(st)
@@ -387,8 +401,8 @@ export function staffRoutes(ctx, svc) {
         if (ctx.real && role !== st.role) {
           if (!st.passwordHash) fail(ERR.STATE, '请先开通员工登录')
           dropSessions(ctx, st.id)
-          st.online = false
         }
+        if (role !== st.role) setShift(st, 'break')
         Object.assign(st, { username, name, role, contact, games, maxActive })
       } else {
         st = makeStaff({ id: nextId(list, 's'), username, name, role, contact, games, maxActive, createdAt: now() }, ctx.real ? null : readPassword(d.password), ctx.randStr)
@@ -414,7 +428,7 @@ export function staffRoutes(ctx, svc) {
         fail(ERR.STATE, '至少要保留一个启用的管理员')
       }
       st.status = status
-      if (status === 'disabled') st.online = false
+      if (status === 'disabled') setShift(st, 'break')
       ctx.save('staff', list)
       let returned = 0
       if (status === 'disabled') {

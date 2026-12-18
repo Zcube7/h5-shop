@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createSSRApp } from 'vue'
 import { ID_INJECTION_KEY } from 'element-plus'
 import { renderToString } from 'vue/server-renderer'
-import { authApi, boosterApi, ordersApi, workApi } from '../src/admin/api'
+import { authApi, boosterApi, kookApi, ordersApi, workApi } from '../src/admin/api'
 import { get, post } from '../src/admin/api/request'
 import { useAuthStore } from '../src/admin/stores/auth'
 import { loginAs, loginFromQuery } from '../src/admin/utils/demo'
@@ -41,6 +41,15 @@ beforeEach(() => {
 })
 
 describe('后台真实账号', () => {
+  it('管理员发布频道工作台时默认更新原卡，只有明确补发才替换，均不指定个人', () => {
+    kookApi.publishWorkbench('9002')
+    kookApi.publishWorkbench('9002', true)
+    expect(post.mock.calls).toEqual([
+      ['/kook/workbench', { channelId: '9002', replace: false }],
+      ['/kook/workbench', { channelId: '9002', replace: true }],
+    ])
+  })
+
   it('初始化时只发送必要的字段，身份恢复不依赖本地令牌', () => {
     authApi.setupStatus()
     expect(get).toHaveBeenCalledWith('/setup')

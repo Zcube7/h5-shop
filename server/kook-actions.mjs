@@ -2,12 +2,14 @@
 import { ApiError } from '../src/api/errors.js'
 import { kookSettings } from '../src/mock/seed.js'
 import { fail } from '../src/mock/util.js'
-import { DECLINE_REASONS } from './kook-cards.mjs'
+import { DECLINE_REASONS, workbenchSummary } from './kook-cards.mjs'
 
 const ROLE_TEXT = { admin: '管理员', cs: '客服', booster: '打手' }
 const RATE_LIMIT = 10
 const RATE_WINDOW = 60000
 const CLICK_TTL = 7 * 24 * 3600e3
+const SHIFTS = { on: '已开始接单，当前接单中', break: '已切换为暂时休息', off: '已下班' }
+const QUERIES = new Set(['orders', 'today', 'month', 'partner'])
 
 // 每种按钮对应的接口、参数和成功提示。
 const ACTIONS = {
@@ -34,12 +36,13 @@ export function createClickHandler({ db, api, reply, testCards, now = Date.now, 
   const { sql } = db
   const recent = new Map()
 
-  function limited(userId) {
+  function limited(userId, kind = 'order') {
     const t = now()
-    const list = (recent.get(userId) || []).filter((at) => at > t - RATE_WINDOW)
-    list.push(t)
-    recent.set(userId, list)
-    return list.length > RATE_LIMIT
+    const key = kind + ':' + userId
+    const list = (recent.get(key) || []).filter((at) => at > t - RATE_WINDOW)
+    if (list.length >= RATE_LIMIT) return true
+    recent.set(key, [...list, t])
+    return false
   }
 
   const findStaff = (kookId) => db.load('staff').find((s) => s.kookId === kookId)
@@ -56,6 +59,32 @@ export function createClickHandler({ db, api, reply, testCards, now = Date.now, 
     if (!st.passwordHash) fail(403, '你的员工账号还没有开通后台登录，请联系管理员')
     if (st.mustChangePassword) fail(403, '请先登录后台修改临时密码，再使用 KOOK 按钮')
     return st
+  }
+
+  // 共享卡片只表示操作意图。身份始终取点击人，所有结果（包括失败）都走同一条临时回复。
+  function workbench(k, msgId, userId, target, view) {
+    const channel = k.boosterChannelId
+    const card = k.workbench
+    // 部分频道按钮回调的外层 channel_type 也是 PERSON，且内层 target_id 可能为空。
+    if (!channel || !card || card.channelId !== channel || card.msgId !== msgId || (target && target !== channel)) return
+    const shift = Object.hasOwn(SHIFTS, view)
+    if (!shift && !QUERIES.has(view)) return
+    const respond = text => reply(channel, userId, text)
+    if (!k.enabled) return respond('店铺已关闭 KOOK 通知，请打开网页处理')
+    if (limited(userId, shift ? 'shift' : 'query')) return respond('操作太频繁，请稍后再试')
+    const meta = { subject: subject(userId), via: 'kook' }
+    try {
+      if (shift) {
+        api('POST', '/admin/me/status', { shift: view }, meta)
+        return respond('操作成功 · ' + SHIFTS[view])
+      }
+      const path = view === 'partner' ? '/admin/booster/partner' : '/admin/booster/workbench'
+      const { data } = api('GET', path, {}, meta)
+      return respond(workbenchSummary(view, data))
+    } catch (error) {
+      if (!(error instanceof ApiError)) log.error('KOOK 工作台操作失败')
+      return respond(error instanceof ApiError ? error.message : '操作未成功，请稍后重试或打开网页处理')
+    }
   }
 
   return async function onClick(event) {
@@ -79,9 +108,13 @@ export function createClickHandler({ db, api, reply, testCards, now = Date.now, 
     })
     if (!fresh) return
 
-    const [action, orderId, ...extra] = value.split(':')
     const k = kookSettings(db.load('settings'))
+    if (value.startsWith('desk:')) {
+      if (!/^[1-9]\d{0,19}$/.test(userId)) return
+      return workbench(k, msgId, userId, String(body.target_id ?? ''), value.slice('desk:'.length))
+    }
 
+    const [action, orderId, ...extra] = value.split(':')
     // 测试卡片：只回复点击人绑定的员工，不执行任何业务操作。
     if (action === 'ping') {
       const channel = testCards.get(msgId)

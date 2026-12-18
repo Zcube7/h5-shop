@@ -1,7 +1,8 @@
 // KOOK 卡片内容。纯函数：只根据订单当前状态生成卡片，不访问网络或数据库。
 // 卡片只含商品、套餐、数量、金额、人数和员工昵称，不含买家资料、备注、报名名单或截图。
 import { createHash } from 'node:crypto'
-import { STATUS_META } from '../src/constants/order.js'
+import { BOOSTER_ACTIVE_STATUSES, STATUS_META } from '../src/constants/order.js'
+import { formatPrice } from '../src/utils/format.js'
 import { acceptedBoosterIds, assignedBoosterIds } from '../src/mock/dispatch.js'
 import { hallCapacity, hallOpen } from '../src/mock/hall.js'
 import { canRelease } from '../src/mock/orders.js'
@@ -173,4 +174,48 @@ export function vipUpgradeCard({ template, image, name, shopName, levelNum, oldL
 export function boosterUpgradeCard({ template, image, name, shopName, rank, oldRank, roleName }) {
   const textBody = renderBoosterUpgradeText(template, { name, shopName, rank, oldRank, roleName })
   return dmMediaCard({ theme: 'success', textBody, image })
+}
+
+// 频道共用一张固定卡片。此函数只接收店名，任何个人状态、业绩、订单都不能填入频道卡片。
+export function workbenchCard(shopName) {
+  return JSON.stringify(pack('primary', [
+    header(plain(shopName || '玩神电竞', 60) + ' · 打手工作台'),
+    section('在这里切换接单状态、查看自己的订单和分成。\n**点击后的回复仅你本人可见。**'),
+    actions(button('开始接单', 'success', 'desk:on'), button('暂时休息', 'secondary', 'desk:break'), button('下班', 'danger', 'desk:off')),
+    actions(button('查看我的订单', 'primary', 'desk:orders'), button('查看今日收入', 'primary', 'desk:today')),
+    actions(button('查看本月业绩', 'primary', 'desk:month'), button('我的固排', 'primary', 'desk:partner')),
+    context('休息或下班不会退掉在手订单。请继续处理已接的单。'),
+  ]))
+}
+
+// 以下内容只通过 temp_target_id 发送给点击人，使用纯文本，不带顾客、游戏资料、表单或备注。
+export function workbenchSummary(view, board) {
+  if (view === 'partner') {
+    const { partner, incoming, outgoing } = board
+    return partner
+      ? '我的固排 · ' + plain(partner.name) + ' · ' + (partner.online ? '接单中' : '休息中')
+      : '暂无固排搭档 · 收到 ' + incoming.length + ' 个邀请 · 已发出 ' + outgoing.length + ' 个邀请'
+  }
+  if (view === 'today' || view === 'month') {
+    const { done, income } = board[view]
+    const date = new Date(board.serverNow + 8 * 3600e3).toISOString()
+    const title = view === 'today' ? '今日收入 · ' + date.slice(5, 10) : '本月业绩 · ' + date.slice(0, 7)
+    return title + '（北京时间）\n完成 ' + done + ' 单 · 个人分成 ¥' + formatPrice(income) + '\n按确认完成时间统计，已退款不计入。'
+  }
+
+  const { me, tabs } = board
+  const active = BOOSTER_ACTIVE_STATUSES.flatMap(key => tabs[key])
+  const orders = [...active, ...tabs.completed.slice(0, 3)].slice(0, 10)
+  const status = me.online ? '接单中' : me.shift === 'off' ? '已下班' : '暂时休息'
+  const lines = ['我的订单 · ' + status + ' · 在手 ' + me.active + ' / ' + me.maxActive + ' 单']
+  for (const o of orders) {
+    let stage = STATUS_META[o.status]?.text || '状态已变更'
+    if (o.paused) stage = '售后审核中'
+    else if (o.status === 'assigned' && o.acceptedByMe) stage = '等待队友接单'
+    else if (o.status === 'refunded') stage = '售后已处理'
+    lines.push(stage + ' · ' + plain(o.goods.title, 28) + ' · 尾号 ' + o.id.slice(-6))
+  }
+  if (!orders.length) lines.push('暂无在手订单或近 30 天结单')
+  if (active.length + tabs.completed.length > orders.length) lines.push('更多订单见网页「我的接单」')
+  return lines.join('\n')
 }

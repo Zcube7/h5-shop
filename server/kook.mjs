@@ -10,6 +10,7 @@ import { applyMemberSync, memberPlan, normalizeMembers } from './kook-members.mj
 import { refOf, renderCard, testCard } from './kook-cards.mjs'
 import { createGateway, KOOK_API } from './kook-gateway.mjs'
 import { createRoleSyncHandler, listRoleSyncRecords, loadGuildRoles, ROLE_TASK_STATUSES, validateTestCardInput } from './kook-roles.mjs'
+import { createWorkbenchPublisher, workbenchStatus } from './kook-workbench.mjs'
 import { attachMemberNames, createWelcomeHandler, listWelcomeRecords, WELCOME_STATUSES } from './kook-welcome.mjs'
 import { createKookStats } from './kook-stats.mjs'
 import { createKookInvites } from './kook-invites.mjs'
@@ -160,6 +161,7 @@ export function createKookBot({
   const staffById = () => new Map(db.load('staff').map((s) => [s.id, s]))
   const env_ = () => ({ staffById: staffById(), origin: publicOrigin() || null, kook: settings() })
   const call = token ? kookClient({ token, fetch, now }) : null
+  const publishWorkbench = call ? createWorkbenchPublisher({ db, call, now, isClosed: () => closed }) : null
   const welcome = call ? createWelcomeHandler({ db, call, now, log, timers, ...(welcomePaceMs !== undefined && { paceMs: welcomePaceMs }) }) : null
   const roleSync = createRoleSyncHandler({
     db,
@@ -286,11 +288,13 @@ export function createKookBot({
   }
 
   async function reply(channel, userId, content) {
+    // 缺少明确接收人时禁止发出。失败后也不能退回为全频道消息。
+    if (!/^[1-9]\d{0,19}$/.test(userId) || !channel) return
     try {
       // 纯文字临时消息，只有点击人能看到，不解析任何 KMarkdown。
       await call('/message/create', { type: 1, target_id: channel, temp_target_id: userId, content: String(content) })
     } catch (error) {
-      log.warn('KOOK 回复点击人失败', error.message)
+      log.warn('KOOK 回复点击人失败', error.code || error.status || '请求异常')
     }
   }
 
@@ -315,6 +319,10 @@ export function createKookBot({
 
   const bot = {
     ready: !!token,
+    workbench(data) {
+      if (!publishWorkbench) fail(409, tokenError || '服务端还没有配置 KOOK 机器人令牌')
+      return publishWorkbench(data)
+    },
     kick() { if (call && !closed) setImmediate(drain) },
     status() {
       const k = settings()
@@ -322,6 +330,7 @@ export function createKookBot({
       const last = sql.prepare("SELECT last_error FROM kook_outbox WHERE last_error IS NOT NULL ORDER BY id DESC LIMIT 1").get()
       return {
         available: true, tokenConfigured: !!token, tokenError: tokenError || '', enabled: k.enabled,
+        boosterChannelId: k.boosterChannelId, workbench: workbenchStatus(k),
         gateway: state.gateway, paused: state.paused, queued: count('queued'), failed: count('failed'),
         lastError: state.lastError || last?.last_error || '', lastTest: state.lastTest,
         welcome: welcome ? welcome.status() : { enabled: k.welcomeEnabled, pending: 0, sent: 0, blocked: 0, failed: 0, lastError: '', lastTest: null },
@@ -605,6 +614,7 @@ const dashboardDays = (v) => [7, 30, 90].includes(Number(v)) ? Number(v) : 30
 export function kookRoutes(db) {
   const bot = () => db.kook || fail(404, '接口不存在')
   return {
+    'POST /admin/kook/workbench': (data) => bot().workbench(data),
     'GET /admin/kook/status': () => bot().status(),
     'POST /admin/kook/test': () => { bot().test(); return true },
     'GET /admin/kook/welcome/records': (d) => bot().welcomeRecords({

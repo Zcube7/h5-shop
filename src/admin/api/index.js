@@ -169,7 +169,6 @@ export const settingsApi = {
   reset: () => post('/dev/reset'),
 }
 
-/** 仅本机真实版：KOOK 机器人状态、测试卡片和重试 */
 // 客服代客下单：在名册里找顾客 → 选商品报价 → 提交（订单记在顾客的买家账号下，没有就自动建代管账号）
 export const assistedApi = {
   customers: (keyword) => get('/assisted/customers', { keyword }, { silent: true }),
@@ -178,6 +177,7 @@ export const assistedApi = {
   create: (data, opts) => post('/orders/create', data, opts),
 }
 
+/** 仅真实版管理员：KOOK 机器人和频道管理 */
 export const kookApi = {
   status: () => get('/kook/status'),
   /** KOOK 看板：days = 7 / 30 / 90 */
@@ -192,6 +192,7 @@ export const kookApi = {
   inviteStop: (urlCode) => post('/kook/invites/stop', { urlCode }),
   inviteRefresh: () => post('/kook/invites/refresh'),
   test: () => post('/kook/test'),
+  publishWorkbench: (channelId, replace = false) => post('/kook/workbench', { channelId, replace }),
   testWelcome: (userId = '') => post('/kook/welcome/test', { userId }),
   /** 新人欢迎私信记录：{ status?, page, pageSize } → { total, counts, items } */
   welcomeRecords: ({ status = '', page = 1, pageSize = 20 } = {}) => get('/kook/welcome/records', { ...(status ? { status } : {}), page, pageSize }),

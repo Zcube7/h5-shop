@@ -74,6 +74,7 @@ export const actionLabels = {
 
   'POST /admin/settings': '修改店铺设置',
   'POST /admin/kook/test': '发送 KOOK 测试卡片',
+  'POST /admin/kook/workbench': '申请发布或更新 KOOK 打手工作台',
   'POST /admin/kook/welcome/test': '发送 KOOK 欢迎私信测试',
   'POST /admin/kook/role-sync/test': '发送 KOOK 升级贺卡测试',
   'POST /admin/kook/asset': '上传 KOOK 图片素材',

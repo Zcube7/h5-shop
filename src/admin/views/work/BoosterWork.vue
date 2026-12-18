@@ -115,6 +115,7 @@ async function toggleOnline(v) {
   try {
     await authApi.setStatus({ online: v })
     data.value.me.online = v
+    data.value.me.shift = v ? 'on' : 'break'
     ElMessage.success(v ? '已开始接单' : '已切到休息，客服派单时会看到你在休息')
   } catch {
     /* 已提示 */
@@ -274,8 +275,8 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
             :loading="switching"
             inline-prompt
             active-text="接单中"
-            inactive-text="休息"
-            style="--el-switch-on-color: #10b981"
+            :inactive-text="!data.me.online && data.me.shift === 'off' ? '已下班' : '休息'"
+            style="--el-switch-on-color: #047857; --el-switch-off-color: #64748b"
             @change="toggleOnline"
           />
         </div>

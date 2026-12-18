@@ -123,7 +123,7 @@ describe('打手资料管理', () => {
     const { name, avatar, gender, rank, bio, games } = profile
     expect(before).toMatchObject({ id, avatar: '', online: true })
     booster('POST', selfPath, { name, avatar, online: false })
-    expect(me()).toMatchObject({ ...before, name, avatar, online: false })
+    expect(me()).toMatchObject({ ...before, name, avatar, online: false, shift: 'break' })
     expect(publicCard(id).status).toBe('offline')
 
     booster('POST', selfPath, { gender, rank, bio, games, online: true })
