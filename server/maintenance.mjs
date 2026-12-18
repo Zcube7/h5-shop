@@ -284,7 +284,8 @@ export function restore(root, id) {
 async function main([command, id, ...extra]) {
   const root = dataDir()
   const apply = command === 'import-kook' && extra.length === 1 && extra[0] === '--apply'
-  if (extra.length && !apply) throw new Error('命令参数过多')
+  const isLegacy = command === 'import-legacy'
+  if (extra.length && !apply && !isLegacy) throw new Error('命令参数过多')
   if (command === 'backup' && !id) console.log('备份完成', backup(root))
   else if (command === 'verify') console.log('校验通过', id || '当前数据库', '上传文件数', verify(root, id))
   else if (command === 'restore' && id) {
@@ -321,13 +322,50 @@ async function main([command, id, ...extra]) {
         console.log(`\n导入完成：新增员工 ${result.staff}，新增顾客 ${result.customers}，更新顾客 ${result.updated}。导入前备份 ${backupId}`)
       } finally { db.close() }
     }, true)
+  } else if (command === 'import-legacy' && id) {
+    let legacyApply = false
+    let mapPath = ''
+    for (let i = 0; i < extra.length; i++) {
+      if (extra[i] === '--apply') legacyApply = true
+      else if (extra[i] === '--map' && extra[i + 1]) mapPath = extra[++i]
+      else throw new Error('未知参数：' + extra[i])
+    }
+    const aliasMap = mapPath ? JSON.parse(readFileSync(resolve(mapPath), 'utf8')) : {}
+    const { applyLegacyImport, formatLegacyPlan, parseLegacyRows, planLegacyImport } = await import('./legacy-import.mjs')
+    const targetFile = resolve(id)
+    let rawRows
+    if (/\.json$/i.test(targetFile)) {
+      rawRows = JSON.parse(readFileSync(targetFile, 'utf8'))
+    } else if (/\.(?:tsv|txt)$/i.test(targetFile)) {
+      rawRows = readFileSync(targetFile, 'utf8').split(/\r?\n/).filter(Boolean).map((line) => line.split('|'))
+    } else {
+      const { readSheet } = await import('./xlsx.mjs')
+      rawRows = readSheet(targetFile)
+    }
+    const rows = parseLegacyRows(rawRows)
+    withMaintenance(root, dir => {
+      regular(join(dir, database))
+      upgradeSnapshot(dir)
+      const db = openDatabase(dir)
+      try {
+        const plan = planLegacyImport(db, rows, { aliasMap })
+        console.log(formatLegacyPlan(plan))
+        if (!legacyApply) {
+          console.log('\n仅预览，未写入。确认无误后加 --apply 执行导入。')
+          return
+        }
+        const backupId = snapshot(dir, 'manual')
+        const result = applyLegacyImport(db, plan)
+        console.log(`\n导入完成：匹配更新 ${result.matched} 人，自动补建 ${result.created} 人，生成提现锁定单 ${result.lockedCreated} 笔。导入前备份 ${backupId}`)
+      } finally { db.close() }
+    }, true)
   } else if (command === 'access' && !id) {
     // 线上访问口令。服务运行时也可以生成，重启线上服务后生效。
     if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error('数据目录不存在：' + root)
     const { rotateAccess } = await import('./access.mjs')
     console.log('新的访问口令（只显示这一次，请转交给需要使用后台的员工）：' + rotateAccess(root))
     console.log('重启线上服务后生效。旧口令和所有设备已有的通行凭证同时失效，需要重新输入。')
-  } else throw new Error('用法：node server/maintenance.mjs backup | verify [id] | restore <id> | recover <username> | import-kook <xlsx> [--apply] | access')
+  } else throw new Error('用法：node server/maintenance.mjs backup | verify [id] | restore <id> | recover <username> | import-kook <xlsx> [--apply] | import-legacy <xlsx|tsv|json> [--map <json>] [--apply] | access')
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

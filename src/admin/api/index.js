@@ -55,6 +55,20 @@ export const boosterApi = {
   /** images：data URL 数组 */
   report: (orderId, text, images, version) => post('/booster/report', { orderId, text, images, version }),
   giveUp: (orderId, reason, version) => post('/booster/give-up', { orderId, reason, version }),
+  withdrawals: () => get('/booster/withdrawals'),
+  applyWithdrawal: (amount, payeeInfo) => post('/booster/withdrawals/apply', { amount, payeeInfo }),
+}
+
+export const withdrawalsApi = {
+  pendingCount: () => get('/withdrawals/pending-count', undefined, { silent: true }),
+  overview: (role = '') => get('/withdrawals/overview', role ? { role } : undefined),
+  list: (q) => get('/withdrawals/list', q),
+  balances: (q) => get('/withdrawals/balances', q),
+  exportCsv: (q) => get('/withdrawals/export', q),
+  pay: (id, note = '') => post('/withdrawals/pay', { id, note }),
+  reject: (id, reason) => post('/withdrawals/reject', { id, reason }),
+  record: ({ staffId, amount, payeeInfo = '', note = '' }) => post('/withdrawals/record', { staffId, amount, payeeInfo, note }),
+  void: (id, reason) => post('/withdrawals/void', { id, reason }),
 }
 
 export const staffApi = {

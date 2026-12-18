@@ -22,6 +22,8 @@ export function staffFromRow(r) {
     role: r.role,
     status: r.status,
     employeeNo: r.employee_no ?? '',
+    phone: r.phone ?? '',
+    ...(r.legacy_id != null && { legacyId: r.legacy_id }),
     internalNote: r.internal_note,
     contact: r.contact,
     ...(r.kook_id != null && { kookId: r.kook_id }),
@@ -39,19 +41,21 @@ export function staffFromRow(r) {
 /** 保存一名员工。转岗顺序：离开打手时先删现役档案（专区级联清除）再改角色；成为打手时先改角色再写档案。 */
 export function writeStaff(sql, row) {
   const {
-    id, username, name, role, status, employeeNo, contact, kookId, internalNote, mustChangePassword, createdAt, lastLoginAt,
+    id, username, name, role, status, employeeNo, phone, legacyId, contact, kookId, internalNote, mustChangePassword, createdAt, lastLoginAt,
     passwordHash, salt, games = [], online, maxActive, profile, ...extra
   } = row
   const booster = role === 'booster'
   if (!booster) sql.prepare('DELETE FROM booster_profiles WHERE staff_id = ?').run(id)
-  sql.prepare(`INSERT INTO staff(id, username, name, role, status, employee_no, contact, kook_id, internal_note, password_hash,
-      must_change_password, created_at, last_login_at, booster_archive, extra) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  sql.prepare(`INSERT INTO staff(id, username, name, role, status, employee_no, phone, legacy_id, contact, kook_id, internal_note, password_hash,
+      must_change_password, created_at, last_login_at, booster_archive, extra) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET username = excluded.username, name = excluded.name, role = excluded.role,
-      status = excluded.status, employee_no = excluded.employee_no, contact = excluded.contact, kook_id = excluded.kook_id,
+      status = excluded.status, employee_no = excluded.employee_no, phone = excluded.phone, legacy_id = excluded.legacy_id,
+      contact = excluded.contact, kook_id = excluded.kook_id,
       internal_note = excluded.internal_note, password_hash = excluded.password_hash,
       must_change_password = excluded.must_change_password, created_at = excluded.created_at,
       last_login_at = excluded.last_login_at, booster_archive = excluded.booster_archive, extra = excluded.extra`)
     .run(id, username, name ?? '', role, status ?? 'active', blank(employeeNo) ? null : String(employeeNo).trim().toUpperCase(),
+      String(phone ?? '').trim(), blank(legacyId) ? null : String(legacyId).trim(),
       contact ?? '', blank(kookId) ? null : String(kookId), internalNote ?? '', passwordHash ?? null,
       mustChangePassword ? 1 : 0, createdAt ?? 0, lastLoginAt ?? null,
       !booster && profile ? json(profile) : null, json(extra))
@@ -140,5 +144,73 @@ export function writeCustomers(sql, list) {
   for (const c of list) {
     put.run(c.id, c.kookName, c.kookTag ?? '', c.vipFloor ?? 0, c.userId || null, c.kookId || null, c.note ?? '', c.source ?? '',
       c.createdAt ?? 0, c.updatedAt ?? c.createdAt ?? 0)
+  }
+}
+
+export function ledgerInitFromRow(r) {
+  return {
+    staffId: r.staff_id,
+    legacyIncome: r.legacy_income,
+    legacyWithdrawn: r.legacy_withdrawn,
+    importedAt: r.imported_at,
+  }
+}
+
+export function writeLedgerInit(sql, list) {
+  const keep = new Set(list.map(x => x.staffId))
+  for (const { staff_id } of sql.prepare('SELECT staff_id FROM staff_ledger_init').all()) {
+    if (!keep.has(staff_id)) sql.prepare('DELETE FROM staff_ledger_init WHERE staff_id = ?').run(staff_id)
+  }
+  const put = sql.prepare(`INSERT INTO staff_ledger_init(staff_id, legacy_income, legacy_withdrawn, imported_at)
+    VALUES(?,?,?,?) ON CONFLICT(staff_id) DO UPDATE SET legacy_income = excluded.legacy_income,
+      legacy_withdrawn = excluded.legacy_withdrawn, imported_at = excluded.imported_at`)
+  for (const x of list) {
+    put.run(x.staffId, x.legacyIncome ?? 0, x.legacyWithdrawn ?? 0, x.importedAt ?? 0)
+  }
+}
+
+export function withdrawalFromRow(r) {
+  return {
+    id: r.id,
+    staffId: r.staff_id,
+    amount: r.amount,
+    status: r.status,
+    source: r.source,
+    payeeInfo: r.payee_info,
+    createdAt: r.created_at,
+    createdBy: r.created_by,
+    createdByName: r.created_by_name,
+    handledAt: r.handled_at ?? null,
+    handledBy: r.handled_by ?? '',
+    handledByName: r.handled_by_name,
+    handleNote: r.handle_note,
+    voidedAt: r.voided_at ?? null,
+    voidedBy: r.voided_by ?? '',
+    voidedByName: r.voided_by_name,
+    voidReason: r.void_reason,
+  }
+}
+
+export function writeWithdrawals(sql, list) {
+  const keep = new Set(list.map(w => w.id))
+  for (const { id } of sql.prepare('SELECT id FROM withdrawals').all()) {
+    if (!keep.has(id)) sql.prepare('DELETE FROM withdrawals WHERE id = ?').run(id)
+  }
+  const put = sql.prepare(`INSERT INTO withdrawals(id, staff_id, amount, status, source, payee_info, created_at, created_by,
+      created_by_name, handled_at, handled_by, handled_by_name, handle_note, voided_at, voided_by, voided_by_name, void_reason)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET staff_id = excluded.staff_id, amount = excluded.amount, status = excluded.status,
+      source = excluded.source, payee_info = excluded.payee_info, created_at = excluded.created_at,
+      created_by = excluded.created_by, created_by_name = excluded.created_by_name,
+      handled_at = excluded.handled_at, handled_by = excluded.handled_by, handled_by_name = excluded.handled_by_name,
+      handle_note = excluded.handle_note, voided_at = excluded.voided_at, voided_by = excluded.voided_by,
+      voided_by_name = excluded.voided_by_name, void_reason = excluded.void_reason`)
+  for (const w of list) {
+    put.run(
+      w.id, w.staffId, w.amount, w.status, w.source ?? 'booster', w.payeeInfo ?? '',
+      w.createdAt ?? 0, w.createdBy ?? '', w.createdByName ?? '',
+      w.handledAt ?? null, w.handledBy || null, w.handledByName ?? '', w.handleNote ?? '',
+      w.voidedAt ?? null, w.voidedBy || null, w.voidedByName ?? '', w.voidReason ?? '',
+    )
   }
 }

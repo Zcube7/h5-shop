@@ -17,11 +17,15 @@ import { shopRoutes } from './shop.js'
 import { checkAdmin, PUBLIC_ADMIN_ROUTES, STAFF_ROUTE_ROLES, staffRoutes } from './staff.js'
 import { clone, fail, makeRandStr } from './util.js'
 import { WORK_ROUTE_ROLES, workRoutes } from './work.js'
+import { WITHDRAWAL_ROUTE_ROLES, withdrawalRoutes } from './withdrawals.js'
 
 export { PAY_TIMEOUT_MS, TRANSITIONS } from './orders.js'
 
 // 后台接口哪些角色能用；没写的默认只有管理员能用
-const ROUTE_ROLES = { ...ADMIN_ROUTE_ROLES, ...STAFF_ROUTE_ROLES, ...WORK_ROUTE_ROLES, ...PARTNER_ROUTE_ROLES, ...HALL_ROUTE_ROLES, ...ASSISTED_ROUTE_ROLES }
+const ROUTE_ROLES = {
+  ...ADMIN_ROUTE_ROLES, ...STAFF_ROUTE_ROLES, ...WORK_ROUTE_ROLES,
+  ...PARTNER_ROUTE_ROLES, ...HALL_ROUTE_ROLES, ...ASSISTED_ROUTE_ROLES, ...WITHDRAWAL_ROUTE_ROLES,
+}
 export const rolesOf = (key) => ROUTE_ROLES[key] || ['admin']
 
 /**
@@ -45,6 +49,7 @@ export function createMockServer({ storage = defaultStorage(), now = () => Date.
   const routes = {
     ...shopRoutes(ctx, svc), ...adminRoutes(ctx, svc), ...staffRoutes(ctx, svc), ...workRoutes(ctx, svc),
     ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx), ...customerRoutes(ctx), ...assistedRoutes(ctx, svc),
+    ...withdrawalRoutes(ctx),
   }
 
   return {

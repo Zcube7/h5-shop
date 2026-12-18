@@ -40,7 +40,7 @@ describe('v4 → v5', () => {
       const { sql } = server.db
       expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(5)
       expect(sql.prepare('PRAGMA user_version').get().user_version).toBe(SCHEMA_VERSION)
-      expect(sql.prepare('SELECT * FROM staff ORDER BY id').all()).toEqual(staffBefore)
+      expect(sql.prepare('SELECT * FROM staff ORDER BY id').all()).toEqual(staffBefore.map((s) => ({ ...s, phone: '', legacy_id: null })))
       expect(sql.prepare('SELECT id, vip_floor FROM users ORDER BY id').all()).toEqual([{ id: '20001', vip_floor: 0 }, { id: '20002', vip_floor: 0 }])
       expect(sql.prepare('SELECT count(*) AS n FROM customer_roster').get().n).toBe(0)
       expect(server.db.load('users').every((u) => u.vipFloor === 0)).toBe(true)

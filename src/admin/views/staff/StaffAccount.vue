@@ -18,7 +18,8 @@ const loading = ref(false)
 const modes = ref([])
 const formRef = ref(null)
 const form = reactive({
-  username: row.username || '', name: row.name || '', role: row.role, contact: row.contact || '',
+  username: row.username || '', name: row.name || '', role: row.role,
+  phone: row.phone || '', contact: row.contact || '',
   games: [...(row.games || [])], maxActive: row.maxActive ?? 3, password: '', repeat: '',
 })
 const title = computed(() => {
@@ -28,6 +29,7 @@ const title = computed(() => {
 const rules = {
   username: [{ required: true, pattern: /^[a-z0-9_]{3,20}$/, message: '请输入 3～20 位小写字母、数字或下划线', trigger: 'blur' }],
   name: [{ required: true, whitespace: true, message: '请填写姓名或昵称', trigger: 'blur' }],
+  phone: [{ pattern: /^(?:1[3-9]\d{9})?$/, message: '请填写 11 位大陆手机号，或留空', trigger: 'blur' }],
   games: [{ required: true, type: 'array', min: 1, message: '请至少选择一个擅长专区', trigger: 'change' }],
   maxActive: [{ required: true, type: 'integer', min: 1, max: 20, message: '请输入 1～20 的整数', trigger: 'blur' }],
   password: [{ required: true, pattern: /^\S{8,64}$/u, message: '请输入 8～64 位不含空格的临时密码', trigger: 'blur' }],
@@ -60,9 +62,9 @@ async function save() {
     if (props.passwordOnly) {
       await staffApi.setPassword(row.id, form.password)
     } else {
-      const { username, name, role, contact, games, maxActive, password } = form
+      const { username, name, role, phone, contact, games, maxActive, password } = form
       await staffApi.save({
-        username, name: name.trim(), role, contact: contact.trim(),
+        username, name: name.trim(), role, phone: phone.trim(), contact: contact.trim(),
         ...(creating ? { password } : { id: row.id }),
         ...(role === 'booster' && { games, maxActive }),
       })
@@ -100,8 +102,11 @@ async function save() {
         <el-form-item :label="form.role === 'booster' ? '昵称' : '姓名'" prop="name">
           <el-input v-model="form.name" :maxlength="form.role === 'booster' ? 20 : 8" show-word-limit />
         </el-form-item>
-        <el-form-item label="联系方式">
-          <el-input v-model="form.contact" maxlength="50" placeholder="选填" />
+        <el-form-item label="内部手机号（仅后台可见，买家不可见）" prop="phone">
+          <el-input v-model.trim="form.phone" maxlength="11" placeholder="选填，11 位大陆手机号" />
+        </el-form-item>
+        <el-form-item v-if="form.role !== 'booster'" label="对外联系方式（展示给买家）">
+          <el-input v-model="form.contact" maxlength="50" placeholder="选填，如客服微信号" />
         </el-form-item>
         <template v-if="form.role === 'booster'">
           <el-form-item label="擅长专区" prop="games">

@@ -10,6 +10,7 @@ import { fixedFamilyIds } from './vipFamily.js'
 import { dispatchPartners, dropPartnerLinks } from './partners.js'
 import { clearApplications } from './hall.js'
 import { EMPTY_PERF, staffPerformance, summarizeByUser, vipLevelOf } from './stats.js'
+import { EMPTY_LEDGER, loadStaffLedgers } from './withdrawals.js'
 import { formatPrice, formatTime } from '../utils/format.js'
 import { ALNUM, DAY, fail, inRange, nextId, textLen, toCsv, toInt, trimStr } from './util.js'
 
@@ -43,6 +44,7 @@ export function makeStaff(fields, password, randStr) {
     role: ROLE.BOOSTER,
     status: 'active', // active | disabled
     employeeNo: '', // 工号：可改可清空，只用于展示和检索，关联一律用 id
+    phone: '', // 员工内部手机号：管理员与客服可见，买家不可见
     internalNote: '', // 内部备注：只有管理员能看到和修改
     contact: '', // 客服：买家看到的联系方式
     games: [], // 打手擅长的玩法（末级分类编号）
@@ -71,6 +73,13 @@ export function readEmployeeNo(value) {
   const no = trimStr(value).toUpperCase()
   if (no && !/^[A-Z0-9-]{1,16}$/.test(no)) fail(ERR.BAD_REQUEST, '工号用 1 ~ 16 位字母、数字或短横线')
   return no
+}
+
+/** 员工内部手机号：留空或 11 位大陆手机号，不暴露给买家端。 */
+export function readStaffPhone(value) {
+  const phone = trimStr(value)
+  if (phone && !/^1[3-9]\d{9}$/.test(phone)) fail(ERR.BAD_REQUEST, '请填写有效的 11 位手机号，或留空')
+  return phone
 }
 
 // 始终用同一个员工编号关联选人、预约、派单和会员小窝。
@@ -180,7 +189,7 @@ export function staffRoutes(ctx, svc) {
       // 有空位：在职、能登录接单、手上单数小于上限。
       if (d.vacancy === '1' && !(booster && st.status === 'active' && (!ctx.real || st.passwordHash) && active < st.maxActive)) return false
       if (kw) {
-        const fields = isAdmin ? [st.id, st.name, st.username, st.employeeNo, st.kookId] : [st.name]
+        const fields = isAdmin ? [st.id, st.name, st.username, st.employeeNo, st.phone, st.kookId] : [st.name, st.phone]
         if (!fields.some((v) => String(v || '').toLowerCase().includes(kw))
             && !(isAdmin && st.kookId && matchKookProfile(profiles?.get(st.kookId), kw))) return false
       }
@@ -303,17 +312,20 @@ export function staffRoutes(ctx, svc) {
       return perksOf(user)
     },
 
-    // 客服只能读取已启用打手的展示资料和接单信息。
+    // 客服只能读取已启用打手的展示资料、内部手机号、余额和接单信息。
     'GET /admin/staff/list': (d, meta) => {
       const games = new Map(gameCategories(ctx).map((c) => [c.id, c.name]))
       const { rows, perf, partners, isAdmin, profiles } = staffRows(d, meta.me)
+      const ledgers = loadStaffLedgers(ctx)
       return rows.map((st) => {
         const p = perf.get(st.id) || EMPTY_PERF
         const gameNames = st.games.map((id) => games.get(id)).filter(Boolean)
         const partner = partners.get(st.id) || null
+        const ledger = ledgers.get(st.id) || EMPTY_LEDGER
+        const phone = st.phone || ''
         if (!isAdmin) {
           return {
-            ...boosterInfo(st, profiles), role: st.role, status: st.status, gameNames, partner,
+            ...boosterInfo(st, profiles), role: st.role, status: st.status, phone, ledger, gameNames, partner,
             ...(ctx.real ? { hasLogin: !!st.passwordHash } : {}),
             maxActive: st.maxActive, active: p.active, done30: p.done,
           }
@@ -321,7 +333,7 @@ export function staffRoutes(ctx, svc) {
         const profile = st.role === ROLE.BOOSTER ? { ...boosterProfile(st, profiles), partner } : staffAvatars(st, profiles)
         const kookProfile = st.kookId && profiles?.get(st.kookId)
         return {
-          ...staffPublic(st), ...profile, hasLogin: !!st.passwordHash, internalNote: st.internalNote || '',
+          ...staffPublic(st), ...profile, phone, ledger, hasLogin: !!st.passwordHash, internalNote: st.internalNote || '',
           ...(kookProfile && { kookProfile }), gameNames, active: p.active, perf30: { ...p },
         }
       })
@@ -363,11 +375,17 @@ export function staffRoutes(ctx, svc) {
     // 客服与管理员共用此入口。与能设置账号、角色、密码的员工接口分开授权。
     'POST /admin/staff/booster': (d, { me }) => {
       const list = ctx.load('staff')
-      const existing = d.id == null ? null : findStaff(list, d.id)
+      const existing = d?.id == null ? null : findStaff(list, d.id)
       if (existing && (existing.role !== ROLE.BOOSTER || (me.role === ROLE.CS && existing.status !== 'active'))) {
         fail(ERR.FORBIDDEN, '无权编辑这份打手资料')
       }
-      const fields = boosterFields(d, existing)
+      const hasPhone = d != null && typeof d === 'object' && Object.hasOwn(d, 'phone')
+      const { phone, ...rest } = hasPhone ? d : { phone: undefined, ...(d || {}) }
+      const validPhone = hasPhone ? readStaffPhone(phone) : undefined
+      if (validPhone && list.some((s) => s.id !== existing?.id && s.phone === validPhone)) {
+        fail(ERR.STATE, '这个手机号已经绑定其他员工了')
+      }
+      const fields = boosterFields(rest, existing)
       let st = existing
       if (!st) {
         const id = nextId(list, 's')
@@ -377,6 +395,7 @@ export function staffRoutes(ctx, svc) {
         list.push(st)
       }
       Object.assign(st, fields)
+      if (hasPhone) st.phone = validPhone
       ctx.save('staff', list)
       return boosterInfo(st, ctx.kookProfiles?.())
     },
@@ -395,6 +414,9 @@ export function staffRoutes(ctx, svc) {
       if (!ALL.includes(role)) fail(ERR.BAD_REQUEST, '请选择角色')
       const contact = trimStr(d.contact)
       if (textLen(contact) > 50) fail(ERR.BAD_REQUEST, '联系方式最多 50 个字')
+      const hasPhone = d.phone !== undefined
+      const phone = hasPhone ? readStaffPhone(d.phone) : existing?.phone || ''
+      if (phone && list.some((s) => s.id !== d.id && s.phone === phone)) fail(ERR.STATE, '这个手机号已经绑定其他员工了')
       const maxActive = d.maxActive === undefined || d.maxActive === '' ? 3 : toInt(d.maxActive)
       if (!inRange(maxActive, 1, 20)) fail(ERR.BAD_REQUEST, '同时接单上限需在 1 ~ 20 之间')
       const games = role === 'booster' ? readGames(d.games, ctx) : []
@@ -410,9 +432,9 @@ export function staffRoutes(ctx, svc) {
           dropSessions(ctx, st.id)
         }
         if (role !== st.role) setShift(st, 'break')
-        Object.assign(st, { username, name, role, contact, games, maxActive })
+        Object.assign(st, { username, name, role, contact, phone, games, maxActive })
       } else {
-        st = makeStaff({ id: nextId(list, 's'), username, name, role, contact, games, maxActive, createdAt: now() }, ctx.real ? null : readPassword(d.password), ctx.randStr)
+        st = makeStaff({ id: nextId(list, 's'), username, name, role, contact, phone, games, maxActive, createdAt: now() }, ctx.real ? null : readPassword(d.password), ctx.randStr)
         if (ctx.real) {
           st.passwordHash = ctx.hashPassword(d.password)
           st.mustChangePassword = true

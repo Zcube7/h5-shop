@@ -164,6 +164,9 @@ async function saveNote() {
 function relatedOrders(row) {
   router.push({ path: '/orders', query: row.role === 'booster' ? { boosterId: row.id } : { csId: row.id } })
 }
+function relatedWithdrawals(row) {
+  router.push({ path: '/withdrawals', query: { tab: 'balances', keyword: row.phone || row.employeeNo || row.name } })
+}
 
 async function exportCsv(withNote) {
   exporting.value = true
@@ -186,9 +189,15 @@ function primaryOf(row) {
   return null
 }
 function moreOf(row) {
-  if (!isAdmin.value) return [{ key: 'orders', text: '查看相关订单', run: () => relatedOrders(row) }]
+  if (!isAdmin.value) {
+    return [
+      { key: 'withdrawals', text: '余额与提现', run: () => relatedWithdrawals(row) },
+      { key: 'orders', text: '查看相关订单', run: () => relatedOrders(row) },
+    ]
+  }
   const items = [
     { key: 'note', text: '工号与备注', run: () => editNote(row) },
+    { key: 'withdrawals', text: '余额与提现', run: () => relatedWithdrawals(row) },
     { key: 'orders', text: '查看相关订单', run: () => relatedOrders(row) },
   ]
   if (REAL_BACKEND && row.role === 'booster') items.push({ key: 'account', text: '编辑账号', run: () => { account.value = { record: row } } })
@@ -238,8 +247,8 @@ async function toggle(r) {
         <el-radio-button value="cs">客服</el-radio-button>
         <el-radio-button value="booster">打手</el-radio-button>
       </el-radio-group>
-      <el-input v-model="f.keyword" clearable :placeholder="isAdmin ? (REAL_BACKEND ? '姓名、工号、KOOK ID、现名、曾用名或用户名#编号' : '搜索姓名、账号或工号') : '搜索昵称'"
-        :prefix-icon="Search" :style="{ width: isAdmin && REAL_BACKEND ? '355px' : '200px' }" />
+      <el-input v-model="f.keyword" clearable :placeholder="isAdmin ? (REAL_BACKEND ? '姓名、工号、手机号、KOOK ID、现名或曾用名' : '搜索姓名、账号、工号或手机号') : '搜索昵称或手机号'"
+        :prefix-icon="Search" :style="{ width: isAdmin && REAL_BACKEND ? '360px' : '215px' }" />
       <span class="spacer" />
       <el-dropdown v-if="isAdmin" trigger="click" @command="(cmd) => exportCsv(cmd === 'note')">
         <el-button :icon="Download" :loading="exporting">导出 CSV<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
@@ -304,6 +313,7 @@ async function toggle(r) {
               </el-tooltip>
               </div>
               <div v-if="row.employeeNo" class="small mono employee-no">工号 {{ row.employeeNo }}</div>
+              <div v-if="row.phone" class="small mono meta">手机 {{ row.phone }}</div>
               <div v-if="row.role === 'booster' && row.gender" class="small meta">{{ row.gender === 'male' ? '男神' : '女神' }}</div>
               <div v-if="isAdmin" class="muted small mono">{{ row.username }}</div>
               <template v-if="REAL_BACKEND && isAdmin">
@@ -344,16 +354,29 @@ async function toggle(r) {
           <span v-else class="muted">{{ row.contact || '—' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="近 30 天" :min-width="isAdmin ? 200 : 110">
+      <el-table-column label="近 30 天 / 余额" :min-width="isAdmin ? 205 : 150">
         <template #default="{ row }">
-          <template v-if="!isAdmin">完成 {{ row.done30 }} 单</template>
+          <template v-if="!isAdmin">
+            完成 {{ row.done30 }} 单
+            <div v-if="row.ledger && (row.ledger.balance || row.ledger.lockedAmount)" class="small meta">
+              可提 <b class="money">{{ yuan(row.ledger.balance) }}</b>
+              <span v-if="row.ledger.lockedAmount" class="hint"> · 待打款 {{ yuan(row.ledger.lockedAmount) }}</span>
+            </div>
+          </template>
           <template v-else-if="row.role === 'booster'">
             完成 <b>{{ row.perf30.done }}</b> 单 · 收入 <b class="money">{{ yuan(row.perf30.income) }}</b>
+            <div v-if="row.ledger && (row.ledger.balance || row.ledger.lockedAmount || row.ledger.totalIncome)" class="small meta">
+              可提 <b :class="row.ledger.balance < 0 ? 'bad-text' : 'money'">{{ yuan(row.ledger.balance) }}</b>
+              <span v-if="row.ledger.lockedAmount" class="hint"> · 待打款 {{ yuan(row.ledger.lockedAmount) }}</span>
+            </div>
             <div class="muted small">拒单 {{ row.perf30.declines }} · 退单 {{ row.perf30.giveups }} · 平均用时 {{ row.perf30.avgMinutes ? `${row.perf30.avgMinutes} 分钟` : '—' }}</div>
           </template>
           <template v-else-if="row.role === 'cs' || row.role === 'admin'">
             派单 <b>{{ row.perf30.dispatches }}</b> 次
             <template v-if="row.role === 'admin'"> · 审核通过 <b>{{ row.perf30.confirms }}</b> 单</template>
+            <div v-if="row.ledger && (row.ledger.balance || row.ledger.lockedAmount)" class="small meta">
+              可提 <b class="money">{{ yuan(row.ledger.balance) }}</b>
+            </div>
           </template>
           <span v-else class="muted">—</span>
         </template>

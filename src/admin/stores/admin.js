@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { REAL_BACKEND } from '@/config'
-import { authApi, ordersApi, settingsApi } from '../api'
+import { authApi, ordersApi, settingsApi, withdrawalsApi } from '../api'
 import { useAuthStore } from './auth'
 
 // 后台全局状态：店名（顶栏）、待办数（菜单红点）、订单 / 用户抽屉、数据版本号
@@ -9,6 +9,7 @@ export const useAdminStore = defineStore('admin', {
     shopName: '',
     lowStock: 5, // 库存告急阈值（设置里改）
     todo: { dispatching: 0, awaitingStart: 0, confirming: 0, delivering: 0, refunding: 0 },
+    pendingWithdrawals: 0,
     // 抽屉挂在布局里只放一份，任何页面都能打开；两个可以叠着开（用户详情里点订单）
     orderId: '',
     userId: '',
@@ -22,6 +23,7 @@ export const useAdminStore = defineStore('admin', {
       return this.todo.dispatching + this.todo.awaitingStart + (this.canReviewReports ? this.todo.confirming : 0)
     },
     ordersCount: (s) => (REAL_BACKEND ? 0 : s.todo.delivering) + s.todo.refunding,
+    withdrawalsCount: (s) => s.pendingWithdrawals,
   },
   actions: {
     async refreshShop() {
@@ -36,8 +38,12 @@ export const useAdminStore = defineStore('admin', {
     },
     async refreshTodo() {
       if (useAuthStore().role === 'booster') return // 打手看不到全店订单
-      const c = await ordersApi.counts().catch(() => null)
+      const [c, w] = await Promise.all([
+        ordersApi.counts().catch(() => null),
+        withdrawalsApi.pendingCount().catch(() => null),
+      ])
       if (c) this.todo = { dispatching: c.dispatching, awaitingStart: c.awaitingStart ?? 0, confirming: c.confirming, delivering: c.delivering, refunding: c.refunding }
+      if (w) this.pendingWithdrawals = w.pending ?? 0
     },
     openOrder(id) {
       this.orderId = id

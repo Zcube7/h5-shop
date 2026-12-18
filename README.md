@@ -146,7 +146,7 @@ npm run start:local
 | `backups/<id>/` | 备份数据库、对应上传文件及校验清单 `manifest.json` |
 | `kook.token` | 可选。KOOK 机器人令牌，只由服务端读取，不进入数据库和备份 |
 
-**数据库结构升级**　当前版本为 v12，在[统一顾客编号和订单渠道归属](docs/changes/2026-12-18-customer-identity.md)基础上新增[已绑定账号的 KOOK 资料和头像](docs/changes/2026-12-18-kook-profile-sync.md)。服务启动或离线找回管理员时，若发现数据库低于当前版本，会先生成并校验一份 `upgrade-` 开头的备份，再自动升级。备份失败就停止启动，原库不动。如需退回旧版程序，请用旧版程序恢复这份升级前备份。表结构、查询视图和常用查询见 [docs/data-model.md](docs/data-model.md)。
+**数据库结构升级**　当前版本为 v13，在[已绑定账号的 KOOK 资料和头像](docs/changes/2026-12-18-kook-profile-sync.md)基础上新增员工内部手机号、旧系统编号映射、期初账本与打手线下提现结算台账。服务启动或离线找回管理员时，若发现数据库低于当前版本，会先生成并校验一份 `upgrade-` 开头的备份，再自动升级。备份失败就停止启动，原库不动。如需退回旧版程序，请用旧版程序恢复这份升级前备份。表结构、查询视图和常用查询见 [docs/data-model.md](docs/data-model.md)。
 
 服务启动时检查当天的备份，运行期间按北京时间每天零点自动备份。自动备份保留近 30 个自然日，手动备份和恢复前的安全备份单独保存。建议将已校验的完整备份目录另存一份。数据目录和备份含业务资料，不要放入 Git 仓库或静态网站。
 
@@ -158,6 +158,7 @@ npm run start:local
 | `npm run db:restore -- <id>` | **先停服**。用指定备份替换当前业务数据，所有登录会话失效 |
 | `npm run admin:recover -- <username>` | **先停服**。为一个已启用的管理员生成并显示临时密码，原有登录失效，下次登录必须改密 |
 | `npm run kook:import -- <名单.xlsx>` | **先停服**。预览 KOOK 成员名单的导入结果；加 `--apply` 才写入，写入前自动备份。规则见 [docs/data-model.md](docs/data-model.md) |
+| `npm run legacy:import -- <旧表.xlsx>` | **先停服**。预览旧系统陪玩与账务数据的分级匹配和补建计划；可选 `--map <映射.json>`，加 `--apply` 自动备份并单事务写入 |
 | `npm run access:rotate` | 生成线上访问口令（只显示一次），重启线上服务后生效；旧口令和所有设备的通行凭证一起失效 |
 
 把 `<id>` 替换为备份目录名，把 `<username>` 替换为管理员登录账号，不保留尖括号。恢复前先校验目标备份并确认时间点。恢复会回退该时间点之后的修改，程序会尝试保留恢复前的数据。完成后执行 `npm run db:verify`，再执行 `npm run serve:local` 并重新登录。

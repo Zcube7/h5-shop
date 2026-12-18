@@ -27,6 +27,7 @@ const busy = computed(() => saving.value || uploading.value || loading.value)
 
 const form = reactive({
   name: current.name || '',
+  phone: current.phone || '',
   gender: current.gender || '',
   rank: current.rank || '',
   bio: current.bio || '',
@@ -36,6 +37,7 @@ const form = reactive({
 })
 const rules = {
   name: [{ required: true, whitespace: true, message: '请填写打手昵称', trigger: 'blur' }],
+  phone: [{ pattern: /^(?:1[3-9]\d{9})?$/, message: '请填写 11 位大陆手机号，或留空', trigger: 'blur' }],
   games: [{ type: 'array', required: true, min: 1, message: '请至少选择一个擅长专区', trigger: 'change' }],
 }
 
@@ -76,11 +78,16 @@ async function save() {
   if (!valid || busy.value) return
   saving.value = true
   try {
-    const data = { ...form, name: form.name.trim() }
+    const { phone, ...base } = form
+    const data = { ...base, name: form.name.trim() }
+    if (!props.selfEdit) {
+      const cleanPhone = phone.trim()
+      if (current.id ? cleanPhone !== (current.phone || '') : cleanPhone !== '') data.phone = cleanPhone
+    }
     if (current.id) {
       // 仅提交改动的字段，保留其他人员同时更新的资料和接单状态。
       for (const key of Object.keys(data)) {
-        if (data[key] === current[key]) delete data[key]
+        if (key !== 'phone' && data[key] === current[key]) delete data[key]
       }
       if (JSON.stringify(data.games) === JSON.stringify(current.games)) delete data.games
       if (!props.selfEdit) data.id = current.id
@@ -133,13 +140,18 @@ async function save() {
           </el-select>
         </el-form-item>
       </div>
-      <el-form-item label="性别">
-        <el-radio-group v-model="form.gender">
-          <el-radio-button value="male">男神</el-radio-button>
-          <el-radio-button value="female">女神</el-radio-button>
-          <el-radio-button value="">不展示</el-radio-button>
-        </el-radio-group>
-      </el-form-item>
+      <div class="pair">
+        <el-form-item label="性别">
+          <el-radio-group v-model="form.gender">
+            <el-radio-button value="male">男神</el-radio-button>
+            <el-radio-button value="female">女神</el-radio-button>
+            <el-radio-button value="">不展示</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="!selfEdit" label="内部手机号（买家不可见）" prop="phone">
+          <el-input v-model.trim="form.phone" maxlength="11" placeholder="选填，11 位手机号" />
+        </el-form-item>
+      </div>
       <el-form-item label="文字介绍">
         <el-input v-model="form.bio" type="textarea" :rows="3" maxlength="200" show-word-limit placeholder="介绍擅长的玩法、陪玩风格或可接单时段" />
       </el-form-item>

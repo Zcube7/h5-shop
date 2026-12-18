@@ -54,6 +54,14 @@ export const actionLabels = {
   'POST /admin/booster/decline': '打手拒单',
   'POST /admin/booster/give-up': '打手退单',
   'POST /admin/booster/report': '打手报单',
+  'POST /admin/booster/withdrawals/apply': '打手申请提现',
+
+  'GET /admin/withdrawals/export': '导出提现与余额记录',
+  'POST /admin/withdrawals/pay': '确认提现已打款',
+  'POST /admin/withdrawals/reject': '退回提现申请',
+  'POST /admin/withdrawals/record': '后台直接登记打款',
+  'POST /admin/withdrawals/void': '冲正撤销打款记录',
+  'legacy.import': '导入旧系统陪玩与账务数据',
 
   'POST /admin/staff/save': '保存员工资料',
   'POST /admin/staff/status': '启用或停用员工',

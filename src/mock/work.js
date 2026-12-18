@@ -6,6 +6,7 @@ import { boosterProfile } from './boosterProfiles.js'
 import { assignedBoosterIds } from './dispatch.js'
 import { dispatchPartners } from './partners.js'
 import { EMPTY_PERF, staffPerformance } from './stats.js'
+import { EMPTY_LEDGER, loadStaffLedgers } from './withdrawals.js'
 import { boosterInfo, gameCategories } from './staff.js'
 import { boosterOrderView, boosterStage, staffOrderView, viewContext } from './views.js'
 import { DAY, dayStart, fail, monthStart } from './util.js'
@@ -154,6 +155,7 @@ export function workRoutes(ctx, svc) {
         },
         today: { done: today.done, income: today.income },
         month: { done: month.done, income: month.income },
+        ledger: loadStaffLedgers(ctx).get(me.id) || EMPTY_LEDGER,
         tabs: Object.fromEntries(Object.entries(tabs).map(([k, list]) => [k, list.map((o) => boosterOrderView(o, c))])),
         serverNow: t,
       }

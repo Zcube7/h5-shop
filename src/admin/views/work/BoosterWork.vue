@@ -9,7 +9,9 @@ import { REAL_BACKEND } from '@/config'
 import { boosterFields } from '../../utils/serviceFields'
 import { formatOrderOption } from '@/utils/format'
 import EmptyState from '../../components/EmptyState.vue'
+import MoneyInput from '../../components/MoneyInput.vue'
 import BoosterEditor from '../staff/BoosterEditor.vue'
+import { WITHDRAWAL_STATUS_TEXT } from '@/constants/withdrawal'
 import { authApi, boosterApi } from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import { copy } from '../../utils/clipboard'
@@ -50,6 +52,7 @@ async function load() {
     data.value = d
     auth.name = d.me.name
     if (tab.value === 'income') loadIncome()
+    if (tab.value === 'withdrawals') loadWithdrawals()
     if (rep.open && !rep.busy && !d.tabs.serving.some((o) => o.id === rep.order.id && o.actions.includes('report'))) {
       rep.open = false
       ElMessage.info('订单状态已变，当前无需报单')
@@ -250,6 +253,50 @@ async function loadIncome(month = inc.month) {
 }
 function onTab(name) {
   if (name === 'income') loadIncome()
+  if (name === 'withdrawals') loadWithdrawals()
+}
+
+// ---------- 余额与提现 ----------
+const wd = reactive({ list: [], loading: false, open: false, amount: null, payeeInfo: '', busy: false })
+const STATUS_PILL = { pending: 'warn', paid: 'good', rejected: '', voided: 'bad' }
+let wdReq = 0
+async function loadWithdrawals() {
+  const r = ++wdReq
+  wd.loading = true
+  try {
+    const res = await boosterApi.withdrawals()
+    if (r !== wdReq) return
+    wd.list = res.list
+    if (data.value) data.value.ledger = res.ledger
+  } catch {
+    /* 已提示 */
+  } finally {
+    if (r === wdReq) wd.loading = false
+  }
+}
+function openWithdraw() {
+  const avail = data.value?.ledger?.availableAmount || 0
+  if (avail <= 0) return
+  Object.assign(wd, { open: true, amount: avail, payeeInfo: '', busy: false })
+}
+async function submitWithdraw() {
+  if (wd.busy) return
+  const avail = data.value?.ledger?.availableAmount || 0
+  if (!wd.amount || wd.amount <= 0) return ElMessage.warning('请填写有效的提现金额')
+  if (wd.amount > avail) return ElMessage.warning('提现金额不能超过当前可提现余额')
+  wd.busy = true
+  try {
+    const res = await boosterApi.applyWithdrawal(wd.amount, wd.payeeInfo.trim())
+    if (data.value) data.value.ledger = res.ledger
+    ElMessage.success('提现申请已提交，等待客服或管理员线下打款')
+    wd.open = false
+    tab.value = 'withdrawals'
+    await loadWithdrawals()
+  } catch {
+    /* 已提示 */
+  } finally {
+    wd.busy = false
+  }
 }
 
 const list = computed(() => data.value?.tabs[tab.value] || [])
@@ -291,6 +338,14 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
             <span class="muted">本月个人收入</span>
             <b class="money num">{{ yuan(data.month.income) }}</b>
           </div>
+          <div v-if="data.ledger" class="me-stat wallet">
+            <span class="muted">可提现余额</span>
+            <b class="num" :class="data.ledger.availableAmount < 0 ? 'bad-text' : 'money'">{{ yuan(data.ledger.availableAmount) }}</b>
+          </div>
+          <div v-if="data.ledger && data.ledger.lockedAmount" class="me-stat">
+            <span class="muted">提现待打款</span>
+            <b class="num warn-text">{{ yuan(data.ledger.lockedAmount) }}</b>
+          </div>
           <div class="me-stat" :class="{ full: data.me.active >= data.me.maxActive }">
             <span class="muted">手上 / 上限</span>
             <b class="num">{{ data.me.active }} / {{ data.me.maxActive }}</b>
@@ -298,6 +353,7 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
         </div>
         <span class="spacer" />
         <div class="me-actions">
+          <el-button v-if="data.ledger" type="success" plain :disabled="data.ledger.availableAmount <= 0" @click="openWithdraw">申请提现</el-button>
           <el-button type="primary" @click="$router.push('/b/hall')">抢单大厅</el-button>
           <el-button :icon="Refresh" :loading="loading" circle title="刷新" @click="load" />
         </div>
@@ -313,10 +369,11 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
             </template>
           </el-tab-pane>
           <el-tab-pane label="收入明细" name="income" />
+          <el-tab-pane label="余额与提现" name="withdrawals" />
         </el-tabs>
 
         <!-- 订单卡片 -->
-        <template v-if="tab !== 'income'">
+        <template v-if="tab !== 'income' && tab !== 'withdrawals'">
           <EmptyState v-if="!list.length" :text="tab === 'assigned' ? '暂时没有新派给你的单' : '没有订单'" />
           <div class="cards">
             <div v-for="o in list" :key="o.id" class="card" :class="['st-' + o.status, { paused: o.paused }]">
@@ -375,7 +432,7 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
         </template>
 
         <!-- 收入明细 -->
-        <template v-else>
+        <template v-else-if="tab === 'income'">
           <div v-loading="inc.loading" class="income">
             <div v-if="inc.data" class="inc-head">
               <el-select v-model="inc.month" style="width: 140px" @change="loadIncome">
@@ -411,10 +468,72 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
             </el-table>
           </div>
         </template>
+
+        <!-- 余额与提现记录 -->
+        <template v-else>
+          <div v-loading="wd.loading" class="income">
+            <div v-if="data.ledger" class="inc-head">
+              <span>累计收入 <b>{{ yuan(data.ledger.totalIncome) }}</b></span>
+              <span>累计已提现 <b>{{ yuan(data.ledger.withdrawnAmount) }}</b></span>
+              <span v-if="data.ledger.lockedAmount">待打款 <b class="warn-text">{{ yuan(data.ledger.lockedAmount) }}</b></span>
+              <span>当前可提现 <b class="money price">{{ yuan(data.ledger.availableAmount) }}</b></span>
+              <span v-if="data.ledger.refundingIncome" class="warn-text small">（另有 {{ yuan(data.ledger.refundingIncome) }} 售后审核中暂冻结）</span>
+              <span class="spacer" />
+              <el-button type="primary" size="small" :disabled="data.ledger.availableAmount <= 0" @click="openWithdraw">申请提现</el-button>
+            </div>
+            <el-table :data="wd.list" size="small" empty-text="还没有提现记录">
+              <el-table-column label="提现单号" width="165">
+                <template #default="{ row }"><span class="mono">{{ row.id }}</span></template>
+              </el-table-column>
+              <el-table-column label="申请时间" width="155">
+                <template #default="{ row }">{{ dateTime(row.createdAt) }}</template>
+              </el-table-column>
+              <el-table-column label="提现金额" width="120" align="right">
+                <template #default="{ row }"><b class="money">{{ yuan(row.amount) }}</b></template>
+              </el-table-column>
+              <el-table-column label="收款说明" min-width="160">
+                <template #default="{ row }">{{ row.payeeInfo || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="状态" width="110">
+                <template #default="{ row }">
+                  <span class="pill" :class="STATUS_PILL[row.status]">{{ WITHDRAWAL_STATUS_TEXT[row.status] || row.status }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="处理说明" min-width="190">
+                <template #default="{ row }">
+                  <span v-if="row.status === 'voided'" class="bad-text small">已冲正：{{ row.voidReason }}</span>
+                  <span v-else-if="row.handledAt" class="muted small">{{ dateTime(row.handledAt) }}{{ row.handleNote ? ` · ${row.handleNote}` : '' }}</span>
+                  <span v-else class="muted small">等待客服或管理员线下转账</span>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+        </template>
       </div>
     </template>
 
     <BoosterEditor v-if="editing" self-edit :record="editing" @close="editing = null" @saved="profileSaved" />
+
+    <!-- 申请提现 -->
+    <el-dialog v-model="wd.open" title="申请提现" width="min(440px, 94vw)" append-to-body :close-on-click-modal="false">
+      <el-form v-if="data?.ledger" label-position="top" :disabled="wd.busy" @submit.prevent="submitWithdraw">
+        <div class="rep-tip">
+          当前可提现余额：<b class="money">{{ yuan(data.ledger.availableAmount) }}</b>
+          <el-button link type="primary" size="small" @click="wd.amount = data.ledger.availableAmount">全部提现</el-button>
+          <div class="muted small">提交后对应金额将锁定为「待打款」，客服或管理员在线下转账后标记为「已打款」。</div>
+        </div>
+        <el-form-item label="提现金额">
+          <MoneyInput v-model="wd.amount" placeholder="0.00" />
+        </el-form-item>
+        <el-form-item label="收款方式与账号说明（选填）">
+          <el-input v-model="wd.payeeInfo" maxlength="100" placeholder="如：微信 / 支付宝收款账号，方便财务核对" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="wd.busy" @click="wd.open = false">取消</el-button>
+        <el-button type="primary" :loading="wd.busy" @click="submitWithdraw">提交提现申请</el-button>
+      </template>
+    </el-dialog>
 
     <!-- 报单 -->
     <el-dialog v-model="rep.open" title="报单" width="min(620px, 96vw)" append-to-body :close-on-click-modal="false">
@@ -537,6 +656,11 @@ const stageText = (o) => waitingForPartner(o) ? '等待队友接单' : STAGE_TEX
 .me-stat.income b {
   color: var(--brand-ink);
 }
+.me-stat.wallet {
+  background: var(--good-tint, #ecfdf5);
+}
+.warn-text { color: var(--warn); }
+.bad-text { color: var(--bad); }
 .me-stat.full b {
   color: var(--bad);
 }

@@ -18,6 +18,7 @@
     "db:restore": "node server/maintenance.mjs restore",
     "admin:recover": "node server/maintenance.mjs recover",
     "kook:import": "node server/maintenance.mjs import-kook",
+    "legacy:import": "node server/maintenance.mjs import-legacy",
     "build": "vite build",
     "preview": "vite preview --port 4195",
     "test": "vitest run",

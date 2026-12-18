@@ -20,6 +20,7 @@ const routes = [
       { path: 'b/hall/:orderId?', name: 'booster-hall', component: () => import('../views/work/GrabHall.vue'), meta: { title: '抢单大厅', menu: '/b/hall' } },
       { path: 'assisted', name: 'assisted', component: () => import('../views/orders/AssistedOrder.vue'), meta: { title: '代客下单', menu: '/assisted', desc: '顾客在 KOOK 上找客服时，替顾客录单，提交后进入派单台' } },
       { path: 'orders', name: 'orders', component: () => import('../views/orders/OrderList.vue'), meta: { title: '订单', menu: '/orders', desc: '按状态查找和处理全部订单' } },
+      { path: 'withdrawals', name: 'withdrawals', component: () => import('../views/staff/Withdrawals.vue'), meta: { title: '提现结算', menu: '/withdrawals', desc: '审核完成自动进余额，线下打款后在此确认或登记核销' } },
       { path: 'staff', name: 'staff', component: () => import('../views/staff/StaffList.vue'), meta: { title: REAL_BACKEND ? '员工与打手' : '打手管理', menu: '/staff', desc: '员工账号、打手资料和接单状态' } },
       { path: 'families', name: 'families', component: () => import('../views/users/FamilyList.vue'), meta: { title: 'VIP 小家庭', menu: '/families' } },
       { path: 'goods', name: 'goods', component: () => import('../views/goods/GoodsList.vue'), meta: { title: '商品', menu: '/goods' } },

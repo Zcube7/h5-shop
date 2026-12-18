@@ -21,8 +21,9 @@ const admin = useAdminStore()
 
 const groups = computed(() => menuGroupsOf(auth.role))
 const initial = computed(() => Array.from(auth.name || '?')[0])
-const badge = (m) => (m.todo === 'work' ? admin.workCount : m.todo === 'orders' ? admin.ordersCount : 0)
+const badge = (m) => (m.todo === 'work' ? admin.workCount : m.todo === 'orders' ? admin.ordersCount : m.todo === 'withdrawals' ? admin.withdrawalsCount : 0)
 function badgeTitle(m) {
+  if (m.todo === 'withdrawals') return `待打款提现 ${admin.withdrawalsCount}`
   const { dispatching, awaitingStart, confirming, delivering, refunding } = admin.todo
   if (m.todo !== 'work') return REAL_BACKEND ? `售后申请 ${refunding}` : `待发货 ${delivering}，售后申请 ${refunding}`
   const work = `待派单 ${dispatching}，待开始 ${awaitingStart}`

@@ -11,6 +11,7 @@ import { shopRoutes } from '../src/mock/shop.js'
 import { staffRoutes } from '../src/mock/staff.js'
 import { fail, makeRandStr } from '../src/mock/util.js'
 import { workRoutes } from '../src/mock/work.js'
+import { withdrawalRoutes } from '../src/mock/withdrawals.js'
 import { createAuth } from './auth.mjs'
 import { auditRoutes } from './audit.mjs'
 import { kookRoutes } from './kook.mjs'
@@ -40,6 +41,7 @@ export function createApi(db) {
   const routes = {
     ...shopRoutes(ctx, svc), ...adminRoutes(ctx, svc), ...employees, ...workRoutes(ctx, svc),
     ...partnerRoutes(ctx, clearApplications), ...hallRoutes(ctx), ...customerRoutes(ctx), ...assistedRoutes(ctx, svc),
+    ...withdrawalRoutes(ctx),
     ...auth.routes, ...auditRoutes(db), ...kookRoutes(db),
   }
 
@@ -122,7 +124,7 @@ export function createApi(db) {
     if (!staff && !whileClosed.has(action) && !shopOpen()) fail(403, SHOP_CLOSED)
     const realm = staff ? 'staff' : 'buyer'
     const record = write || path.endsWith('/export')
-    const target = Object.hasOwn(auth.routes, action) || path === '/admin/audit/unlock' ? null : data.orderId || data.id || data.boosterId
+    const target = Object.hasOwn(auth.routes, action) || path === '/admin/audit/unlock' ? null : data.orderId || data.id || data.staffId || data.boosterId
     const targetId = typeof target === 'string' && /^[\w-]{1,64}$/.test(target) ? target : null
     let actor = 'guest'
     try {

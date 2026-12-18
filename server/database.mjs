@@ -9,7 +9,10 @@ import { digest, mediaRepository } from './media.mjs'
 import { orderRepository } from './orders.mjs'
 import { appendAudit } from './audit.mjs'
 import { migratePeople } from './people-v4.mjs'
-import { customerFromRow, insertUser, STAFF_SELECT, staffFromRow, updateUser, userFromRow, writeCustomers, writeStaff } from './people.mjs'
+import {
+  customerFromRow, insertUser, ledgerInitFromRow, STAFF_SELECT, staffFromRow, updateUser, userFromRow,
+  withdrawalFromRow, writeCustomers, writeLedgerInit, writeStaff, writeWithdrawals,
+} from './people.mjs'
 import { saveCustomers } from '../src/mock/identity.js'
 import { backfillOrderSources, captureOrderSource } from './kook-attribution.mjs'
 import { readBuyerAvatar, readKookProfiles } from './kook-profiles.mjs'
@@ -41,7 +44,8 @@ const present = (field, value) => value === undefined ? {} : { [field]: value }
 // v10：KOOK 服务器看板（成员进出、日活、回流、在线人数采样）和推广渠道。
 // v11：统一顾客编号、开通码和订单推广来源快照。
 // v12：按已绑定的 KOOK ID 缓存成员资料，与店内用户和员工档案分开存储。
-export const SCHEMA_VERSION = 12
+// v13：员工内部手机号与旧系统编号、期初账本和线下提现打款记录。
+export const SCHEMA_VERSION = 13
 const version = SCHEMA_VERSION
 
 /** hooks 仅供测试：afterSwap 在 v4 换表后调用，用来模拟升级中途失败。 */
@@ -112,6 +116,8 @@ export function openDatabase(path = dataDir(), hooks = {}) {
       case 'customers': return sql.prepare('SELECT * FROM customer_roster ORDER BY id').all().map(customerFromRow)
       case 'partners': return sql.prepare('SELECT * FROM partners ORDER BY rowid').all()
         .map(r => ({ from: r.sender, to: r.recipient, accepted: !!r.accepted }))
+      case 'ledgerInit': return sql.prepare('SELECT * FROM staff_ledger_init ORDER BY staff_id').all().map(ledgerInitFromRow)
+      case 'withdrawals': return sql.prepare('SELECT * FROM withdrawals ORDER BY created_at DESC, rowid DESC').all().map(withdrawalFromRow)
       case 'orders': return orders.load()
       case 'images': return media.images()
       case 'cards': return []
@@ -125,6 +131,8 @@ export function openDatabase(path = dataDir(), hooks = {}) {
     if (key === 'images') return media.addReports(items)
     if (key === 'settings') return sql.prepare('INSERT OR REPLACE INTO settings VALUES(1,?)').run(json(items))
     if (key === 'customers') return writeCustomers(sql, items)
+    if (key === 'ledgerInit') return writeLedgerInit(sql, items)
+    if (key === 'withdrawals') return writeWithdrawals(sql, items)
     if (key === 'partners') {
       sql.exec('DELETE FROM partners')
       const put = sql.prepare('INSERT INTO partners VALUES(?,?,?)')
@@ -290,6 +298,20 @@ export function openDatabase(path = dataDir(), hooks = {}) {
         if (sql.prepare('PRAGMA user_version').get().user_version >= 12) return
         sql.exec(readFileSync(new URL('kook-profiles-v12.sql', import.meta.url), 'utf8'))
         sql.exec('PRAGMA user_version=12')
+      })
+    }
+    if (current < 13) {
+      transaction(() => {
+        if (sql.prepare('PRAGMA user_version').get().user_version >= 13) return
+        const cols = new Set(sql.prepare('PRAGMA table_info(staff)').all().map(c => c.name))
+        if (!cols.has('phone')) {
+          sql.exec("ALTER TABLE staff ADD COLUMN phone TEXT NOT NULL DEFAULT '' CHECK(phone = '' OR (length(phone) = 11 AND phone GLOB '1[3-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'))")
+        }
+        if (!cols.has('legacy_id')) {
+          sql.exec("ALTER TABLE staff ADD COLUMN legacy_id TEXT CHECK(legacy_id IS NULL OR legacy_id <> '')")
+        }
+        sql.exec(readFileSync(new URL('withdrawals-v13.sql', import.meta.url), 'utf8'))
+        sql.exec('PRAGMA user_version=13')
       })
     }
   } catch (error) { sql.close(); throw error }
