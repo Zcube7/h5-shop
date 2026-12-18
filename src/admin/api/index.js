@@ -201,6 +201,7 @@ export const kookApi = {
     ...(guildId ? { guildId } : {}),
     ...(channelIds.length ? { channelIds: channelIds.join(',') } : {}),
   }, { silent: true }),
+  vipRoles: (guildId = '', opts = { silent: true }) => get('/kook/vip-roles', guildId ? { guildId } : undefined, opts),
   channelMembers: (channelId, kind = '', refresh = false) => get('/kook/channel/members', {
     channelId,
     ...(kind ? { kind } : {}),

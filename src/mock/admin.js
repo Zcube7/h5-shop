@@ -3,13 +3,13 @@
 import { ERR } from '../api/errors.js'
 import { ORDER_STATUS, SERVICE_UNITS, STATUS_META } from '../constants/order.js'
 import { BOOSTER_RANKS } from '../constants/staff.js'
-import { VIP_NAMES } from '../constants/vip.js'
+import { DEFAULT_VIP_TAGS, normalizeHexColor, VIP_NAMES } from '../constants/vip.js'
 import { formatPrice, formatTime, maskPhone } from '../utils/format.js'
 import { CURRENT_USER_ID } from './demo.js'
 import { assignedBoosterIds } from './dispatch.js'
 import { familyList, lockedFamily } from './vipFamily.js'
 import { publicImage, resolveImage } from './placeholder.js'
-import { fakeCardValues, kookSettings, normalizeRealGoods, realFormField } from './seed.js'
+import { fakeCardValues, kookSettings, normalizeRealGoods, realFormField, vipTagsOf } from './seed.js'
 import { bySort } from './shop.js'
 import { activityOf, boosterSplit, cardStatsByGoods, dashboardSummary, EMPTY_SUMMARY, isIncomeOrder, rosterOverview, splitAmount, summarizeByUser, userSpendDetail, usersOverview, vipLevelOf, vipProgress } from './stats.js'
 import { ALNUM, fail, inRange, nextId, paginate, textLen, toCsv, toInt, trimStr } from './util.js'
@@ -260,6 +260,38 @@ function readOrderTypes(v) {
   return out
 }
 
+function readVipTags(raw) {
+  if (!Array.isArray(raw) || raw.length !== DEFAULT_VIP_TAGS.length) {
+    fail(ERR.BAD_REQUEST, `请填写 ${DEFAULT_VIP_TAGS.length} 档 VIP 对应 Tag`)
+  }
+  return raw.map((item, i) => {
+    const label = VIP_NAMES[i + 1]
+    if (!item || typeof item !== 'object' || Array.isArray(item)) fail(ERR.BAD_REQUEST, `${label} 的对应 Tag 格式错误`)
+    const roleId = trimStr(item.roleId ?? '')
+    if (roleId && !/^[1-9]\d{0,19}$/.test(roleId)) fail(ERR.BAD_REQUEST, `${label} 的 KOOK 角色 ID 应为 1 ~ 20 位正整数`)
+    const name = trimStr(item.name ?? '')
+    if (textLen(name) > 40) fail(ERR.BAD_REQUEST, `${label} 的对应 Tag 名称最多 40 个字`)
+    const color = normalizeHexColor(item.color ?? '')
+    if (color === null) fail(ERR.BAD_REQUEST, `${label} 的词条颜色需为有效的十六进制色值（如 #409eff）`)
+    const rawEnd = normalizeHexColor(item.colorEnd ?? '')
+    if (rawEnd === null) fail(ERR.BAD_REQUEST, `${label} 的渐变尾色需为有效的十六进制色值`)
+    const colorEnd = color && rawEnd && rawEnd !== color ? rawEnd : ''
+    return { roleId, name, color, colorEnd }
+  })
+}
+
+// 「设置 → VIP 门槛」的 Tag 和「KOOK 机器人 → 身份同步」读写同一份 VIP 角色对应（kook.vipRoleIds）。
+function settingsView(ctx, s) {
+  const kook = kookSettings(s)
+  return {
+    ...s,
+    vipTags: vipTagsOf(s, ctx.load('customers')).map((t, i) => ({ ...t, roleId: kook.vipRoleIds[i + 1] || '' })),
+    vipTagsSaved: Array.isArray(s.vipTags) && s.vipTags.length > 0,
+    kook,
+    storageChars: ctx.db.usage(),
+  }
+}
+
 function readSettings(patch, current) {
   const s = { ...current }
   if ('shopName' in patch) {
@@ -296,7 +328,13 @@ function readSettings(patch, current) {
     if (v.some((n, i) => i && n <= v[i - 1])) fail(ERR.BAD_REQUEST, 'VIP 门槛要一档比一档高')
     s.vipThresholds = v
   }
-  if ('kook' in patch) s.kook = readKook(patch.kook, kookSettings(current))
+  if ('vipTags' in patch) {
+    // VIP1～6 对应的 KOOK 角色只存在 kook.vipRoleIds 一处（身份同步按它授衔），vipTags 只存名称和颜色。
+    const tags = readVipTags(patch.vipTags)
+    s.vipTags = tags.map(({ roleId, ...t }) => t)
+    s.kook = readKook({ vipRoleIds: Object.fromEntries(tags.map((t, i) => [i + 1, t.roleId])) }, kookSettings(s))
+  }
+  if ('kook' in patch) s.kook = readKook(patch.kook, kookSettings(s))
   return s
 }
 
@@ -1129,12 +1167,12 @@ export function adminRoutes(ctx, svc) {
     },
 
     // ===== 设置 =====
-    'GET /admin/settings': () => { const s = ctx.settings(); return { ...s, kook: kookSettings(s), storageChars: ctx.db.usage() } },
+    'GET /admin/settings': () => settingsView(ctx, ctx.settings()),
 
     'POST /admin/settings': (patch) => {
       const s = readSettings(patch, ctx.settings())
       ctx.save('settings', s)
-      return { ...s, kook: kookSettings(s), storageChars: ctx.db.usage() }
+      return settingsView(ctx, s)
     },
 
     // 假数据模式：恢复全部初始演示数据（商城和后台一起，登录也会失效）

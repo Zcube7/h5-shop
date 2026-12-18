@@ -446,7 +446,7 @@ async function sendTestCard(kind) {
         <div class="map-card">
           <div class="map-head">
             <b>顾客 VIP 等级 ↔ KOOK 角色 ID</b>
-            <span class="muted small">订单首次确认完成并跨档升 VIP 时，自动授予新头衔、移除旧头衔</span>
+            <span class="muted small">订单首次确认完成并跨档升 VIP 时，自动授予新头衔、移除旧头衔。VIP1～6 和「设置 → VIP 门槛」的 Tag 是同一份，改哪边都行</span>
           </div>
           <div class="map-rows">
             <div v-for="lv in VIP_LEVELS" :key="lv" class="map-row">
