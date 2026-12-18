@@ -271,7 +271,7 @@ const initial = (name) => Array.from(name || '?')[0]
 </script>
 
 <template>
-  <el-drawer v-model="visible" size="min(640px, 100vw)" append-to-body :before-close="beforeClose" title="用户详情" class="card-drawer">
+  <el-drawer v-model="visible" size="min(640px, 100vw)" append-to-body :before-close="beforeClose" title="顾客详情" class="card-drawer">
     <div v-loading="loading && !user" class="body">
       <template v-if="user">
         <div class="profile">
@@ -281,12 +281,14 @@ const initial = (name) => Array.from(name || '?')[0]
               <span class="name">{{ user.nickname }}</span>
               <VipTag :level="user.vip.level" />
               <span v-if="user.isMe" class="pill accent">商城当前用户</span>
-              <span v-if="user.managed" class="pill" title="代客下单时自动建的账号，不能登录商城">代管账号</span>
+              <span v-if="user.managed" class="pill" title="已建档，暂未开通商城登录">未注册商城</span>
               <span v-if="user.status === 'disabled'" class="pill bad dot">已限制下单</span>
             </div>
             <div class="muted meta">
               <span>ID {{ user.id }}</span>
-              <span>注册于 {{ date(user.joinedAt) }}</span>
+              <span>建档于 {{ date(user.joinedAt) }}</span>
+              <span v-if="user.registeredAt">注册于 {{ date(user.registeredAt) }}</span>
+              <span v-if="user.roster">KOOK {{ user.roster.kookName }} · {{ user.roster.kookId || '待核对' }}</span>
               <span v-if="user.phone">
                 手机 {{ showPhone ? user.phone : maskPhone(user.phone) }}
                 <el-button link type="primary" size="small" @click="showPhone = !showPhone">{{ showPhone ? '隐藏' : '显示' }}</el-button>
@@ -306,7 +308,7 @@ const initial = (name) => Array.from(name || '?')[0]
             </div>
             <MeterBar :ratio="vipBar.ratio" />
             <div v-if="user.roster" class="vip-floor">
-              KOOK 顾客名册「{{ user.roster.kookName }}」保底 {{ user.roster.vipFloor ? VIP_NAMES[user.roster.vipFloor] : '普通' }}<template v-if="user.vip.floor > 0 && user.vip.level === user.vip.floor">，当前等级由保底决定</template>
+              KOOK「{{ user.roster.kookName }}」保底 {{ user.roster.vipFloor ? VIP_NAMES[user.roster.vipFloor] : '普通' }}<template v-if="user.vip.floor > 0 && user.vip.level === user.vip.floor">，当前等级由保底决定</template>
             </div>
             <div class="vip-ends muted">
               <span>{{ vipBar.left }}</span>

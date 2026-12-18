@@ -1,5 +1,5 @@
 // 各角色的菜单和能进的页面。路由守卫、左侧菜单都用这一份（真正的权限在接口里检查）。
-import { Connection, Cpu, DataLine, Promotion, DocumentAdd, DocumentChecked, Goods, Headset, House, Lightning, Menu as MenuIcon, Odometer, Picture, Postcard, Setting, Tickets, Trophy, User, UserFilled } from '@element-plus/icons-vue'
+import { Connection, Cpu, DataLine, Promotion, DocumentAdd, DocumentChecked, Goods, Headset, House, Lightning, Menu as MenuIcon, Odometer, Picture, Setting, Tickets, Trophy, User, UserFilled } from '@element-plus/icons-vue'
 import { REAL_BACKEND } from '@/config'
 import { ROLE_HOME } from '@/constants/staff'
 
@@ -18,9 +18,7 @@ export const MENU = [
   { path: '/staff', group: 'people', title: '员工与打手', csTitle: '打手', icon: UserFilled, roles: STAFF },
   { path: '/families', group: 'people', title: 'VIP 小家庭', icon: House, roles: STAFF },
   { path: '/goods', group: 'goods', title: '商品', icon: Goods, roles: STAFF },
-  // 「商城用户」是在商城注册的买家账号；「KOOK 顾客名册」是从 KOOK 整理的顾客（含 VIP 和板板），两者可关联。
-  { path: '/users', group: 'people', title: '商城用户', icon: User, roles: ADMIN },
-  { path: '/customers', group: 'people', title: 'KOOK 顾客名册', icon: Postcard, roles: ADMIN },
+  { path: '/users', group: 'people', title: '顾客管理', icon: User, roles: ADMIN },
   { path: '/kook', group: 'kook', title: 'KOOK 看板', icon: DataLine, roles: REAL_BACKEND ? ADMIN : [] },
   { path: '/kook-invites', group: 'kook', title: '推广渠道', icon: Promotion, roles: REAL_BACKEND ? ADMIN : [] },
   { path: '/kook-members', group: 'kook', title: 'KOOK 成员', icon: Connection, roles: REAL_BACKEND ? ADMIN : [] },

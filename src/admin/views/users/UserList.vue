@@ -3,6 +3,8 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Download, Money, PieChart, Plus, RefreshRight, Search, User, Wallet } from '@element-plus/icons-vue'
 import { FAMILY_SIZES, VIP_NAMES } from '@/constants/vip'
+import { REAL_BACKEND } from '@/config'
+import CustomerEditor from './CustomerEditor.vue'
 import { usersApi } from '../../api'
 import MeterBar from '../../components/MeterBar.vue'
 import StatTile from '../../components/StatTile.vue'
@@ -44,13 +46,15 @@ function tierRange(level) {
 
 // 等级高的排在上面
 const levels = computed(() => [...(ov.value?.levels || [])].reverse())
-// 顾客名册里还没注册商城的顾客：人数类统计把他们算进来，消费类指标不算
-const roster = computed(() => ov.value?.roster || { pending: 0, byLevel: [] })
-const people = computed(() => (ov.value?.totalUsers || 0) + roster.value.pending)
-const levelPeople = (row) => row.users + (roster.value.byLevel[row.level] || 0)
+const people = computed(() => ov.value?.totalUsers || 0)
+const editor = ref(null)
+const groups = [
+  ['', '全部顾客'], ['vip', 'VIP 顾客'], ['regular', '普通顾客'],
+  ['registered', '已注册商城'], ['managed', '未注册商城'], ['pending', '待核对身份'],
+]
 
 // ---------- 用户列表 ----------
-const saved = { keyword: '', vip: '', active: '', status: '', birthday: '', hasPhone: '', range: null, orderBy: 'spent', order: 'desc', page: 1, size: 20 }
+const saved = { keyword: '', kind: '', vip: '', active: '', status: '', birthday: '', hasPhone: '', range: null, orderBy: 'spent', order: 'desc', page: 1, size: 20 }
 const q = reactive(saved)
 const rows = ref([])
 const total = ref(0)
@@ -62,6 +66,7 @@ function filters() {
   const [from, to] = q.range || []
   return {
     keyword: q.keyword,
+    kind: q.kind,
     vip: q.vip,
     active: q.active,
     status: q.status,
@@ -74,16 +79,19 @@ function filters() {
   }
 }
 
+let listVersion = 0
 async function load() {
+  const version = ++listVersion
   loading.value = true
   try {
     const res = await usersApi.list({ ...filters(), page: q.page, size: q.size })
+    if (version !== listVersion) return
     rows.value = res.list
     total.value = res.total
   } catch {
     /* 已提示 */
   } finally {
-    loading.value = false
+    if (version === listVersion) loading.value = false
   }
 }
 
@@ -93,7 +101,7 @@ function search() {
 }
 
 function reset() {
-  Object.assign(q, { keyword: '', vip: '', active: '', status: '', birthday: '', hasPhone: '', range: null })
+  Object.assign(q, { keyword: '', kind: '', vip: '', active: '', status: '', birthday: '', hasPhone: '', range: null })
   search()
 }
 
@@ -105,6 +113,7 @@ function onSort({ prop, order }) {
 
 /** 点 VIP 分层表的一行：列表只看这一档 */
 function pickLevel(row) {
+  q.kind = ''
   q.vip = row.level
   search()
   listEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -143,14 +152,14 @@ watch(
     <div class="tiles">
       <template v-if="ov">
         <StatTile
-          label="总用户"
+          label="顾客总数"
           :icon="User"
           :value="int(people)"
-          :hint="roster.pending ? `商城注册 ${int(ov.totalUsers)} · 名册未注册 ${int(roster.pending)}` : '含从未下单的注册用户'"
+          :hint="`已注册 ${int(people - ov.managedCount)} · 未注册 ${int(ov.managedCount)}`"
         />
-        <StatTile label="近 30 天新增" :icon="Plus" :value="int(ov.newUsers30)" hint="按注册时间" />
+        <StatTile label="近 30 天新增" :icon="Plus" :value="int(ov.newUsers30)" hint="按建档时间" />
         <StatTile label="付费用户" :icon="Wallet" :value="int(ov.payingUsers)" hint="至少有 1 笔有效订单" />
-        <StatTile label="付费率" :icon="PieChart" :value="pct(ov.payRate)" hint="付费用户 ÷ 商城注册用户" />
+        <StatTile label="付费率" :icon="PieChart" :value="pct(ov.payRate)" hint="付费顾客 ÷ 全部顾客" />
         <StatTile label="ARPPU" :icon="Money" :value="yuanShort(ov.arppu)" hint="付费用户人均累计消费" />
         <StatTile label="复购率" :icon="RefreshRight" :value="pct(ov.repeatRate)" hint="买过 2 单以上 ÷ 付费用户" />
       </template>
@@ -160,8 +169,7 @@ watch(
       <h3 class="panel-title">
         VIP 分层（{{ levels.length - 1 }} 档会员）
         <span class="extra muted">
-          <template v-if="roster.pending">人数含名册未注册 {{ roster.pending }} 人 · </template>
-          陪玩服务首次开始时计入消费，已扣除退费 · 全部用户合计 {{ yuan(ov.totalSpent) }} · 点一行筛选下方列表
+          陪玩服务首次开始时计入消费，已扣除退费 · 全部顾客合计 {{ yuan(ov.totalSpent) }} · 点一行筛选下方列表
         </span>
       </h3>
       <el-table :data="levels" class="tier-table" @row-click="pickLevel">
@@ -178,8 +186,7 @@ watch(
         </el-table-column>
         <el-table-column label="人数" width="120" align="right">
           <template #default="{ row }">
-            {{ int(levelPeople(row)) }}<span class="muted small"> · {{ pct(people ? levelPeople(row) / people : 0, 0) }}</span>
-            <div v-if="roster.byLevel[row.level]" class="muted small">名册 {{ roster.byLevel[row.level] }} 人</div>
+            {{ int(row.users) }}<span class="muted small"> · {{ pct(people ? row.users / people : 0, 0) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="累计消费合计" width="130" align="right">
@@ -207,11 +214,19 @@ watch(
 
     <div ref="listEl" class="panel">
       <h3 class="panel-title">
-        用户列表
-        <span class="extra"><el-button :icon="Download" :loading="exporting" @click="exportCsv">导出 CSV</el-button></span>
+        顾客档案
+        <span class="extra">
+          <el-button v-if="REAL_BACKEND" @click="$router.push('/kook-members')">同步 KOOK 成员</el-button>
+          <el-button :icon="Download" :loading="exporting" @click="exportCsv">导出 CSV</el-button>
+          <el-button type="primary" :icon="Plus" @click="editor.edit()">新增顾客</el-button>
+        </span>
       </h3>
+      <el-tabs v-model="q.kind" @update:model-value="q.vip = ''; search()">
+        <el-tab-pane v-for="[key, label] in groups" :key="key" :label="label" :name="key" />
+      </el-tabs>
+      <p v-if="q.kind === 'pending'" class="muted small">以下档案缺少 KOOK ID。核对本人后编辑档案，未绑定前不会自动授予 VIP 或发送升级私信。</p>
       <div class="toolbar">
-        <el-input v-model="q.keyword" placeholder="昵称 / ID / 手机" clearable :prefix-icon="Search" style="width: 170px" @keyup.enter="search" @clear="search" />
+        <el-input v-model="q.keyword" placeholder="顾客编号 / KOOK / 昵称 / 手机" clearable :prefix-icon="Search" style="width: 235px" @keyup.enter="search" @clear="search" />
         <el-select v-model="q.vip" placeholder="VIP 等级" style="width: 110px" @change="search">
           <el-option label="全部等级" value="" />
           <el-option v-for="(n, i) in VIP_NAMES" :key="i" :label="n" :value="i" />
@@ -239,7 +254,7 @@ watch(
           type="daterange"
           value-format="x"
           range-separator="至"
-          start-placeholder="注册开始日期"
+          start-placeholder="建档开始日期"
           end-placeholder="结束日期"
           style="width: 240px"
           @change="search"
@@ -258,15 +273,26 @@ watch(
         @row-click="(row) => admin.openUser(row.id)"
       >
         <!-- 手机号放在昵称下面（和搜索框「昵称 / ID / 手机」对上），少一列，1280 宽的屏幕也不用左右滚 -->
-        <el-table-column label="用户" min-width="220">
+        <el-table-column label="顾客" min-width="210">
           <template #default="{ row }">
             <UserCell :user="row" :size="30">
               <template #tag>
                 <span v-if="row.isMe" class="pill accent">商城当前用户</span>
-                <span v-else-if="row.managed" class="pill" title="代客下单时自动建的账号，不能登录商城">代管</span>
+                <span v-else-if="row.managed" class="pill" title="已建档，暂未开通商城登录">未注册</span>
+                <span v-else class="pill good">已注册</span>
               </template>
               <template #sub>ID {{ row.id }}<template v-if="row.phone"> · {{ row.phone }}</template><template v-if="row.birthday"> · 生日 {{ row.birthday }}</template></template>
             </UserCell>
+          </template>
+        </el-table-column>
+        <el-table-column label="KOOK 身份" min-width="175" show-overflow-tooltip>
+          <template #default="{ row }">
+            <template v-if="row.roster">
+              <div>{{ row.roster.kookName }} <span class="muted small">{{ row.roster.kookTag }}</span></div>
+              <span v-if="row.roster.kookId" class="muted small">{{ row.roster.kookId }}</span>
+              <span v-else class="pill warn">待核对身份</span>
+            </template>
+            <span v-else class="muted small">{{ row.managed ? '待核对身份' : '未绑定' }}</span>
           </template>
         </el-table-column>
         <el-table-column label="VIP" width="70">
@@ -290,7 +316,7 @@ watch(
             <div class="muted small">{{ ACTIVITY_TEXT[row.activity] }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="注册时间" prop="joinedAt" width="115" sortable="custom" :sort-orders="['descending', 'ascending']">
+        <el-table-column label="建档时间" prop="joinedAt" width="115" sortable="custom" :sort-orders="['descending', 'ascending']">
           <template #default="{ row }">{{ date(row.joinedAt) }}</template>
         </el-table-column>
         <el-table-column label="状态" width="100">
@@ -299,7 +325,13 @@ watch(
             <span v-else class="pill good dot">正常</span>
           </template>
         </el-table-column>
+        <el-table-column label="操作" width="103" fixed="right" align="center">
+          <template #default="{ row }">
+            <el-button link type="primary" @click.stop="editor.edit(row)">管理档案</el-button>
+          </template>
+        </el-table-column>
       </el-table>
+      <CustomerEditor ref="editor" />
 
       <div class="pager">
         <el-pagination

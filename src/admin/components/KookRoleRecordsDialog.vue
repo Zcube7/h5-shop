@@ -22,7 +22,7 @@ const STATUS = {
 const KIND_META = {
   vip_upgrade: { text: '顾客升 VIP', tone: 'brand' },
   booster_rank: { text: '打手等级', tone: 'good' },
-  staff_disable: { text: '员工停用', tone: 'bad' },
+  staff_disable: { text: '员工撤权', tone: 'bad' },
   staff_role: { text: '员工身份', tone: 'accent' },
 }
 
@@ -39,7 +39,7 @@ const KINDS = [
   ['', '全部类型'],
   ['vip_upgrade', '顾客升 VIP'],
   ['booster_rank', '打手等级变更'],
-  ['staff_disable', '员工停用撤权'],
+  ['staff_disable', '员工撤权'],
   ['staff_role', '员工身份同步'],
 ]
 

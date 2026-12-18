@@ -13,7 +13,10 @@ import {
   normalizeVipTags,
   VIP_NAMES,
 } from '@/constants/vip'
-import { kookApi, settingsApi } from '../api'
+import { changedSettings, rebaseDraft, shopDraft, withSettingsBase } from '@/utils/settingsPatch'
+import { settingsApi } from '../api'
+import { useVipRoles } from '../utils/useVipRoles'
+import KookSettingsConflict from '../components/KookSettingsConflict.vue'
 import KookTagPreview from '../components/KookTagPreview.vue'
 import MeterBar from '../components/MeterBar.vue'
 import MoneyInput from '../components/MoneyInput.vue'
@@ -33,7 +36,8 @@ const formRef = ref(null)
 const loaded = ref(false)
 const saving = ref(false)
 const storageChars = ref(0)
-const vipTagsSaved = ref(false)
+const conflict = ref(false)
+let saved
 const previewDark = ref(true)
 
 const form = reactive({
@@ -49,18 +53,14 @@ const form = reactive({
   vipTags: normalizeVipTags(null),
 })
 
-const kookRoles = reactive({
-  loading: false,
-  loaded: false,
-  tokenConfigured: false,
-  guilds: [],
-  guildId: '',
-  guildName: '',
-  roles: [],
-  matched: {},
-})
+const { kookRoles, loadVipRoles, pickKookRole, matchVipRoles } = useVipRoles(form)
 
-function fill(s) {
+function fill(s, reload = false) {
+  // 共享映射的基线必须来自打开页面时的设置，不能在提交前临时获取。
+  const previous = saved
+  const draft = reload ? shopDraft(form) : null
+  saved = s
+  conflict.value = false
   Object.assign(form, {
     shopName: s.shopName,
     contact: s.contact,
@@ -74,102 +74,22 @@ function fill(s) {
     vipTags: normalizeVipTags(s.vipTags).map((t) => ({ ...t })),
   })
   storageChars.value = s.storageChars
-  vipTagsSaved.value = Boolean(s.vipTagsSaved)
-}
-
-function applyKookRolesToForm({ overwriteAll = false } = {}) {
-  const byId = new Map(kookRoles.roles.map((r) => [r.id, r]))
-  let updated = 0
-  form.vipTags.forEach((tag, i) => {
-    const lv = i + 1
-    const linked = tag.roleId ? byId.get(tag.roleId) : null
-    if (linked && !overwriteAll) {
-      if (tag.name !== linked.name || tag.color !== linked.color || tag.colorEnd !== linked.colorEnd) {
-        Object.assign(tag, { name: linked.name, color: linked.color, colorEnd: linked.colorEnd })
-        updated += 1
-      }
-      return
-    }
-    const matched = kookRoles.matched?.[lv]
-    if (!matched) return
-    const canAutoLink = !vipTagsSaved.value || tag.name === matched.name
-    if (overwriteAll || (!tag.roleId && canAutoLink)) {
-      Object.assign(tag, {
-        roleId: matched.id,
-        name: matched.name,
-        color: matched.color,
-        colorEnd: matched.colorEnd,
-      })
-      updated += 1
-    }
-  })
-  return updated
-}
-
-async function loadVipRoles({ guildId = kookRoles.guildId, silent = true, overwriteAll = false } = {}) {
-  if (!REAL_BACKEND) return
-  kookRoles.loading = true
-  try {
-    const res = await kookApi.vipRoles(guildId, { silent })
-    if (!res) return
-    kookRoles.loaded = true
-    kookRoles.tokenConfigured = Boolean(res.tokenConfigured)
-    kookRoles.guilds = res.guilds || []
-    kookRoles.guildId = res.guildId || ''
-    kookRoles.guildName = res.guildName || ''
-    kookRoles.roles = res.roles || []
-    kookRoles.matched = res.matched || {}
-    if (kookRoles.tokenConfigured && kookRoles.roles.length) {
-      const count = applyKookRolesToForm({ overwriteAll })
-      if (!silent) {
-        ElMessage.success(count ? `已从 KOOK 同步 ${count} 档 VIP 词条，保存设置后生效` : '已读取最新 KOOK 角色列表')
-      }
-    } else if (!silent && !kookRoles.tokenConfigured) {
-      ElMessage.info('服务端尚未配置 KOOK 机器人令牌，可直接手动配置词条与预览颜色')
-    }
-  } catch {
-    /* 非静默请求由请求层提示 */
-  } finally {
-    kookRoles.loading = false
+  if (reload) {
+    const { kook, ...retained } = rebaseDraft(draft, previous, s)
+    Object.assign(form, retained)
+    form.vipTags.forEach((tag, i) => { tag.roleId = kook.vipRoleIds[i + 1] })
   }
+  if (REAL_BACKEND && previous?.kook.roleGuildId !== s.kook.roleGuildId) loadVipRoles(s.kook.roleGuildId)
 }
 
 onMounted(async () => {
   try {
     fill(await settingsApi.get())
     loaded.value = true
-    if (REAL_BACKEND) loadVipRoles({ silent: true, overwriteAll: false })
   } catch {
     /* 已提示 */
   }
 })
-
-function pickKookRole(i, roleId) {
-  const tag = form.vipTags[i]
-  if (!tag) return
-  const id = String(roleId || '').trim()
-  if (!id) {
-    tag.roleId = ''
-    return
-  }
-  const role = kookRoles.roles.find((r) => r.id === id)
-  if (!role) return
-  Object.assign(tag, {
-    roleId: role.id,
-    name: role.name,
-    color: role.color,
-    colorEnd: role.colorEnd,
-  })
-}
-
-function onTagNameInput(i) {
-  const tag = form.vipTags[i]
-  if (!tag?.roleId) return
-  const role = kookRoles.roles.find((r) => r.id === tag.roleId)
-  if (role && tag.name.trim() !== role.name) {
-    tag.roleId = ''
-  }
-}
 
 function setTagColor(i, hex) {
   const tag = form.vipTags[i]
@@ -209,8 +129,8 @@ function roleDotStyle(role) {
 }
 
 function resetDefaultVipTags() {
-  form.vipTags = DEFAULT_VIP_TAGS.map((t) => ({ ...t }))
-  ElMessage.info('已填入默认词条，点击「保存设置」后生效')
+  form.vipTags = DEFAULT_VIP_TAGS.map((t, i) => ({ ...t, roleId: form.vipTags[i].roleId }))
+  ElMessage.info('已恢复默认名称和颜色，身份组关联保持不变，保存后生效')
 }
 
 const len = (s) => Array.from(String(s || '').trim()).length
@@ -245,16 +165,29 @@ async function save() {
     ElMessage.warning('有几项没填对，请看标红的地方')
     return
   }
+  const patch = changedSettings(shopDraft(form), saved)
+  if (!Object.keys(patch).length) {
+    ElMessage.info('没有需要保存的修改')
+    return
+  }
   saving.value = true
   try {
-    fill(await settingsApi.save({
-      ...form,
-      vipThresholds: [...form.vipThresholds],
-      vipTags: form.vipTags.map((t) => ({ ...t })),
-    }))
+    fill(await settingsApi.save(withSettingsBase(patch, saved)))
     ElMessage.success('已保存，商城刷新页面后生效')
     admin.refreshShop()
-    admin.changed() // VIP 门槛变了，用户页的等级要重算
+    admin.changed()
+  } catch (error) {
+    if (error?.code === 409) conflict.value = true
+  } finally {
+    saving.value = false
+  }
+}
+
+async function reloadSettings() {
+  saving.value = true
+  try {
+    fill(await settingsApi.get(), true)
+    ElMessage.success('已载入最新设置，未冲突的修改已保留，请核对后再保存')
   } catch {
     /* 已提示 */
   } finally {
@@ -318,7 +251,7 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
       <a v-for="a in anchors" :key="a.id" :href="'#' + a.id" :class="{ on: current === a.id }" @click.prevent="jump(a.id)">{{ a.title }}</a>
     </nav>
     <div class="sections">
-      <el-form v-if="loaded" ref="formRef" :model="form" :rules="rules" label-width="130px" class="form">
+      <el-form v-if="loaded" ref="formRef" :disabled="saving" :inert="saving" :model="form" :rules="rules" label-width="130px" class="form">
         <div id="set-shop" class="panel">
           <h3 class="panel-title">店铺信息</h3>
           <el-form-item label="店铺名称" prop="shopName">
@@ -366,34 +299,21 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
             <div>
               <h3 class="panel-title vip-panel-title">VIP 门槛与对应 Tag</h3>
               <p class="vip-desc muted">
-                按累计消费扣除退费后的金额定级（陪玩服务首次开始时计入消费），右侧展示每档对应的 KOOK 身份组 Tag 名称与显示词条预览。这里关联的 KOOK 角色和「KOOK 机器人 → 身份同步」是同一份，开启同步后顾客升级会自动佩戴。
+                按累计有效消费定级，陪玩服务首次开始时计入消费。身份组与「KOOK 机器人 → 身份同步」共用。编辑名称和配色不改变关联，只有手动选择、清除或匹配角色才会修改关联。
               </p>
             </div>
             <div class="vip-tools">
-              <template v-if="REAL_BACKEND && kookRoles.tokenConfigured">
-                <el-select
-                  v-if="kookRoles.guilds.length > 1"
-                  v-model="kookRoles.guildId"
-                  size="small"
-                  style="width: 150px"
-                  placeholder="选择 KOOK 服务器"
-                  @change="(gid) => loadVipRoles({ guildId: gid, silent: false, overwriteAll: false })"
-                >
-                  <el-option v-for="g in kookRoles.guilds" :key="g.id" :label="g.name || g.id" :value="g.id" />
-                </el-select>
-                <span v-else-if="kookRoles.guildName" class="pill good" :title="`KOOK 服务器 ID：${kookRoles.guildId}`">
-                  KOOK：{{ kookRoles.guildName }}
-                </span>
-                <el-button
-                  size="small"
-                  :icon="Refresh"
-                  :loading="kookRoles.loading"
-                  @click="loadVipRoles({ silent: false, overwriteAll: true })"
-                >从 KOOK 匹配词条</el-button>
+              <template v-if="REAL_BACKEND">
+                <router-link v-if="!kookRoles.guildId" :to="{ name: 'kook-bot' }">
+                  到 KOOK 机器人页设置身份同步的目标服务器
+                </router-link>
+                <template v-else>
+                  <span class="pill" :title="kookRoles.guildId">KOOK · {{ kookRoles.guildName || kookRoles.guildId }}</span>
+                  <span v-if="kookRoles.error" class="muted small">未读到目标服务器，请核对机器人配置</span>
+                  <el-button size="small" :icon="Refresh" :loading="kookRoles.loading" @click="loadVipRoles(kookRoles.guildId)">刷新角色</el-button>
+                  <el-button size="small" :disabled="!kookRoles.roles.length" @click="matchVipRoles">从 KOOK 匹配词条</el-button>
+                </template>
               </template>
-              <span v-else-if="REAL_BACKEND && kookRoles.loaded" class="pill" title="未配置 KOOK 机器人令牌时可手动维护词条与预览色">
-                本地词条配置
-              </span>
 
               <div class="preview-theme" role="group" aria-label="KOOK 预览主题">
                 <button type="button" :class="{ active: previewDark }" @click="previewDark = true">KOOK 深色</button>
@@ -483,11 +403,10 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
                     clearable
                     :placeholder="`填写 ${VIP_NAMES[i + 1]} 对应 Tag 名称`"
                     class="tag-name-input"
-                    @input="onTagNameInput(i)"
                   />
 
                   <el-select
-                    v-if="kookRoles.roles.length"
+                    v-if="kookRoles.roles.length || form.vipTags[i].roleId"
                     :model-value="form.vipTags[i].roleId"
                     filterable
                     clearable
@@ -526,6 +445,7 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
             </div>
           </div>
 
+          <KookSettingsConflict v-if="conflict" :loading="saving" :base="saved.kook" :draft="shopDraft(form).kook" @reload="reloadSettings" />
           <div class="vip-footer">
             <el-button type="primary" :loading="saving" @click="save">保存设置</el-button>
             <el-button text @click="resetDefaultVipTags">恢复默认词条</el-button>
@@ -535,7 +455,7 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
 
       <div v-if="REAL_BACKEND && loaded" id="set-kook" class="panel moved">
         <h3 class="panel-title">KOOK 机器人</h3>
-        <p class="muted">派单通知频道、频道人员管理、新人欢迎私信和身份同步已移到左侧「KOOK → KOOK 机器人」。</p>
+        <p class="muted">派单与打手工作台、新人欢迎私信、身份同步和战报已移到左侧「KOOK → KOOK 机器人」。</p>
         <router-link :to="{ name: 'kook-bot' }"><el-button type="primary" plain size="small">去 KOOK 机器人</el-button></router-link>
       </div>
 

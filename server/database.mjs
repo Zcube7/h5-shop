@@ -10,6 +10,8 @@ import { orderRepository } from './orders.mjs'
 import { appendAudit } from './audit.mjs'
 import { migratePeople } from './people-v4.mjs'
 import { customerFromRow, insertUser, STAFF_SELECT, staffFromRow, updateUser, userFromRow, writeCustomers, writeStaff } from './people.mjs'
+import { saveCustomers } from '../src/mock/identity.js'
+import { backfillOrderSources, captureOrderSource } from './kook-attribution.mjs'
 import { DAY } from '../src/mock/util.js'
 
 export const project = fileURLToPath(new URL('../', import.meta.url))
@@ -36,7 +38,8 @@ const present = (field, value) => value === undefined ? {} : { [field]: value }
 // v8：KOOK 新人进服欢迎私信去重记录。
 // v9：KOOK 身份组与频道权限自动同步任务队列及执行记录。
 // v10：KOOK 服务器看板（成员进出、日活、回流、在线人数采样）和推广渠道。
-export const SCHEMA_VERSION = 10
+// v11：统一顾客编号、开通码和订单推广来源快照。
+export const SCHEMA_VERSION = 11
 const version = SCHEMA_VERSION
 
 /** hooks 仅供测试：afterSwap 在 v4 换表后调用，用来模拟升级中途失败。 */
@@ -47,7 +50,11 @@ export function openDatabase(path = dataDir(), hooks = {}) {
   const media = mediaRepository(sql, root)
   let orderHook = null
   let staffHook = null
-  const orders = orderRepository(sql, (old, o, now) => orderHook?.(old, o, now))
+  const orders = orderRepository(sql, (old, o, now) => {
+    if (!old) captureOrderSource(sql, o)
+    orderHook?.(old, o, now)
+  })
+  const customerCounters = () => sql.prepare('SELECT buyer, roster FROM customer_counters').get()
   let actor = 'system'
 
   // 同步事务期间不进行网络调用或等待。所有相关数据表、审计和幂等记录一起提交。
@@ -250,9 +257,27 @@ export function openDatabase(path = dataDir(), hooks = {}) {
         sql.exec('PRAGMA user_version=10')
       })
     }
+    if (current < 11) {
+      transaction(() => {
+        if (sql.prepare('PRAGMA user_version').get().user_version >= 11) return
+        // 早期并行分支的 v10 可能只建了看板，缺失 v9 队列或邀请表。
+        const migrate = file => sql.exec(readFileSync(new URL(file, import.meta.url), 'utf8'))
+        migrate('kook-role-v9.sql')
+        migrate('kook-stats-v10.sql')
+        const before = load('customers')
+        migrate('customer-v11.sql')
+        saveCustomers({ load, save, customerCounters }, before)
+        migrate('kook-attribution-v11.sql')
+        backfillOrderSources(sql)
+        if (sql.prepare('PRAGMA foreign_key_check').get() || load('customers').length !== before.length) {
+          throw new Error('顾客档案迁移校验失败')
+        }
+        sql.exec('PRAGMA user_version=11')
+      })
+    }
   } catch (error) { sql.close(); throw error }
   return {
-    root, sql, media, load, save, transaction, audit,
+    root, sql, media, load, save, transaction, audit, customerCounters,
     usage() { return sql.prepare('SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()').get().bytes },
     identify(value) { actor = value },
     // 订单和员工写入后的同步钩子，由 KOOK 机器人在启动时注册。

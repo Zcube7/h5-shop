@@ -31,7 +31,8 @@ async function refresh() {
   refreshing.value = true
   try {
     data.value = await kookApi.inviteRefresh()
-    ElMessage.success('统计已更新')
+    if (data.value.lastError) ElMessage.warning('部分渠道统计失败，已保留上次数据')
+    else ElMessage.success('统计已更新')
   } catch {
     /* 请求层已提示 */
   } finally {
@@ -136,9 +137,10 @@ async function importOne(item) {
   }).catch(() => null)
   if (!res) return
   try {
-    await kookApi.inviteImport({ urlCode: item.urlCode, label: res.value })
+    const saved = await kookApi.inviteImport({ urlCode: item.urlCode, label: res.value })
     found.value.items = found.value.items.filter((i) => i.urlCode !== item.urlCode)
-    ElMessage.success('已导入并完成第一次统计')
+    if (saved.syncError) ElMessage.warning('已导入，第一次统计失败，稍后会自动重试')
+    else ElMessage.success('已导入并完成第一次统计')
     await load()
   } catch {
     /* 请求层已提示 */
@@ -160,8 +162,8 @@ async function rename(l) {
 }
 async function stop(l) {
   const tip = l.origin === 'created'
-    ? `停用后会在 KOOK 上删除这条链接，之后点链接进不来；已统计的数字保留。确定停用「${l.label}」吗？`
-    : `这条链接是 ${l.creator || '成员'} 自己建的，停用只是不再统计，不会删除他的链接。确定停用「${l.label}」吗？`
+    ? `停用后会在 KOOK 上删除这条链接，之后点链接进不来。已归属订单保留。确定停用「${l.label}」吗？`
+    : `这条链接是 ${l.creator || '成员'} 自己建的，停用后链接仍然有效，继续跟踪进服数据 30 天。确定停用「${l.label}」吗？`
   const ok = await ElMessageBox.confirm(tip, '停用推广渠道', { confirmButtonText: '停用', cancelButtonText: '取消', type: 'warning' }).then(() => true, () => false)
   if (!ok) return
   try {
@@ -189,7 +191,7 @@ async function stop(l) {
 
     <template v-if="data?.ready">
       <div class="panel">
-        <h3 class="panel-title">渠道对比 <span class="extra muted">进服、留存、离开是 KOOK 给的数字；顾客和消费是对上 KOOK 顾客名册的部分</span></h3>
+        <h3 class="panel-title">渠道对比 <span class="extra muted">首获、回流按顾客统计。每笔消费只计入下单时的一个渠道。</span></h3>
         <EmptyState v-if="!sorted.length" text="还没有推广渠道。点「新建推广链接」给每个来源建一条专属链接，或把成员已经在用的链接导入进来。" />
         <el-table v-else v-loading="loading" :data="sorted" size="small" row-key="urlCode" :row-class-name="({ row }) => (row.status !== 'active' ? 'stopped' : '')">
           <el-table-column label="推广来源" min-width="190" fixed>
@@ -215,11 +217,11 @@ async function stop(l) {
           <el-table-column label="7 天内活跃" width="100" align="right">
             <template #default="{ row }"><span class="num">{{ int(row.active7) }}</span> <span class="muted small">{{ pct(row.active7, row.kept) }}</span></template>
           </el-table-column>
-          <el-table-column label="对上顾客" width="90" align="right">
-            <template #default="{ row }"><span class="num" :title="`对上服务器成员 ${row.matched} 人，其中在 KOOK 顾客名册里 ${row.roster} 人`">{{ int(row.roster) }}</span></template>
+          <el-table-column label="首获 / 最近回流" width="125" align="right">
+            <template #default="{ row }"><span class="num" :title="`当前对上成员 ${row.matched} 人，其中顾客 ${row.roster} 人`">{{ int(row.firstCustomers) }} / {{ int(row.returningCustomers) }}</span></template>
           </el-table-column>
-          <el-table-column label="下单人数" width="80" align="right"><template #default="{ row }"><span class="num">{{ int(row.buyers) }}</span></template></el-table-column>
-          <el-table-column label="消费" width="100" align="right"><template #default="{ row }"><span class="num">{{ row.spent ? yuan(row.spent) : '—' }}</span></template></el-table-column>
+          <el-table-column label="消费人数 / 单数" width="122" align="right"><template #default="{ row }"><span class="num">{{ int(row.buyers) }} / {{ int(row.orders) }}</span></template></el-table-column>
+          <el-table-column label="归属消费" width="110" align="right"><template #default="{ row }"><span class="num">{{ yuan(row.spent) }}</span></template></el-table-column>
           <el-table-column label="" width="110" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" size="small" @click="rename(row)">改名</el-button>
@@ -268,9 +270,11 @@ async function stop(l) {
         <ul class="muted small">
           <li>进服、留存、已离开：KOOK 统计的、通过这条链接进服的人数。留存率 = 留存 ÷ 进服。</li>
           <li>7 天内活跃：留下的人里，最近 7 天在 KOOK 上有活动的人数和比例，比「人还在」更能看出质量。</li>
-          <li>对上顾客：KOOK 只给打码昵称，后台按「进服时间（精确到秒）+ # 后的编号」对上服务器成员，再看他在不在 KOOK 顾客名册里。对不上、或已经离开的人不计入。</li>
-          <li>下单人数、消费：对上的顾客关联了商城买家后，按 VIP 累计消费的规则算（陪玩服务开始后计入，退款不计）。</li>
-          <li>新建的链接由机器人创建；停用会在 KOOK 上删除。导入的链接是成员自己建的，停用只是不再统计。</li>
+          <li>用进服时间和 # 后的编号匹配同服成员，再按 KOOK ID 核对顾客。找不到或有多个可能人选时不猜测。</li>
+          <li>首获按顾客最早能确认的渠道统计。多次进服的顾客只在最近一次确认的回流渠道计一次回流。</li>
+          <li>订单按创建时的进服渠道归属。服务首次开始后计入消费，退款从原渠道扣回。换绑或换渠道不转移旧单，来源不明的订单不计入。</li>
+          <li>例如顾客从甲进服后下单，退出后从乙回来又下一单。甲计首获和第一单，乙计回流和第二单。消费人数按各渠道分别去重。</li>
+          <li>停用时只删除机器人新建的链接。停用后继续尝试采集 30 天，已归属订单仍会随服务和退款状态更新。</li>
         </ul>
       </details>
     </template>

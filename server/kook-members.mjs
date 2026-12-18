@@ -1,7 +1,7 @@
 // KOOK 成员同步：把机器人读到的服务器成员归类，给出员工绑定建议和顾客名册变更，确认后写入。
 // 归类沿用导入名单的标签规则（server/kook-import.mjs）；成员列表只在内存里，不写数据库和日志。
 import { BOOSTER_RANKS, ROLE_TEXT } from '../src/constants/staff.js'
-import { nextCustomerId, syncVipFloors } from '../src/mock/customers.js'
+import { nextCustomerId, saveCustomers } from '../src/mock/identity.js'
 import { fail, textLen } from '../src/mock/util.js'
 import { classify, NAME_LIMIT, newStaffRecord, staffName } from './kook-import.mjs'
 
@@ -104,11 +104,11 @@ export function memberPlan(members, staff, customers) {
   let same = 0
   for (const m of members.filter((x) => x.customer)) {
     const view = { ...memberView(m), tag: m.customer.tag, vipFloor: m.customer.vipFloor }
-    const c = customers.find((x) => x.kookId === m.id) || customers.find((x) => !x.kookId && x.kookName === m.nickname)
+    const sameName = customers.filter(x => !x.kookId && x.kookName === m.nickname)
+    const c = customers.find(x => x.kookId === m.id) || sameName[0]
     if (!c) {
       if (m.kind !== 'customer' && !m.customer.vipFloor) continue
-      const taken = customers.find((x) => x.kookName === m.nickname)
-      create.push({ ...view, problem: taken ? `名册里的「${m.nickname}」已对应其他 KOOK 账号` : '' })
+      create.push({ ...view, problem: '', namesake: customers.some(x => x.kookName === m.nickname) })
       continue
     }
     matched.add(c.id)
@@ -119,11 +119,10 @@ export function memberPlan(members, staff, customers) {
       same += 1
       continue
     }
-    const clash = changes.rename && customers.some((x) => x !== c && x.kookName === m.nickname)
     update.push({
-      ...view, customerId: c.id, linked: !!c.userId, changes,
+      ...view, customerId: c.id, userId: c.userId, updatedAt: c.updatedAt, linked: !!c.userId, changes,
       from: { kookName: c.kookName, kookTag: c.kookTag, vipFloor: c.vipFloor },
-      problem: clash ? `名册里已有另一位「${m.nickname}」` : '',
+      problem: changes.setId && sameName.length > 1 ? '顾客中有多位同名，请在顾客管理手动核对' : '',
     })
   }
   // 同一条名册按昵称对上了多位同名成员：无法判断是谁，都跳过。
@@ -149,10 +148,10 @@ const day = (t) => {
 
 /**
  * 应用管理员勾选的项。bind：[{ staffId, kookId }] 绑定已有员工；create：[{ key, kookId }] 新建员工并绑定；
- * customers：成员 ID 列表（名册新增或更新）。逐项按当前预览校验，在调用方的事务里写入，返回写入数量。
+ * customers：附带原顾客编号和更新时间的选中项。逐项按当前预览校验，在调用方的事务里写入，返回写入数量。
  */
 export function applyMemberSync(db, plan, { bind = [], create = [], customers = [] }, now = Date.now()) {
-  if (!Array.isArray(bind) || !Array.isArray(create) || !Array.isArray(customers)) fail(400, '同步内容格式错误')
+  if (![bind, create, customers].every(Array.isArray)) fail(400, '同步内容格式错误')
   const staff = db.load('staff')
   const used = new Set()
   for (const { staffId, kookId } of bind) {
@@ -184,26 +183,35 @@ export function applyMemberSync(db, plan, { bind = [], create = [], customers = 
   const list = db.load('customers')
   let created = 0
   let updated = 0
-  for (const memberId of new Set(customers.map(String))) {
+  const selected = new Set()
+  for (const input of customers) {
+    const memberId = input?.kookId
+    if (!memberId || selected.has(memberId)) fail(409, '请刷新成员预览后重新选择顾客')
+    selected.add(memberId)
     const add = plan.customers.create.find((c) => c.id === memberId)
     const change = plan.customers.update.find((c) => c.id === memberId)
     const item = add || change
     if (!item) fail(409, '名册变更已变化，请重新读取成员')
     if (item.problem) fail(409, item.problem)
+    if (input.userId !== (item.userId || '') || input.updatedAt !== (item.updatedAt ?? null)) {
+      fail(409, '顾客资料已变化，请刷新预览后再应用')
+    }
+    if ((item.changes?.setId || item.changes?.relevel || item.namesake) && input.confirmed !== true) {
+      fail(409, '请逐一核对同名顾客、KOOK 用户 ID 和历史 VIP 保底')
+    }
     const fields = { kookName: item.nickname, kookTag: item.tag, vipFloor: item.vipFloor, kookId: item.id, updatedAt: now }
     if (add) {
-      list.push({ id: nextCustomerId(list), ...fields, userId: '', note: '', source: 'KOOK 成员同步', createdAt: now })
+      list.push({ id: nextCustomerId(list, db), ...fields, userId: '', note: '', source: 'KOOK 成员同步', createdAt: now })
       created += 1
     } else {
       const c = list.find((x) => x.id === change.customerId)
       if (!c) fail(409, '名册变更已变化，请重新读取成员')
-      Object.assign(c, fields)
+      Object.assign(c, fields, { updatedAt: Math.max(c.updatedAt + 1, now) })
       updated += 1
     }
   }
   if (created || updated) {
-    db.save('customers', list)
-    syncVipFloors({ load: db.load, save: db.save }, list)
+    saveCustomers(db, list)
   }
   return { bound: bind.length, staffCreated: create.length, created, updated }
 }

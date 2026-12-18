@@ -1,10 +1,9 @@
 // 导入 KOOK 成员名单：按 KOOK 身份标签分成客服、打手和顾客。
-// 员工建资料但不开通登录（密码由管理员在后台「开通登录」时设置）；顾客进顾客名册，KOOK 等级作为关联后的 VIP 保底。
-// 先 planImport 生成预览，确认后 applyImport 在一个事务里写入。重复导入：已有员工跳过，已有顾客只更新标签、等级和来源。
+// 顾客建档但不开通登录。旧表可以没有 KOOK ID，重复导入时不能按昵称改别人的权益。
 import { randomBytes } from 'node:crypto'
 import { BOOSTER_RANKS, ROLE_TEXT } from '../src/constants/staff.js'
 import { VIP_NAMES } from '../src/constants/vip.js'
-import { nextCustomerId, syncVipFloors } from '../src/mock/customers.js'
+import { nextCustomerId, saveCustomers } from '../src/mock/identity.js'
 import { makeStaff } from '../src/mock/staff.js'
 import { nextId, textLen } from '../src/mock/util.js'
 
@@ -20,6 +19,7 @@ export function parseMembers(rows) {
   const tagCol = header.findIndex((c) => c === '等级或身份标签' || c === '身份标签')
   if (tagCol < 0) throw new Error('表格里找不到「等级或身份标签」列')
   const orderCol = header.indexOf('原始序号')
+  const idCol = header.findIndex(c => /^(?:KOOK\s*)?用户\s*ID$|^KOOK\s*ID$/i.test(c))
   const stamp = rows.slice(0, headerAt).flat().map(String).find((c) => /^\d{4}-\d{2}-\d{2}/.test(c.trim()))
   const date = stamp ? stamp.trim().slice(0, 10) : ''
   const members = []
@@ -27,7 +27,8 @@ export function parseMembers(rows) {
     const nickname = String(r[nameCol] ?? '').trim()
     if (!nickname) return
     const order = orderCol >= 0 && /^\d+$/.test(String(r[orderCol]).trim()) ? Number(r[orderCol]) : i + 1
-    members.push({ nickname, tag: String(r[tagCol] ?? '').trim(), order })
+    const kookId = idCol < 0 ? '' : String(r[idCol] ?? '').trim()
+    members.push({ nickname, tag: String(r[tagCol] ?? '').trim(), order, ...(kookId && { kookId }) })
   })
   return { date, members }
 }
@@ -64,6 +65,13 @@ export function planImport(db, { date, members }) {
   const label = (m) => `KOOK 名单${date ? ' ' + date : ''} 第 ${m.order} 位`
   const plan = { date, total: members.length, staff: [], skippedStaff: [], customers: [], updatedCustomers: [], sameCustomers: [], unknown: [], problems: [], games }
   const taken = new Set()
+  const counts = new Map()
+  for (const m of members) {
+    if (classify(m).kind !== 'customer') continue
+    for (const key of ['name:' + m.nickname, ...(m.kookId ? ['id:' + m.kookId] : [])]) {
+      counts.set(key, (counts.get(key) || 0) + 1)
+    }
+  }
   for (const m of members) {
     const c = classify(m)
     if (c.kind === 'unknown') {
@@ -76,11 +84,21 @@ export function planImport(db, { date, members }) {
         plan.problems.push({ ...m, reason: 'KOOK 昵称超过 32 个字' })
         continue
       }
-      const row = { kookName, kookTag: m.tag, vipFloor: c.vipFloor, source: label(m) }
-      const old = customers.find((x) => x.kookName === kookName)
-      if (!old) plan.customers.push(row)
-      else if (old.kookTag !== row.kookTag || old.vipFloor !== row.vipFloor || old.source !== row.source) plan.updatedCustomers.push({ ...row, id: old.id })
-      else plan.sameCustomers.push(row)
+      const kookId = m.kookId || ''
+      const row = { kookName, kookId, kookTag: m.tag, vipFloor: c.vipFloor, source: label(m) }
+      const old = kookId && customers.find(x => x.kookId === kookId)
+      const names = customers.filter(x => x.kookName === kookName)
+      const unchanged = x => x.kookName === kookName && x.kookTag === row.kookTag && x.vipFloor === row.vipFloor
+      if (kookId && (!/^[1-9]\d{0,19}$/.test(kookId) || counts.get('id:' + kookId) > 1)) {
+        plan.problems.push({ ...m, reason: 'KOOK 用户 ID 格式错误或重复，请核对' })
+      } else if (old) {
+        if (unchanged(old)) plan.sameCustomers.push(row)
+        else plan.updatedCustomers.push({ ...row, id: old.id, updatedAt: old.updatedAt })
+      } else if (!kookId && counts.get('name:' + kookName) === 1 && names.length === 1 && unchanged(names[0])) {
+        plan.sameCustomers.push(row)
+      } else if ((!kookId && (names.length || counts.get('name:' + kookName) > 1)) || names.some(x => !x.kookId)) {
+        plan.problems.push({ ...m, reason: '同名顾客缺少明确的 KOOK ID，未覆盖原档案，请人工核对' })
+      } else plan.customers.push(row)
       continue
     }
     const role = c.kind
@@ -153,14 +171,14 @@ export function applyImport(db, plan, now = Date.now()) {
     db.save('staff', staff)
     const customers = db.load('customers')
     for (const c of plan.customers) {
-      customers.push({ id: nextCustomerId(customers), ...c, userId: '', note: '', createdAt: now, updatedAt: now })
+      customers.push({ id: nextCustomerId(customers, db), ...c, userId: '', note: '', createdAt: now, updatedAt: now })
     }
     for (const c of plan.updatedCustomers) {
       const old = customers.find((x) => x.id === c.id)
-      if (old) Object.assign(old, { kookTag: c.kookTag, vipFloor: c.vipFloor, source: c.source, updatedAt: now })
+      if (!old || !c.kookId || old.kookId !== c.kookId || old.updatedAt !== c.updatedAt) throw new Error('档案已变化，请重新预览')
+      Object.assign(old, { kookName: c.kookName, kookTag: c.kookTag, vipFloor: c.vipFloor, source: c.source, updatedAt: now })
     }
-    db.save('customers', customers)
-    syncVipFloors({ load: db.load, save: db.save }, customers)
+    saveCustomers(db, customers)
     const result = { staff: plan.staff.length, customers: plan.customers.length, updated: plan.updatedCustomers.length }
     db.identify('local')
     db.audit('kook.import', `员工 ${result.staff} · 顾客 ${result.customers} · 更新 ${result.updated}`)

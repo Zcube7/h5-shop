@@ -75,8 +75,9 @@ describe('预览', () => {
     expect(update['201']).toMatchObject({ customerId: 2, linked: true, vipFloor: 3, changes: { setId: false, rename: true, relevel: true, retag: true }, from: { kookName: '旧名', vipFloor: 2 } })
     expect(plan.customers.same).toBe(1)
     expect(plan.customers.create.map((c) => [c.id, c.vipFloor, c.problem])).toEqual([
-      ['204', 0, ''], ['205', 3, '名册里的「冲突名」已对应其他 KOOK 账号'],
+      ['204', 0, ''], ['205', 3, ''],
     ])
+    expect(plan.customers.create[1].namesake).toBe(true)
     expect(plan.rosterAway.map((c) => c.kookName)).toEqual(['离开的人', '冲突名'])
     expect(plan.counts).toEqual({ members: 13, staffRoles: 7, customerRoles: 5, unknown: 1 })
   })
@@ -182,7 +183,17 @@ describe('读取、预览与应用', () => {
     const row = data.plan.staff.find((r) => r.staffId === s.id)
     expect(row).toMatchObject({ status: 'auto', candidates: [{ id: '101' }] })
 
-    const result = await admin.post('/admin/kook/members/apply', { fetchedAt: data.fetchedAt, bind: [{ staffId: s.id, kookId: '101' }], customers: ['203', '204'] })
+    const selection = { fetchedAt: data.fetchedAt, bind: [{ staffId: s.id, kookId: '101' }] }
+    const { userId, updatedAt } = data.plan.customers.update[0]
+    const update = { kookId: '203', userId, updatedAt, confirmed: true }
+    for (const stale of [{ confirmed: false }, { userId: 'other' }, { updatedAt: updatedAt - 1 }, { userId: '', updatedAt: null }]) {
+      const res = await admin.request('/admin/kook/members/apply', { method: 'POST', body: { ...selection, customers: [{ ...update, ...stale }] } })
+      expect(res.code).toBe(409)
+      expect(shop.db.load('customers')[0].kookId).toBe('')
+    }
+    const result = await admin.post('/admin/kook/members/apply', {
+      ...selection, customers: [update, { kookId: '204', userId: '', updatedAt: null }],
+    })
     expect(result).toEqual({ bound: 1, staffCreated: 0, created: 1, updated: 1 })
     expect((await admin.get('/admin/staff/list')).find((x) => x.id === s.id).kookId).toBe('101')
     const roster = (await admin.get('/admin/customers/list', {})).list
@@ -210,7 +221,7 @@ describe('读取、预览与应用', () => {
     const result = await admin.post('/admin/kook/members/apply', {
       fetchedAt: data.fetchedAt,
       create: [{ key: 'booster:uu', kookId: '402' }, { key: 'cs:饼子', kookId: '403' }, { key: 'booster:Yz', kookId: '404' }],
-      customers: ['404'],
+      customers: [{ kookId: '404', userId: data.plan.customers.update[0].userId, updatedAt: data.plan.customers.update[0].updatedAt, confirmed: true }],
     })
     expect(result).toEqual({ bound: 0, staffCreated: 3, created: 0, updated: 1 })
     const staff = await admin.get('/admin/staff/list')

@@ -1,11 +1,16 @@
 // KOOK 推广渠道：新建、导入、停用链接，按链接统计进服留存，把被邀请的人对上成员并算消费，成员邀请排行。
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { openDatabase } from '../server/database.mjs'
 import { codeOf, createKookInvites } from '../server/kook-invites.mjs'
 import { labelOf } from '../server/audit-labels.mjs'
+import { createKookStats } from '../server/kook-stats.mjs'
+import { backfillOrderSources } from '../server/kook-attribution.mjs'
+import { blankOrder } from '../src/mock/orders.js'
+import { migratePeople } from '../server/people-v4.mjs'
+import { legacyDatabase } from './fixtures/legacy-db.js'
 
 const DAY = 86400e3
 const G = '3001'
@@ -63,14 +68,23 @@ function fakeKook() {
 const invitee = (tag, { joined = T0 - DAY, active = T0 - 3600e3, left = false } = {}) =>
   ({ status: left ? 254 : 0, joined_time: joined, active_time: active, show_name: '**X#' + tag })
 
-function setup({ members = [], orders = [] } = {}) {
+function setup({ members = [] } = {}) {
   const kook = fakeKook()
   const latest = { guildId: G, at: T0, byId: new Map(members.map((m) => [m.id, m])) }
-  // 订单直接给假数据，只验证按买家汇总消费的口径。
-  const view = { ...db, load: (k) => (k === 'orders' ? orders : db.load(k)) }
-  const inv = createKookInvites({ db: view, call: kook.call, membersOf: () => latest, now: () => T0, log: quiet })
-  return { kook, inv }
+  const inv = createKookInvites({ db, call: kook.call, membersOf: () => latest, now: () => T0, log: quiet })
+  return { kook, inv, latest }
 }
+
+function buyer(kookId = '601') {
+  db.save('users', [{ id: '20001', username: 'kook-1', nickname: '顾客甲', managed: true, joinedAt: T0 - DAY }])
+  db.save('customers', [{ id: 1, kookName: '顾客甲', kookId, userId: '20001', createdAt: T0 - DAY }])
+}
+
+const order = (id, createdAt, fields) => blankOrder({
+  id, createdAt, userId: '20001', amount: 1000, offlineService: true, status: 'serving', firstStartedAt: createdAt,
+  contactType: 'kook', contact: '顾客甲', gameId: '测试', goods: { deliverMode: 'service' }, ...fields,
+})
+const source = id => db.sql.prepare('SELECT url_code FROM kook_order_sources WHERE order_id=?').get(id).url_code
 
 describe('KOOK 推广渠道', () => {
   it('从链接里取邀请码', () => {
@@ -118,7 +132,7 @@ describe('KOOK 推广渠道', () => {
     expect(db.sql.prepare('SELECT total,kept,lost FROM kook_invite_daily').get()).toEqual({ total: 64, kept: 63, lost: 1 })
   })
 
-  it('消费：对上的人在 KOOK 顾客名册里、关联了买家，按 VIP 累计消费的口径算', async () => {
+  it('邀请数据晚于订单到达，只补下单时已经入服的关联买家，按有效消费统计', async () => {
     const members = [
       { id: '601', identify_num: '0601', joined_at: T0 - DAY },
       { id: '602', identify_num: '0602', joined_at: T0 - DAY },
@@ -131,19 +145,173 @@ describe('KOOK 推广渠道', () => {
       { id: 2, kookName: '顾客乙', kookTag: '板板', vipFloor: 0, kookId: '602', userId: '20002', createdAt: T0 },
       { id: 3, kookName: '顾客丙', kookTag: '板板', vipFloor: 0, kookId: '603', createdAt: T0 },
     ])
-    const orders = [
-      { id: 'o1', userId: '20001', status: 'completed', amount: 5000, createdAt: T0 },
-      { id: 'o2', userId: '20001', status: 'completed', amount: 3000, createdAt: T0 },
-      { id: 'o3', userId: '20002', status: 'refunded', amount: 9900, createdAt: T0 },
-    ]
-    const { kook, inv } = setup({ members, orders })
+    db.save('orders', [
+      order('before', T0 - DAY - 1),
+      order('o1', T0, { status: 'completed', amount: 5000 }),
+      order('o2', T0, { status: 'completed', amount: 3000 }),
+      order('o3', T0, { userId: '20002', status: 'refunded', amount: 9900 }),
+    ])
+    const { kook, inv } = setup({ members })
     const link = await inv.create({ label: '老客推荐' })
     kook.links.get(link.urlCode).invitees = members.map((m) => invitee(m.identify_num, { joined: m.joined_at }))
     await inv.syncAll()
     expect(inv.list().links[0]).toMatchObject({ matched: 3, roster: 3, buyers: 1, orders: 2, spent: 8000 })
+    expect(source('before')).toBeNull()
+    expect(source('o1')).toBe(link.urlCode)
   })
 
-  it('导入已有链接、成员邀请排行；停用：后台建的在 KOOK 上删除，导入的只停止统计', async () => {
+  it('甲首获、乙回流，建单后跨渠道开工不移单，退款只冲原渠道，离开期间不归因', async () => {
+    buyer()
+    const first = T0 - DAY
+    const { kook, inv, latest } = setup({ members: [{ id: '601', identify_num: '0601', joined_at: first }] })
+    const stats = createKookStats({ db, call: kook.call, now: () => T0, log: quiet })
+    const a = (await inv.create({ label: '甲' })).urlCode
+    const b = (await inv.create({ label: '乙' })).urlCode
+    const link = code => inv.list().links.find(x => x.urlCode === code)
+    kook.links.get(a).invitees = [invitee('0601', { joined: first })]
+    await inv.syncAll()
+    db.save('orders', [order('A', first + 1000, { status: 'dispatching', firstStartedAt: null })])
+    expect(source('A')).toBe(a)
+    expect(link(a).spent).toBe(0)
+    stats.onExit({ target_id: G, extra: { body: { user_id: '601', exited_at: first + 10000 } } })
+    db.save('orders', [order('outside', first + 11000)])
+    const second = first + 20000
+    stats.onJoin({ target_id: G, extra: { body: { user_id: '601', joined_at: second } } })
+    db.save('orders', [order('B', second + 1000, { amount: 1800 })])
+    expect(source('B')).toBeNull()
+    latest.byId.get('601').joined_at = second
+    kook.links.get(a).invitees[0].status = 254
+    kook.links.get(b).invitees = [invitee('0601', { joined: second })]
+    await inv.syncAll()
+    expect(source('outside')).toBeNull()
+    expect(source('B')).toBe(b)
+    const old = db.load('orders').find(o => o.id === 'A')
+    db.save('orders', [{ ...old, status: 'serving', firstStartedAt: T0 }])
+    expect(link(a)).toMatchObject({ firstCustomers: 1, returningCustomers: 0, roster: 0, orders: 1, spent: 1000 })
+    expect(link(b)).toMatchObject({ firstCustomers: 0, returningCustomers: 1, roster: 1, orders: 1, spent: 1800 })
+    db.save('orders', [{ ...db.load('orders').find(o => o.id === 'A'), status: 'refunded', refundedAt: T0 }])
+    expect(link(a)).toMatchObject({ orders: 0, buyers: 0, spent: 0 })
+    expect(link(b)).toMatchObject({ orders: 1, buyers: 1, spent: 1800 })
+    expect(source('A')).toBe(a)
+  })
+
+  it('缺少绑定的旧单保持未知，已绑定但延迟同步的订单按下单快照补齐，之后换绑不改消费', async () => {
+    buyer('')
+    db.save('orders', [order('none', T0 - 20)])
+    const bind = kookId => db.save('customers', [{ ...db.load('customers')[0], kookId, updatedAt: T0 - 10 }])
+    bind('601')
+    db.save('orders', [order('old', T0 - 9)])
+    bind('602')
+    db.save('orders', [order('new', T0)])
+    const { kook, inv } = setup({ members: ['601', '602'].map(id => ({ id, identify_num: id, joined_at: T0 - DAY })) })
+    const codes = []
+    for (const id of ['601', '602']) {
+      const { urlCode } = await inv.create({ label: id })
+      codes.push(urlCode)
+      kook.links.get(urlCode).invitees = [invitee(id)]
+    }
+    await inv.syncAll()
+    bind('601')
+    await inv.syncAll()
+    expect(['none', 'old', 'new'].map(source)).toEqual([null, ...codes])
+    expect(inv.list().links.map(row => row.spent)).toEqual([1000, 1000])
+  })
+
+  it('同服时间和编号重合、多个链接对应同一进服、跨服同一账号均不能猜测归属', async () => {
+    buyer()
+    const first = { id: '601', identify_num: '0601', joined_at: T0 - DAY }
+    const { kook, inv, latest } = setup({ members: [first, { ...first, id: '602', joined_at: first.joined_at + 1000 }] })
+    const a = (await inv.create({ label: '甲' })).urlCode
+    kook.links.get(a).invitees = [invitee('0601')]
+    await inv.syncAll()
+    expect(inv.list().links[0].matched).toBe(0)
+    latest.byId.delete('602')
+    const b = (await inv.create({ label: '乙' })).urlCode
+    kook.links.get(b).invitees = [invitee('0601')]
+    db.save('orders', [order('same', T0)])
+    await inv.syncAll()
+    expect(source('same')).toBeNull()
+    db.sql.prepare("UPDATE kook_invites SET guild_id='5002' WHERE url_code=?").run(b)
+    db.sql.prepare('UPDATE kook_invite_members SET joined_at=? WHERE url_code=?').run(T0 - 5000, b)
+    db.save('orders', [order('other', T0)])
+    expect(source('other')).toBeNull()
+    db.save('settings', { ...db.load('settings'), kook: { guildId: G } })
+    db.save('orders', [order('known', T0)])
+    expect(source('known')).toBe(a)
+  })
+
+  it('升级时不向后改绑过的顾客追溯，重复回填不改已确认的订单', async () => {
+    buyer()
+    const { kook, inv } = setup({ members: [{ id: '601', identify_num: '1', joined_at: T0 - DAY }] })
+    const { urlCode } = await inv.create({ label: '甲' })
+    kook.links.get(urlCode).invitees = [invitee('1')]
+    await inv.syncAll()
+    db.save('orders', [order('older', T0 - 10), order('later', T0)])
+    db.sql.exec('DELETE FROM kook_order_sources')
+    db.sql.prepare('UPDATE customer_roster SET updated_at=?').run(T0 - 5)
+    backfillOrderSources(db.sql)
+    db.sql.prepare('UPDATE customer_roster SET kook_id=NULL').run()
+    backfillOrderSources(db.sql)
+    expect(source('older')).toBeNull()
+    expect(source('later')).toBe(urlCode)
+  })
+
+  it('指定频道在另一个服务器时，不能用默认服同名同编号成员匹配', async () => {
+    buyer()
+    const { kook, inv } = setup({ members: [{ id: '601', joined_at: T0 - DAY, identify_num: '0601' }] })
+    const original = kook.call.get
+    kook.call.get = (path, q) => path === '/channel/view' ? { guild_id: '8888', name: '其他服' } : original(path, q)
+    const { urlCode } = await inv.create({ label: '其他服', channelId: '512' })
+    kook.links.get(urlCode).invitees = [invitee('0601')]
+    await inv.syncAll()
+    db.save('orders', [order('other', T0)])
+    expect(source('other')).toBeNull()
+    expect(inv.list().links[0]).toMatchObject({ roster: 0, matched: 0, spent: 0 })
+  })
+
+  it('从 v10 升级，成员表或进服事件能唯一确认的才回填，保留其余旧邀请记录', () => {
+    const path = join(root, 'v10')
+    legacyDatabase(path, 10, writer => {
+      const { sql } = writer
+      for (let i = 1; i <= 4; i++) {
+        const id = '2000' + i
+        writer.user({ id, username: 'u' + i, nickname: '顾客' + i, joinedAt: 1, status: 'active' })
+        writer.order({ id: 'o' + i, userId: id, createdAt: T0, status: 'serving', offlineService: true, firstStartedAt: T0 })
+      }
+      sql.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE')
+      migratePeople(sql)
+      sql.exec('COMMIT; PRAGMA foreign_keys=ON')
+      for (const name of ['roster-v5', 'roster-v6', 'order-v7', 'kook-welcome-v8', 'kook-role-v9', 'kook-stats-v10']) {
+        sql.exec(readFileSync(new URL('../server/' + name + '.sql', import.meta.url), 'utf8'))
+      }
+      sql.prepare(`INSERT INTO kook_invites(url_code,guild_id,url,label,origin,created_at,added_at)
+        VALUES('old',?,'example','旧渠道','imported',1,1)`).run(G)
+      const joined = i => T0 - DAY + i * 10000
+      for (let i = 1; i <= 4; i++) {
+        sql.prepare('INSERT INTO customer_roster(kook_name,kook_id,user_id,created_at,updated_at) VALUES(?,?,?,1,1)')
+          .run('顾客' + i, '60' + i, '2000' + i)
+        sql.prepare("INSERT INTO kook_invite_members(url_code,joined_at,tag,user_id) VALUES('old',?,?,?)")
+          .run(joined(i), '060' + i, '60' + i)
+      }
+      sql.prepare("INSERT INTO kook_member_activity(guild_id,user_id,joined_at,seen_at) VALUES(?,'601',?,?)").run(G, joined(1), T0)
+      const event = sql.prepare("INSERT INTO kook_member_events(guild_id,user_id,type,source,at,day) VALUES(?,?,'join','event',?,'2026-12-17')")
+      event.run(G, '602', joined(2))
+      event.run(G, '603', joined(3))
+      event.run(G, '999', joined(3) + 500)
+      event.run('9999', '604', joined(4))
+    })
+    const upgraded = openDatabase(path)
+    try {
+      expect(upgraded.sql.prepare('SELECT user_id,verified FROM kook_invite_members ORDER BY user_id').all()).toEqual([
+        { user_id: '601', verified: 1 }, { user_id: '602', verified: 1 },
+        { user_id: '603', verified: 0 }, { user_id: '604', verified: 0 },
+      ])
+      expect(upgraded.sql.prepare('SELECT url_code FROM kook_order_sources ORDER BY order_id').all().map(row => row.url_code))
+        .toEqual(['old', 'old', null, null])
+    } finally { upgraded.close() }
+  })
+
+  it('导入已有链接、成员邀请排行；停用时只删除后台创建的链接', async () => {
     const { kook, inv } = setup({ members: [{ id: '700', nickname: '热心老顾客', identify_num: '7000', joined_at: T0 - 100 * DAY }] })
     kook.links.set('Old1', { url: 'https://kook.top/Old1', channel_id: '0', user: { id: '700', username: 'u700', identify_num: '7000' }, invitees: [invitee('1'), invitee('2'), invitee('3', { left: true })] })
     db.save('customers', [{ id: 1, kookName: '热心老顾客', kookTag: 'v3', vipFloor: 3, kookId: '700', createdAt: T0 }])
@@ -166,7 +334,9 @@ describe('KOOK 推广渠道', () => {
   })
 
   it('一条链接统计失败不影响其他链接，记下原因', async () => {
-    const { kook, inv } = setup()
+    buyer()
+    db.save('orders', [order('delayed', T0)])
+    const { kook, inv } = setup({ members: [{ id: '601', identify_num: '1', joined_at: T0 - DAY }] })
     const a = await inv.create({ label: '甲' })
     const b = await inv.create({ label: '乙' })
     kook.links.get(b.urlCode).invitees = [invitee('1')]
@@ -177,6 +347,7 @@ describe('KOOK 推广渠道', () => {
     expect(rows.lastError).toBe('KOOK 限流')
     expect(rows.links.find((l) => l.label === '甲').syncError).toBe('KOOK 限流')
     expect(rows.links.find((l) => l.label === '乙').total).toBe(1)
+    expect(source('delayed')).toBe(b.urlCode)
   })
 
   it('审计有中文名', () => {

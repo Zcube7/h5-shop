@@ -1,7 +1,7 @@
 // KOOK 身份组与频道权限自动同步（双向打通）：
 // 1. 订单结算（首次完成）触发顾客 VIP 升级：授予新等级身份组、移除旧等级身份组，并私信发送 VIP 升级贺卡；
 // 2. 后台调整在职打手等级：同步新旧打手等级身份组；仅在等级晋升时私信发送升级贺卡，降级不发；
-// 3. 后台将员工设为「停用」：立即移除其内部派单频道个人权限（channel-role/delete）与员工身份组（guild-role/revoke）。
+// 3. 停用员工、解绑或换绑时，收回原账号的派单频道个人权限与员工身份组。
 import { BOOSTER_RANKS, boosterRankOrder } from '../src/constants/staff.js'
 import { VIP_NAMES } from '../src/constants/vip.js'
 import { boosterProfile } from '../src/mock/boosterProfiles.js'
@@ -9,7 +9,6 @@ import { kookSettings } from '../src/mock/seed.js'
 import { vipLevelOf } from '../src/mock/stats.js'
 import { fail } from '../src/mock/util.js'
 import { boosterUpgradeCard, vipUpgradeCard } from './kook-cards.mjs'
-import { fetchGuildMembers } from './kook-channels.mjs'
 import { classify } from './kook-import.mjs'
 
 const BATCH = 20
@@ -207,6 +206,18 @@ export function createRoleSyncHandler({
     ).run(kind, dedupeKey, subjectId, subjectName, kookUserId, guildId, summary, JSON.stringify(payload), at, at)
   }
 
+  // 只统计已结单且未退款的订单。写入钩子在订单落库之后调用，重试时也用同一口径复核。
+  function settledSpend(userId, orderId) {
+    return sql.prepare(`SELECT coalesce(sum(amount), 0) AS total, max(id = ?) AS includesOrder
+      FROM orders WHERE user_id = ? AND doc->>'deliveredAt' IS NOT NULL AND status NOT IN ('cancelled', 'refunded')`)
+      .get(orderId, userId)
+  }
+
+  function customerOf(userId) {
+    return sql.prepare(`SELECT c.id, c.kook_id, c.kook_name, u.vip_floor, u.status
+      FROM customer_roster c JOIN users u ON u.id = c.user_id WHERE c.user_id = ?`).get(userId)
+  }
+
   // —— 1. 订单写入事务钩子：仅在订单首次完成结算（deliveredAt 从空变为非空）时核算顾客是否升 VIP ——
   function onOrderWrite(oldOrder, newOrder, at) {
     if (suppressed) return
@@ -215,20 +226,12 @@ export function createRoleSyncHandler({
     const k = kookSettings(s)
     if (!k.roleSyncEnabled || !k.roleGuildId) return
 
-    const user = db.load('users').find((u) => u.id === newOrder.userId)
-    if (!user) return
-    const customer = db.load('customers').find((c) => c.userId === user.id)
-    if (!customer || (!customer.kookId && !customer.kookName)) return
+    const customer = customerOf(newOrder.userId)
+    if (!customer) return
 
-    let spentBefore = 0
-    for (const o of db.load('orders')) {
-      if (o.userId !== user.id || o.id === newOrder.id) continue
-      if (o.deliveredAt == null || o.status === 'cancelled' || o.status === 'refunded') continue
-      spentBefore += o.amount
-    }
-    const spentAfter = spentBefore + newOrder.amount
-    const oldLevel = vipLevelOf(spentBefore, s.vipThresholds, user.vipFloor)
-    const newLevel = vipLevelOf(spentAfter, s.vipThresholds, user.vipFloor)
+    const { total } = settledSpend(newOrder.userId, newOrder.id)
+    const oldLevel = vipLevelOf(total - newOrder.amount, s.vipThresholds, customer.vip_floor)
+    const newLevel = vipLevelOf(total, s.vipThresholds, customer.vip_floor)
     if (newLevel <= oldLevel) return
 
     const newRoleId = k.vipRoleIds[newLevel] || ''
@@ -239,8 +242,8 @@ export function createRoleSyncHandler({
       .filter(([lv, rid]) => Number(lv) !== newLevel && rid && rid !== newRoleId && rid !== oldRoleId)
       .map(([, rid]) => rid)
 
-    const displayName = customer.kookName || user.nickname || '老板'
-    const dm = k.vipCardEnabled
+    const displayName = customer.kook_name || '老板'
+    const dm = newRoleId && k.vipCardEnabled
       ? {
           kind: 'vip',
           name: displayName,
@@ -252,20 +255,17 @@ export function createRoleSyncHandler({
           image: k.vipCardImage,
         }
       : null
-    if (!grantRoleIds.length && !revokeRoleIds.length && !otherVipRoleIds.length && !dm) return
-
     insertTask({
       kind: 'vip_upgrade',
       dedupeKey: `vip:${newOrder.id}:${newLevel}`,
-      subjectId: user.id,
+      subjectId: newOrder.userId,
       subjectName: displayName,
-      kookUserId: String(customer.kookId || '').trim(),
+      kookUserId: customer.kook_id || '',
       guildId: k.roleGuildId,
       summary: `${VIP_NAMES[oldLevel]} → ${VIP_NAMES[newLevel]}（订单 ${newOrder.id}）`,
       payload: {
         orderId: newOrder.id,
         customerId: customer.id,
-        kookName: customer.kookName || '',
         oldLevel,
         newLevel,
         grantRoleIds,
@@ -283,7 +283,6 @@ export function createRoleSyncHandler({
     if (suppressed) return
     if (typeof actor !== 'string' || !actor.startsWith('staff:')) return
     const operatorId = actor.slice('staff:'.length)
-    if (oldStaff && operatorId === newStaff.id) return
     const operator = sql.prepare('SELECT role FROM staff WHERE id=?').get(operatorId)
     if (!operator || !['admin', 'cs'].includes(operator.role)) return
 
@@ -292,10 +291,10 @@ export function createRoleSyncHandler({
     if (!k.roleSyncEnabled) return
 
     const kookId = String(newStaff.kookId || '').trim()
-    if (!/^\d{1,20}$/.test(kookId)) return
-
-    // (a) 员工被设为「停用」：立刻移除内部派单频道个人权限与员工身份组
-    if (oldStaff?.status === 'active' && newStaff.status === 'disabled') {
+    const oldKookId = String(oldStaff?.kookId || '').trim()
+    const disabled = oldStaff?.status === 'active' && newStaff.status === 'disabled'
+    // (a) 停用、解绑和换绑时只收回原账号。换绑后继续为新账号排队同步。
+    if (oldKookId && (disabled || oldKookId !== kookId)) {
       const deleteChannelIds = [
         ...new Set(
           [k.csChannelId, k.boosterChannelId]
@@ -304,7 +303,7 @@ export function createRoleSyncHandler({
         ),
       ]
       const knownRevoke = []
-      for (const st of [oldStaff, newStaff].filter(Boolean)) {
+      for (const st of oldKookId === kookId ? [oldStaff, newStaff] : [oldStaff]) {
         if (st.role === 'booster') {
           const rank = boosterProfile(st).rank
           if (rank && k.boosterRoleIds[rank]) knownRevoke.push(k.boosterRoleIds[rank])
@@ -322,9 +321,9 @@ export function createRoleSyncHandler({
         kind: 'staff_disable',
         subjectId: newStaff.id,
         subjectName: newStaff.name || newStaff.id,
-        kookUserId: kookId,
+        kookUserId: oldKookId,
         guildId: k.roleGuildId || '',
-        summary: '停用员工：收回派单频道权限与员工身份组',
+        summary: (disabled ? '停用员工' : '解除原账号绑定') + '：收回派单频道权限与员工身份组',
         payload: {
           grantRoleIds: [],
           revokeRoleIds,
@@ -334,17 +333,17 @@ export function createRoleSyncHandler({
         },
         at,
       })
-      return
     }
 
-    if (newStaff.status !== 'active') return
+    if (newStaff.status !== 'active' || !/^\d{1,20}$/.test(kookId)) return
+    if (oldStaff && operatorId === newStaff.id) return
 
     // (b) 在职打手等级变更：同步新旧等级身份组；仅晋升时发升级贺卡，降级不发
     if (
       newStaff.role === 'booster'
       && oldStaff?.status === 'active'
       && oldStaff?.role === 'booster'
-      && String(oldStaff.kookId || '').trim() === kookId
+      && oldKookId === kookId
     ) {
       const oldRank = boosterProfile(oldStaff).rank
       const newRank = boosterProfile(newStaff).rank
@@ -366,7 +365,7 @@ export function createRoleSyncHandler({
             .filter(([r, rid]) => r !== newRank && rid && rid !== newRoleId && rid !== oldRoleId)
             .map(([, rid]) => rid)
         : []
-      const dm = isUpgrade && k.boosterCardEnabled
+      const dm = newRoleId && isUpgrade && k.boosterCardEnabled
         ? {
             kind: 'booster',
             name: newStaff.name || '打手',
@@ -410,7 +409,7 @@ export function createRoleSyncHandler({
     if (!k.roleGuildId) return
     const reenabled = oldStaff?.status === 'disabled'
     const transferred = oldStaff?.status === 'active' && oldStaff.role !== newStaff.role
-    const newlyBound = String(oldStaff?.kookId || '').trim() !== kookId
+    const newlyBound = oldKookId !== kookId
     if (!reenabled && !transferred && !newlyBound) return
 
     const expectedRoleId = newStaff.role === 'booster'
@@ -419,7 +418,7 @@ export function createRoleSyncHandler({
         ? (k.csRoleId || '')
         : ''
     let prevRoleId = ''
-    if (transferred && String(oldStaff?.kookId || '').trim() === kookId) {
+    if (transferred && oldKookId === kookId) {
       prevRoleId = oldStaff.role === 'booster'
         ? (k.boosterRoleIds[boosterProfile(oldStaff).rank] || '')
         : oldStaff.role === 'cs'
@@ -476,34 +475,68 @@ export function createRoleSyncHandler({
       .run(status, attempts, error || null, status === 'sent' || status === 'blocked' ? now() : null, row.id)
   }
 
-  async function resolveMissingKookId(row, payload) {
-    if (!row.guild_id || !payload.kookName) {
-      return { error: '顾客尚未绑定 KOOK 用户 ID，请在顾客名册补填后重试' }
-    }
-    const { rawMembers } = await fetchGuildMembers(call, row.guild_id)
-    const target = String(payload.kookName).trim()
-    let matches = rawMembers.filter((m) => !m.bot && String(m.nickname || m.username || '').trim() === target)
-    if (!matches.length) {
-      matches = rawMembers.filter((m) => !m.bot && String(m.username || '').trim() === target)
-    }
-    if (!matches.length) {
-      return { error: `未在 KOOK 服务器找到昵称为「${target}」的成员，请在顾客名册补填 KOOK 用户 ID` }
-    }
-    if (matches.length > 1) {
-      return { error: `KOOK 服务器内有 ${matches.length} 位同名「${target}」，请在顾客名册手动填写准确的 KOOK 用户 ID` }
-    }
-    const resolvedId = String(matches[0].id)
-    db.transaction(() => {
-      sql.prepare('UPDATE kook_role_tasks SET kook_user_id=? WHERE id=?').run(resolvedId, row.id)
-      if (payload.customerId != null) {
-        const taken = sql.prepare('SELECT 1 FROM customer_roster WHERE kook_id=? AND id<>?').get(resolvedId, payload.customerId)
-        if (!taken) {
-          sql.prepare('UPDATE customer_roster SET kook_id=?,updated_at=? WHERE id=? AND (kook_id IS NULL OR kook_id=\'\')')
-            .run(resolvedId, now(), payload.customerId)
-        }
+  // 队列中的身份、等级和配置仅为快照。每次重试及跨网络等待后的写操作前均核对当前状态。
+  function checkTask(row, payload) {
+    const settings = db.load('settings')
+    const k = kookSettings(settings)
+    if (!k.roleSyncEnabled) return { skip: '身份组同步已关闭' }
+    if (!k.roleGuildId || k.roleGuildId !== row.guild_id) return { skip: '同步服务器已变更，请人工核对' }
+
+    let expectedRole = ''
+    let validRoles
+    if (row.kind === 'vip_upgrade') {
+      const customer = customerOf(row.subject_id)
+      if (!customer || customer.id !== payload.customerId || customer.status !== 'active') {
+        return { skip: '顾客已停用或归属已变更' }
       }
-    })
-    return { userId: resolvedId }
+      if (row.kook_user_id && row.kook_user_id !== customer.kook_id) return { skip: '顾客的 KOOK 绑定已变更' }
+      const spend = settledSpend(row.subject_id, payload.orderId)
+      if (!spend.includesOrder || vipLevelOf(spend.total, settings.vipThresholds, customer.vip_floor) !== payload.newLevel) {
+        return { skip: '订单已失效或顾客当前 VIP 等级已变更' }
+      }
+      expectedRole = k.vipRoleIds[payload.newLevel]
+      if (!expectedRole) return { skip: '未配置该等级的 VIP 身份组，保留原身份组且不发贺卡' }
+      validRoles = Object.values(k.vipRoleIds)
+      // user_id、kook_id 均有唯一约束。未绑定时仅允许管理员补填后重试，绝不搜索同名成员。
+      if (!/^[1-9]\d{0,19}$/.test(customer.kook_id || '')) {
+        return { failed: '请在顾客管理中核对并补填 KOOK 用户 ID 后重试' }
+      }
+      if (!row.kook_user_id) {
+        row.kook_user_id = customer.kook_id
+        sql.prepare('UPDATE kook_role_tasks SET kook_user_id=? WHERE id=?').run(row.kook_user_id, row.id)
+      }
+    } else {
+      if (!/^[1-9]\d{0,19}$/.test(row.kook_user_id)) return { skip: '员工 KOOK 用户 ID 无效' }
+      const owner = sql.prepare("SELECT id,role,rank FROM v_staff WHERE kook_id=? AND status='active'").get(row.kook_user_id)
+      validRoles = [...Object.values(k.boosterRoleIds), k.csRoleId, ...k.extraStaffRoleIds]
+      if (row.kind === 'staff_disable') {
+        if (owner) return { skip: '该 KOOK 账号已绑定在职员工，取消原撤权任务' }
+        if (payload.deleteChannelIds?.some((id) => ![k.csChannelId, k.boosterChannelId].includes(id))) {
+          return { skip: '派单频道已变更，请人工核对原账号权限' }
+        }
+      } else {
+        if (!owner || owner.id !== row.subject_id) return { skip: '员工已停用或 KOOK 绑定已变更' }
+        if (row.kind === 'booster_rank' && (owner.role !== 'booster' || owner.rank !== payload.newRank)) {
+          return { skip: '员工岗位或打手等级已变更' }
+        }
+        // 先停用再启用，或者降级后又恢复原等级时，状态相同也不能重播更早的晋升贺卡。
+        const newer = sql.prepare(`SELECT 1 FROM kook_role_tasks WHERE id>? AND subject_id=? AND kook_user_id=?
+          AND kind<>'vip_upgrade' LIMIT 1`).get(row.id, row.subject_id, row.kook_user_id)
+        if (newer) return { skip: '该员工已有更新的身份组任务' }
+        if (owner.role === 'booster') expectedRole = k.boosterRoleIds[owner.rank] || ''
+        if (owner.role === 'cs') expectedRole = k.csRoleId
+      }
+    }
+    const grants = payload.grantRoleIds || []
+    const revoked = [
+      ...(payload.revokeRoleIds || []), ...(payload.otherVipRoleIds || []),
+      ...(payload.otherBoosterRoleIds || []), ...(payload.allStaffRoleIds || []),
+    ]
+    const matches = expectedRole ? grants.length === 1 && grants[0] === expectedRole : !grants.length
+    if (!matches || revoked.some((id) => !validRoles.includes(id))) {
+      return { skip: '身份组映射或岗位已变更，请人工核对' }
+    }
+    return { k }
   }
 
   async function renderDmContent(dm, guildId) {
@@ -544,38 +577,47 @@ export function createRoleSyncHandler({
       dm: rawProgress.dm || '',
     }
     const attempts = Number(row.attempts) + 1
-    let kookUserId = String(row.kook_user_id || '').trim()
     const guildId = String(row.guild_id || '').trim()
 
-    try {
-      if (!kookUserId) {
-        const resolved = await resolveMissingKookId(row, payload)
-        if (resolved.error) {
-          state.lastError = resolved.error
-          settleTask(row, 'skipped', resolved.error, attempts)
-          return
-        }
-        kookUserId = resolved.userId
-      }
+    function currentSettings() {
+      const { k, skip, failed } = checkTask(row, payload)
+      if (failed) state.lastError = failed
+      if (!k) settleTask(row, failed ? 'failed' : 'skipped', failed || skip, attempts)
+      return k
+    }
 
+    try {
+      if (!currentSettings()) return
+      const kookUserId = row.kook_user_id
       const grantSet = new Set((payload.grantRoleIds || []).map(String).filter(Boolean))
       const revokeSet = new Set((payload.revokeRoleIds || []).map(String).filter((rid) => rid && !grantSet.has(rid)))
+      let memberReadError
 
       // 查询成员当前持有的身份组：停用员工时一并清理其他已配置员工组；升 VIP/打手调级时一并清理残留旧等级组。
       if (
         guildId
-        && (payload.allStaffRoleIds?.length || payload.otherVipRoleIds?.length || payload.otherBoosterRoleIds?.length)
+        && (grantSet.size || payload.allStaffRoleIds?.length || payload.otherVipRoleIds?.length || payload.otherBoosterRoleIds?.length)
       ) {
         const userView = await call.get('/user/view', { user_id: kookUserId, guild_id: guildId }).catch((err) => {
-          if (isTokenAuthError(err) || err?.retryAt != null) throw err
+          if (grantSet.size || isTokenAuthError(err) || err?.retryAt != null) throw err
+          // 读取成员失败也先撤销已知权限。剩余身份组必须在重试中核对，不记为全部成功。
+          memberReadError = err
           return null
         })
+        if (!memberReadError && String(userView?.id) !== kookUserId) {
+          settleTask(row, 'skipped', 'KOOK 返回的成员 ID 与绑定不符，请人工核对', attempts)
+          return
+        }
         if (userView?.bot === true) {
           settleTask(row, 'skipped', '跳过机器人账号', attempts)
           return
         }
         if (Array.isArray(userView?.roles)) {
           const held = new Set(userView.roles.map(String))
+          if (progress.granted.some((id) => !held.has(id))) {
+            settleTask(row, 'skipped', '此前授予的身份组已被移除，取消后续操作', attempts)
+            return
+          }
           const watchList = [
             ...(payload.allStaffRoleIds || []),
             ...(payload.otherVipRoleIds || []),
@@ -591,6 +633,7 @@ export function createRoleSyncHandler({
       // 1) 移除内部派单频道个人权限覆盖（channel-role/delete）
       for (const channelId of (payload.deleteChannelIds || []).map(String).filter(Boolean)) {
         if (progress.channelsDeleted.includes(channelId)) continue
+        if (!currentSettings()) return
         try {
           await call('/channel-role/delete', { channel_id: channelId, type: 'user_id', value: kookUserId })
         } catch (err) {
@@ -613,6 +656,7 @@ export function createRoleSyncHandler({
       if (guildId) {
         for (const roleId of grantSet) {
           if (progress.granted.includes(roleId)) continue
+          if (!currentSettings()) return
           try {
             await call('/guild-role/grant', { guild_id: guildId, user_id: kookUserId, role_id: Number(roleId) })
           } catch (err) {
@@ -634,6 +678,7 @@ export function createRoleSyncHandler({
         // 3) 移除旧身份组 / 员工身份组（guild-role/revoke）
         for (const roleId of revokeSet) {
           if (progress.revoked.includes(roleId)) continue
+          if (!currentSettings()) return
           try {
             await call('/guild-role/revoke', { guild_id: guildId, user_id: kookUserId, role_id: Number(roleId) })
           } catch (err) {
@@ -653,10 +698,19 @@ export function createRoleSyncHandler({
         }
       }
 
+      if (memberReadError) throw memberReadError
+
       // 4) 发送私信升级贺卡（direct-message/create）
       if (payload.dm && !progress.dm) {
-        const content = await renderDmContent(payload.dm, guildId)
-        if (content) {
+        const k = currentSettings()
+        if (!k) return
+        const dm = payload.dm
+        const enabled = dm.kind === 'vip' ? 'vipCardEnabled' : 'boosterCardEnabled'
+        const content = k[enabled] && progress.granted.includes(dm.roleId)
+          ? await renderDmContent(dm, guildId) : ''
+        const latest = currentSettings()
+        if (!latest) return
+        if (content && latest[enabled]) {
           try {
             await call('/direct-message/create', { type: 10, target_id: kookUserId, content })
             progress.dm = 'sent'

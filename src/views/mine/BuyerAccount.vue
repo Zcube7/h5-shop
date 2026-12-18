@@ -20,14 +20,15 @@ const titles = { login: '登录', register: '注册', recover: '找回密码', p
 const buttons = { login: '登录', register: '注册并登录', recover: '重置密码', password: '保存新密码', code: '生成新恢复码' }
 const modes = security ? ['password', 'code'] : ['login', 'register']
 const newPassword = computed(() => ['password', 'recover', 'register'].includes(mode.value))
-const form = reactive({ username: '', current: '', password: '', confirm: '', recovery: '' })
+const returning = ref(false)
+const form = reactive({ username: '', current: '', password: '', confirm: '', recovery: '', activation: '' })
 const busy = ref(false)
 const error = ref('')
 const code = ref('')
 const saved = ref(false)
 
 function clearSecrets() {
-  form.current = form.password = form.confirm = form.recovery = ''
+  form.current = form.password = form.confirm = form.recovery = form.activation = ''
 }
 function select(next) {
   if (busy.value || mode.value === next) return
@@ -36,6 +37,7 @@ function select(next) {
   mode.value = next
 }
 function validate() {
+  if (mode.value === 'register' && returning.value && !/^[a-f0-9]{32}$/i.test(form.activation.trim())) return '请输入管理员提供的 32 位开通码'
   if (!security && !/^[\u4e00-\u9fffa-zA-Z0-9_]{3,12}$/u.test(form.username.trim())) return '用户名为 3 至 12 位中文、英文字母、数字或下划线'
   if (mode.value === 'recover' && !/^[a-f0-9]{32}$/i.test(form.recovery.trim())) return '请输入 32 位恢复码'
   if (['password', 'code', 'login'].includes(mode.value) && !form.current) return '请填写当前密码'
@@ -68,7 +70,7 @@ async function submit() {
     } else if (mode.value === 'recover') {
       code.value = (await recover(username, form.recovery.trim(), form.password, form.confirm)).recoveryCode
     } else if (mode.value === 'register') {
-      const created = await register(username, form.password, form.confirm)
+      const created = await register(username, form.password, form.confirm, returning.value ? form.activation.trim() : '')
       code.value = created.recoveryCode
       user.setAccount(created)
     } else {
@@ -131,6 +133,12 @@ onBeforeRouteLeave(() => {
       <van-form :key="mode" @submit="submit" @input="error = ''">
         <van-field v-if="!security" v-model.trim="form.username" label="用户名" name="username" autocomplete="username"
           placeholder="3–12 位中文、字母、数字或下划线" :disabled="busy" />
+        <template v-if="mode === 'register'">
+          <van-checkbox v-model="returning" :disabled="busy" icon-size="16px">我是老顾客，沿用订单和 VIP</van-checkbox>
+          <p>{{ returning ? '请先联系管理员核对 KOOK 账号，领取一次性开通码。' : '曾在 KOOK 下单或有会员等级？请勾选老顾客，避免另建档案。' }}</p>
+          <van-field v-if="returning" v-model.trim="form.activation" autocomplete="off" name="activation"
+            label="开通码" placeholder="管理员提供的 32 位开通码" :disabled="busy" />
+        </template>
         <van-field v-if="mode === 'recover'" v-model.trim="form.recovery" label="恢复码" autocomplete="off" name="recovery"
           placeholder="32 位恢复码" :disabled="busy" />
         <van-field v-if="security || mode === 'login'" v-model="form.current" :label="security ? '当前密码' : '密码'" type="password"

@@ -4,7 +4,9 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { DEFAULT_WELCOME_CONTENT, DEFAULT_WELCOME_IMAGE } from '@/mock/seed.js'
-import { kookApi, settingsApi } from '../api'
+import { kookApi } from '../api'
+import { useKookSettings } from '../utils/useSettingsPatch'
+import KookSettingsConflict from './KookSettingsConflict.vue'
 import KookChannelMembersDialog from './KookChannelMembersDialog.vue'
 import KookRoleSyncSection from './KookRoleSyncSection.vue'
 import KookReportSettings from './KookReportSettings.vue'
@@ -23,19 +25,19 @@ const form = reactive({
   welcomeEnabled: false, welcomeGuildId: '', welcomeContent: '', welcomeImage: '',
   ...props.initial,
 })
-const savedWelcome = reactive({
-  content: props.initial?.welcomeContent || '',
-  image: props.initial?.welcomeImage || '',
-})
+const { saving: savingDispatch, conflict: dispatchConflict, submit: submitDispatch } = useKookSettings(form, [
+  'enabled', 'csChannelId', 'csChannelName', 'boosterChannelId', 'boosterChannelName', 'mentionAll',
+])
+const { saving: savingWelcome, conflict: welcomeConflict, submit: submitWelcome, saved: savedWelcome } = useKookSettings(form, [
+  'welcomeEnabled', 'welcomeGuildId', 'welcomeContent', 'welcomeImage',
+])
 const welcomeDirty = computed(() =>
-  form.welcomeContent !== savedWelcome.content || form.welcomeImage.trim() !== savedWelcome.image,
+  form.welcomeContent !== savedWelcome.welcomeContent || form.welcomeImage.trim() !== savedWelcome.welcomeImage,
 )
 
 const imagePicker = ref(null)
 const status = ref(null)
-const savingDispatch = ref(false)
 const publishing = ref('')
-const savingWelcome = ref(false)
 const testing = ref(false)
 const testingWelcome = ref(false)
 const uploadingImage = ref(false)
@@ -200,35 +202,17 @@ function onReportsSaved(settings) {
   load()
 }
 
-async function saveDispatch() {
+async function saveDispatch(reload = false) {
   if (publishing.value || savingDispatch.value) return
-  if (!validId(form.csChannelId) || !validId(form.boosterChannelId)) {
+  if (!reload && (!validId(form.csChannelId) || !validId(form.boosterChannelId))) {
     ElMessage.warning('频道 ID 只能是数字')
     return
   }
-  const csId = form.csChannelId.trim()
-  const boosterId = form.boosterChannelId.trim()
-  savingDispatch.value = true
-  try {
-    const s = await settingsApi.save({
-      kook: {
-        enabled: form.enabled,
-        csChannelId: csId,
-        csChannelName: csId ? channelDisplayName('cs') : '',
-        boosterChannelId: boosterId,
-        boosterChannelName: boosterId ? channelDisplayName('booster') : '',
-        mentionAll: form.mentionAll,
-      },
-    })
-    Object.assign(form, s.kook)
-    emit('saved', s)
-    ElMessage.success('派单频道通知设置已保存')
-    await load()
-  } catch {
-    // 请求层已提示。
-  } finally {
-    savingDispatch.value = false
-  }
+  const s = await submitDispatch(reload)
+  if (!s) return
+  emit('saved', s)
+  if (!reload) ElMessage.success('派单频道通知设置已保存')
+  await load()
 }
 
 // 发布目标必须与服务端当前保存的打手频道一致，不向表单里临时选择的频道发送。
@@ -281,32 +265,16 @@ async function publishWorkbench(replace = false) {
   }
 }
 
-async function saveWelcome() {
-  if (!validId(form.welcomeGuildId)) {
+async function saveWelcome(reload = false) {
+  if (!reload && !validId(form.welcomeGuildId)) {
     ElMessage.warning('欢迎服务器 ID 只能是数字')
     return
   }
-  savingWelcome.value = true
-  try {
-    const s = await settingsApi.save({
-      kook: {
-        welcomeEnabled: form.welcomeEnabled,
-        welcomeGuildId: form.welcomeGuildId.trim(),
-        welcomeContent: form.welcomeContent,
-        welcomeImage: form.welcomeImage.trim(),
-      },
-    })
-    Object.assign(form, s.kook)
-    savedWelcome.content = form.welcomeContent || ''
-    savedWelcome.image = form.welcomeImage || ''
-    emit('saved', s)
-    ElMessage.success('新人欢迎私信设置已保存')
-    load()
-  } catch {
-    // 请求层已提示。
-  } finally {
-    savingWelcome.value = false
-  }
+  const s = await submitWelcome(reload)
+  if (!s) return
+  emit('saved', s)
+  if (!reload) ElMessage.success('新人欢迎私信设置已保存')
+  load()
 }
 
 async function test() {
@@ -453,7 +421,7 @@ async function retry() {
         <h4>一、派单频道通知</h4>
         <span class="muted">新预约提醒客服，开放报名和派单通知打手，员工可直接在卡片上点按钮操作</span>
       </div>
-      <el-form label-width="130px" class="form">
+      <el-form label-width="130px" class="form" :disabled="savingDispatch">
         <el-form-item label="开启派单通知">
           <el-switch v-model="form.enabled" />
           <div class="hint">关闭后不再往频道发新卡片，已发出卡片上的按钮也会停用，点击时提示员工打开网页处理。</div>
@@ -554,8 +522,9 @@ async function retry() {
           <div class="hint">买家没有指定足够人数时 @全体成员。机器人需要在打手频道有「提及@全体成员」权限。</div>
         </el-form-item>
         <el-form-item>
+          <KookSettingsConflict v-if="dispatchConflict" :loading="savingDispatch" @reload="saveDispatch(true)" />
           <div class="btn-row">
-            <el-button type="primary" :loading="savingDispatch" :disabled="!!publishing" @click="saveDispatch">保存派单通知设置</el-button>
+            <el-button type="primary" :loading="savingDispatch" :disabled="!!publishing" @click="saveDispatch()">保存派单通知设置</el-button>
             <el-button :loading="testing" :disabled="!status?.tokenConfigured" @click="test">发送频道测试卡片</el-button>
           </div>
           <div class="hint">「发送频道测试卡片」会往上面的客服、打手频道各发一张带「点我测试」按钮的卡片，用于验证频道权限和员工点击绑定回复。</div>
@@ -596,7 +565,7 @@ async function retry() {
         <h4>二、新人进服欢迎私信</h4>
         <span class="muted">新用户加入指定服务器时，自动私信发送一条欢迎卡片（可独立开启，不依赖派单通知）</span>
       </div>
-      <el-form label-width="130px" class="form">
+      <el-form label-width="130px" class="form" :disabled="savingWelcome">
         <el-form-item label="开启新人欢迎私信">
           <el-switch v-model="form.welcomeEnabled" />
           <div class="hint">同一用户退服重进或服务重启都不会重复发送；请只在正式运行的一台机器上开启。</div>
@@ -642,8 +611,9 @@ async function retry() {
         </el-form-item>
 
         <el-form-item>
+          <KookSettingsConflict v-if="welcomeConflict" :loading="savingWelcome" @reload="saveWelcome(true)" />
           <div class="btn-row">
-            <el-button type="primary" :loading="savingWelcome" @click="saveWelcome">保存欢迎私信设置</el-button>
+            <el-button type="primary" :loading="savingWelcome" @click="saveWelcome()">保存欢迎私信设置</el-button>
             <el-button :loading="testingWelcome" :disabled="!status?.tokenConfigured || welcomeCooldown > 0" @click="testWelcome">
               {{ welcomeCooldown > 0 ? `发送欢迎测试私信 (${welcomeCooldown}s)` : '发送欢迎测试私信' }}
             </el-button>
@@ -662,7 +632,7 @@ async function retry() {
       :status="status"
       :shop-name="props.shopName"
       :bot-profile="botProfile"
-      @saved="(s) => { Object.assign(form, s.kook); emit('saved', s) }"
+      @saved="emit('saved', $event)"
       @reload="load"
       @bot="(b) => { if (!botProfile) botProfile = b }"
     />

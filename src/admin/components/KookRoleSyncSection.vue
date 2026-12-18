@@ -12,7 +12,9 @@ import {
   EMPTY_VIP_ROLE_IDS,
 } from '@/mock/seed.js'
 import { renderBoosterUpgradeText, renderVipUpgradeText } from '@/utils/kookUpgradeCard.js'
-import { kookApi, settingsApi } from '../api'
+import { kookApi } from '../api'
+import { useKookSettings } from '../utils/useSettingsPatch'
+import KookSettingsConflict from './KookSettingsConflict.vue'
 import KookRoleRecordsDialog from './KookRoleRecordsDialog.vue'
 import KookWelcomePreview from './KookWelcomePreview.vue'
 import RankTag from './RankTag.vue'
@@ -43,24 +45,18 @@ const form = reactive({
   boosterCardImage: String(props.initial?.boosterCardImage || ''),
 })
 
-const savedCards = reactive({
-  vipContent: form.vipCardContent,
-  vipImage: form.vipCardImage.trim(),
-  boosterContent: form.boosterCardContent,
-  boosterImage: form.boosterCardImage.trim(),
-})
+const { saved, saving, conflict, submit } = useKookSettings(form)
 
 const cardTab = ref('vip')
 const cardDirty = computed(() =>
   cardTab.value === 'vip'
-    ? form.vipCardContent !== savedCards.vipContent || form.vipCardImage.trim() !== savedCards.vipImage
-    : form.boosterCardContent !== savedCards.boosterContent || form.boosterCardImage.trim() !== savedCards.boosterImage,
+    ? form.vipCardContent !== saved.vipCardContent || form.vipCardImage.trim() !== saved.vipCardImage
+    : form.boosterCardContent !== saved.boosterCardContent || form.boosterCardImage.trim() !== saved.boosterCardImage,
 )
 
 const loadingRoles = ref(false)
 const rolesLoaded = ref(false)
 const roleData = ref({ guilds: [], guildId: '', guildName: '', roles: [] })
-const saving = ref(false)
 const testingCard = ref(false)
 const cardCooldown = ref(0)
 const uploadingCardImage = ref(false)
@@ -95,26 +91,29 @@ function roleOptionLabel(r) {
   return r.customOnly ? `${r.id}（自定义角色 ID）` : `${r.name}（${r.id}）`
 }
 
+let roleRequest = 0
 async function loadRoles(targetGuildId = form.roleGuildId) {
   if (!props.status?.tokenConfigured) return
   const gid = String(targetGuildId || '').trim()
   if (gid && !/^\d{1,20}$/.test(gid)) return
+  const request = ++roleRequest
   loadingRoles.value = true
   try {
     const res = await kookApi.roles(gid)
-    if (!res) return
+    if (!res || request !== roleRequest) return
+    const usable = gid && gid === res.guildId
     roleData.value = {
       guilds: res.guilds || [],
       guildId: res.guildId || '',
       guildName: res.guildName || '',
-      roles: res.roles || [],
+      roles: usable ? res.roles || [] : [],
     }
-    if (!form.roleGuildId && res.guildId) form.roleGuildId = res.guildId
+    if (gid && !usable) ElMessage.warning('没有读到目标服务器的角色，请确认服务器 ID 和机器人权限')
     if (res.bot) emit('bot', res.bot)
   } catch {
     // 静默拉取失败不打断手动输入角色 ID。
   } finally {
-    loadingRoles.value = false
+    if (request === roleRequest) loadingRoles.value = false
   }
 }
 
@@ -129,10 +128,24 @@ watch(
   { immediate: true },
 )
 
-function onGuildChange(val) {
+async function onGuildChange(val) {
   const gid = String(val ?? '').trim()
+  if (gid === form.roleGuildId) return
+  const hasRoles = [...Object.values(form.vipRoleIds), ...Object.values(form.boosterRoleIds), form.csRoleId, ...form.extraStaffRoleIds].some(Boolean)
+  if (hasRoles || (form.roleGuildId && form.roleSyncEnabled)) {
+    const ok = await ElMessageBox.confirm(
+      '身份组仅在对应服务器有效。切换后将清空本页的 VIP 和员工身份组，并暂停自动同步。核对新映射并保存后生效。',
+      '切换目标服务器', { type: 'warning', confirmButtonText: '切换并清空映射', cancelButtonText: '取消' },
+    ).catch(() => null)
+    if (!ok) return
+    Object.assign(form, {
+      vipRoleIds: { ...EMPTY_VIP_ROLE_IDS }, boosterRoleIds: { ...EMPTY_BOOSTER_ROLE_IDS },
+      csRoleId: '', extraStaffRoleIds: [], roleSyncEnabled: false,
+    })
+  }
   form.roleGuildId = gid
-  if (/^\d{1,20}$/.test(gid)) loadRoles(gid)
+  roleData.value.roles = []
+  loadRoles(gid)
 }
 
 function autoMatchRoles() {
@@ -276,68 +289,28 @@ async function onPickCardImage(event) {
   }
 }
 
-async function saveRoleSync() {
+async function saveRoleSync(reload = false) {
   const gid = String(form.roleGuildId || '').trim()
-  if (gid && !/^\d{1,20}$/.test(gid)) {
+  if (!reload && gid && !/^\d{1,20}$/.test(gid)) {
     ElMessage.warning('目标 KOOK 服务器 ID 只能是 1 ~ 20 位数字')
     return
   }
-  const cleanVip = {}
-  for (const lv of VIP_LEVELS) cleanVip[lv] = String(form.vipRoleIds[lv] || '').trim()
-  const cleanBooster = {}
-  for (const r of BOOSTER_RANKS) cleanBooster[r] = String(form.boosterRoleIds[r] || '').trim()
-
-  saving.value = true
-  try {
-    const s = await settingsApi.save({
-      kook: {
-        roleSyncEnabled: form.roleSyncEnabled,
-        roleGuildId: gid,
-        vipRoleIds: cleanVip,
-        boosterRoleIds: cleanBooster,
-        csRoleId: String(form.csRoleId || '').trim(),
-        extraStaffRoleIds: (form.extraStaffRoleIds || []).map((x) => String(x || '').trim()).filter(Boolean),
-        vipCardEnabled: form.vipCardEnabled,
-        vipCardContent: form.vipCardContent,
-        vipCardImage: form.vipCardImage.trim(),
-        boosterCardEnabled: form.boosterCardEnabled,
-        boosterCardContent: form.boosterCardContent,
-        boosterCardImage: form.boosterCardImage.trim(),
-      },
-    })
-    Object.assign(form, {
-      roleSyncEnabled: s.kook.roleSyncEnabled,
-      roleGuildId: s.kook.roleGuildId,
-      vipRoleIds: { ...EMPTY_VIP_ROLE_IDS, ...s.kook.vipRoleIds },
-      boosterRoleIds: { ...EMPTY_BOOSTER_ROLE_IDS, ...s.kook.boosterRoleIds },
-      csRoleId: s.kook.csRoleId || '',
-      extraStaffRoleIds: [...(s.kook.extraStaffRoleIds || [])],
-      vipCardEnabled: s.kook.vipCardEnabled,
-      vipCardContent: s.kook.vipCardContent,
-      vipCardImage: s.kook.vipCardImage || '',
-      boosterCardEnabled: s.kook.boosterCardEnabled,
-      boosterCardContent: s.kook.boosterCardContent,
-      boosterCardImage: s.kook.boosterCardImage || '',
-    })
-    savedCards.vipContent = form.vipCardContent
-    savedCards.vipImage = form.vipCardImage.trim()
-    savedCards.boosterContent = form.boosterCardContent
-    savedCards.boosterImage = form.boosterCardImage.trim()
-    emit('saved', s)
-    emit('reload')
-    ElMessage.success('KOOK 身份与权限同步设置已保存')
-  } catch {
-    // 请求层已提示。
-  } finally {
-    saving.value = false
+  const s = await submit(reload)
+  if (!s) return
+  if (gid !== form.roleGuildId) {
+    roleData.value.roles = []
+    loadRoles()
   }
+  emit('saved', s)
+  emit('reload')
+  if (!reload) ElMessage.success('KOOK 身份与权限同步设置已保存')
 }
 
 async function sendTestCard(kind) {
   const label = kind === 'booster' ? '打手晋升' : '顾客 VIP 升级'
   const dirty = kind === 'vip'
-    ? (form.vipCardContent !== savedCards.vipContent || form.vipCardImage.trim() !== savedCards.vipImage)
-    : (form.boosterCardContent !== savedCards.boosterContent || form.boosterCardImage.trim() !== savedCards.boosterImage)
+    ? (form.vipCardContent !== saved.vipCardContent || form.vipCardImage.trim() !== saved.vipCardImage)
+    : (form.boosterCardContent !== saved.boosterCardContent || form.boosterCardImage.trim() !== saved.boosterCardImage)
   const prefix = dirty ? '提示：当前有未保存的贺卡修改，测试将按上次已保存的内容发送。\n\n' : ''
   const res = await ElMessageBox.prompt(
     `${prefix}填写接收「${label}测试贺卡」的 KOOK 用户 ID（纯数字）；留空则发送到你当前账号绑定的 KOOK。`,
@@ -378,14 +351,14 @@ async function sendTestCard(kind) {
   <div class="section-box">
     <div class="section-head">
       <h4>三、VIP 头衔与人员权限自动同步</h4>
-      <span class="muted">订单完成升 VIP 自动授衔并发贺卡，后台调升打手发贺卡（降级不发），员工停用立即收回频道与身份组权限</span>
+      <span class="muted">订单首次确认完成时，顾客升 VIP 后自动换组。顾客升级和打手晋升均可发送贺卡。</span>
     </div>
 
     <div class="perm-tip">
       <b>KOOK 机器人权限要求：</b>请在 KOOK「服务器设置 → 角色权限」中为机器人角色勾选<b>「管理角色权限」</b>与<b>「频道管理」</b>，并在左侧角色列表将<b>机器人角色拖动到所有需要自动颁发/收回的 VIP 及员工身份组上方</b>。
     </div>
 
-    <el-form label-width="130px" class="form">
+    <el-form label-width="130px" class="form" :disabled="saving">
       <el-form-item label="开启自动同步">
         <el-switch v-model="form.roleSyncEnabled" />
         <div class="hint">请只在正式运行的一台服务上开启。关闭时不会调用 KOOK 修改任何角色或发送升级贺卡。</div>
@@ -425,7 +398,7 @@ async function sendTestCard(kind) {
             type="primary"
             plain
             :icon="MagicStick"
-            :disabled="!roleData.roles.length"
+            :disabled="loadingRoles || !roleData.roles.length"
             @click="autoMatchRoles"
           >
             按角色名一键匹配
@@ -446,7 +419,7 @@ async function sendTestCard(kind) {
         <div class="map-card">
           <div class="map-head">
             <b>顾客 VIP 等级 ↔ KOOK 角色 ID</b>
-            <span class="muted small">订单首次确认完成并跨档升 VIP 时，自动授予新头衔、移除旧头衔。VIP1～6 和「设置 → VIP 门槛」的 Tag 是同一份，改哪边都行</span>
+            <span class="muted small">只向顾客管理中已核对的 KOOK ID 授衔。未绑定请补填后重试。新等级未映射时不换组也不发卡。VIP1～6 与「设置 → VIP 门槛」共用一份角色对应。</span>
           </div>
           <div class="map-rows">
             <div v-for="lv in VIP_LEVELS" :key="lv" class="map-row">
@@ -487,7 +460,7 @@ async function sendTestCard(kind) {
         <div class="map-card">
           <div class="map-head">
             <b>打手等级与员工身份组 ↔ KOOK 角色 ID</b>
-            <span class="muted small">后台改打手等级自动换组；员工停用时移除派单频道权限与全部员工身份组</span>
+            <span class="muted small">打手调级时自动换组。员工停用、解绑或换绑时，移除原账号的派单频道个人权限和员工身份组。</span>
           </div>
           <div class="map-rows">
             <div v-for="rank in BOOSTER_RANKS" :key="rank" class="map-row">
@@ -692,8 +665,9 @@ async function sendTestCard(kind) {
       </el-form-item>
 
       <el-form-item>
+        <KookSettingsConflict v-if="conflict" :loading="saving" :base="saved" :draft="form" @reload="saveRoleSync(true)" />
         <div class="btn-row">
-          <el-button type="primary" :loading="saving" @click="saveRoleSync">保存身份与权限设置</el-button>
+          <el-button type="primary" :loading="saving" @click="saveRoleSync()">保存身份与权限设置</el-button>
           <el-button
             :loading="testingCard"
             :disabled="!status?.tokenConfigured || cardCooldown > 0"

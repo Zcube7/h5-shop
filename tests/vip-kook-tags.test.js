@@ -18,6 +18,7 @@ import {
   normalizeHexColor,
   normalizeVipTags,
 } from '../src/constants/vip.js'
+import { withSettingsBase } from '../src/utils/settingsPatch.js'
 import { expectErr, setup } from './helpers.js'
 import { localShop } from './local-helpers.js'
 
@@ -169,7 +170,7 @@ describe('设置接口 vipTags 读写、校验与内测复制', () => {
           ? { roleId: '', name: '𝒗4 ⋆ 默认灰', color: '', colorEnd: '#123456' }
           : t,
     )
-    const saved = env.admin('POST', '/admin/settings', { vipTags: nextTags })
+    const saved = env.admin('POST', '/admin/settings', withSettingsBase({ vipTags: nextTags }, initial))
     expect(saved.vipTagsSaved).toBe(true)
     expect(saved.vipTags[2]).toEqual({
       roleId: '103',
@@ -201,15 +202,18 @@ describe('设置接口 vipTags 读写、校验与内测复制', () => {
 
   it('VIP 门槛的 Tag 和 KOOK 身份同步读写同一份 VIP 角色对应', () => {
     const env = setup({ catalog: 'new' })
-    const tags = env.admin('GET', '/admin/settings').vipTags
+    const initial = env.admin('GET', '/admin/settings')
+    const tags = initial.vipTags
     // 在「设置 → VIP 门槛」里关联角色，身份同步那边同时看到
-    const saved = env.admin('POST', '/admin/settings', { vipTags: tags.map((t, i) => (i === 2 ? { ...t, roleId: '103' } : t)) })
+    const saved = env.admin('POST', '/admin/settings', withSettingsBase({
+      vipTags: tags.map((t, i) => (i === 2 ? { ...t, roleId: '103' } : t)),
+    }, initial))
     expect(saved.kook.vipRoleIds[3]).toBe('103')
     expect(saved.vipTags[2].roleId).toBe('103')
     expect(env.read('settings').vipTags.every((t) => !('roleId' in t))).toBe(true)
 
     // 在「KOOK 机器人 → 身份同步」里改，VIP 门槛那边同时看到，名称和颜色不受影响
-    const synced = env.admin('POST', '/admin/settings', { kook: { vipRoleIds: { 3: '303', 5: '505' } } })
+    const synced = env.admin('POST', '/admin/settings', withSettingsBase({ kook: { vipRoleIds: { 3: '303', 5: '505' } } }, saved))
     expect(synced.vipTags[2]).toMatchObject({ roleId: '303', name: saved.vipTags[2].name })
     expect(synced.vipTags[4].roleId).toBe('505')
 
@@ -217,7 +221,7 @@ describe('设置接口 vipTags 读写、校验与内测复制', () => {
     expectErr(() => env.admin('POST', '/admin/settings', {
       vipTags: synced.vipTags.map((t, i) => (i === 0 ? { ...t, roleId: '303' } : t)),
     }), 400)
-    env.admin('POST', '/admin/settings', { kook: { csRoleId: '900' } })
+    env.admin('POST', '/admin/settings', withSettingsBase({ kook: { csRoleId: '900' } }, synced))
     expectErr(() => env.admin('POST', '/admin/settings', {
       vipTags: synced.vipTags.map((t, i) => (i === 0 ? { ...t, roleId: '900' } : t)),
     }), 400)
@@ -253,11 +257,31 @@ describe('设置接口 vipTags 读写、校验与内测复制', () => {
   })
 })
 
-describe('真实服务 GET /admin/kook/vip-roles', () => {
+describe('真实服务 VIP 设置与 GET /admin/kook/vip-roles', () => {
   let shop
   afterEach(async () => {
     await shop?.close()
     shop = null
+  })
+
+  it('设置和机器人两个页面先后提交时，HTTP 409 阻止过期映射和旧客户端整份回写', async () => {
+    shop = await localShop()
+    const admin = shop.client()
+    await admin.post('/admin/setup', { ...credentials('owner'), name: '店主' })
+    const page = await admin.get('/admin/settings')
+    const updated = await admin.post('/admin/settings', withSettingsBase({
+      kook: { roleGuildId: GUILD_MAIN, vipRoleIds: { 3: '103' } },
+    }, page))
+    for (const body of [
+      withSettingsBase({ notice: '过期保存', kook: { vipRoleIds: { 2: '102' } } }, page),
+      { notice: '旧版保存', vipTags: page.vipTags },
+    ]) {
+      const error = await admin.request('/admin/settings', { method: 'POST', body })
+      expect(error).toMatchObject({ status: 409, code: 409 })
+    }
+    const latest = await admin.get('/admin/settings')
+    expect(latest.notice).toBe(updated.notice)
+    expect(latest.kook.vipRoleIds).toMatchObject({ 2: '', 3: '103' })
   })
 
   it('未配置 KOOK 令牌时安静返回 tokenConfigured: false，不抛错', async () => {

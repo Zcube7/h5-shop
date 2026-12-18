@@ -1,6 +1,5 @@
-// 顾客名册：从 KOOK 等渠道整理的顾客（昵称、标签、等级）。只有管理员能查看和修改。
-// 买家本人在商城注册后，由管理员把名册和买家账号关联；关联后名册等级作为该买家商城 VIP 的保底。
-// 名册是保底等级的唯一来源：关联、解除、改等级、删除后都按名册重算买家的 vipFloor。
+// 顾客管理仅限管理员。顾客编号用 userId，名册行号仅在内部读写 KOOK 资料时使用。
+import { nextCustomerId, readKookId, saveCustomers } from './identity.js'
 import { ERR } from '../api/errors.js'
 import { VIP_NAMES } from '../constants/vip.js'
 import { fail, paginate, textLen, toInt, trimStr } from './util.js'
@@ -19,24 +18,6 @@ function readText(value, label, max, required = false) {
   if (textLen(text) > max) fail(ERR.BAD_REQUEST, `${label}最多 ${max} 个字`)
   return text
 }
-
-/** 按名册重算每位买家的保底等级，只保存有变化的。返回改动人数。 */
-export function syncVipFloors(ctx, customers = ctx.load('customers')) {
-  const floors = new Map(customers.filter((c) => c.userId).map((c) => [c.userId, c.vipFloor]))
-  const users = ctx.load('users')
-  let changed = 0
-  for (const u of users) {
-    const next = floors.get(u.id) || 0
-    if ((u.vipFloor || 0) !== next) {
-      u.vipFloor = next
-      changed += 1
-    }
-  }
-  if (changed) ctx.save('users', users)
-  return changed
-}
-
-export const nextCustomerId = (list) => list.reduce((max, c) => Math.max(max, c.id), 0) + 1
 
 export function customerRoutes(ctx) {
   const { now } = ctx
@@ -57,6 +38,31 @@ export function customerRoutes(ctx) {
     }
   }
   const userMap = () => new Map(ctx.load('users').map((u) => [u.id, u]))
+
+  function checkVersion(c, userId, updatedAt) {
+    if (c.userId !== userId || c.updatedAt !== updatedAt) fail(ERR.STATE, '顾客资料已更新，请刷新后核对')
+  }
+
+  function availableBuyer(list, id) {
+    const user = userMap().get(id)
+    if (!user) fail(ERR.NOT_FOUND, '找不到这位顾客')
+    if (list.some(x => x.userId === id)) fail(ERR.STATE, '该顾客已有 KOOK 档案，请直接编辑')
+    return user
+  }
+
+  // 旧版关联操作只能处理误建的空档案。订单包含取消、退款单，不能只判断消费额。
+  function requireEmpty(c) {
+    const u = userMap().get(c.userId)
+    if (!u?.managed || u.status !== 'active' || u.adminRemark || u.familyIds?.length || u.birthday || u.familyLockedAt ||
+        u.phone || u.email || u.bio || u.avatar || ctx.load('orders').some(o => o.userId === c.userId)) {
+      fail(ERR.STATE, '已有订单、个人资料或登录账号，不能删除或换绑。老顾客请在原档案开通商城')
+    }
+  }
+
+  function discardEmpty(id) {
+    if (ctx.real) ctx.discardManaged(id)
+    else ctx.save('users', ctx.load('users').filter(u => u.id !== id))
+  }
 
   return {
     'GET /admin/customers/list': (d) => {
@@ -98,46 +104,50 @@ export function customerRoutes(ctx) {
       const note = readText(d.note, '备注', 200)
       const vipFloor = readFloor(d.vipFloor)
       const existing = d.id == null || d.id === '' ? null : findCustomer(list, d.id)
-      const twin = list.find((c) => c.kookName === kookName && c !== existing)
-      if (twin) fail(ERR.STATE, `名册里已有「${kookName}」`)
-      const kookId = d.kookId === undefined ? (existing?.kookId || '') : trimStr(d.kookId)
-      if (kookId && !/^\d{1,20}$/.test(kookId)) fail(ERR.BAD_REQUEST, 'KOOK 用户 ID 应为 1 ~ 20 位数字')
+      if (existing) checkVersion(existing, d.userId, d.updatedAt)
+      const kookId = readKookId(d.kookId === undefined ? existing?.kookId : d.kookId)
+      if (!existing && !kookId && list.some(c => c.kookName === kookName)) {
+        fail(ERR.STATE, '存在同名顾客，请先核对。不同顾客请提供 KOOK 用户 ID')
+      }
       const sameKook = kookId && list.find((c) => c.kookId === kookId && c !== existing)
       if (sameKook) fail(ERR.STATE, `这个 KOOK 账号已关联名册「${sameKook.kookName}」`)
-      const t = now()
+      const t = Math.max(now(), (existing?.updatedAt || 0) + 1)
       let c = existing
       if (c) Object.assign(c, { kookName, kookTag, kookId, note, vipFloor, updatedAt: t })
       else {
-        c = { id: nextCustomerId(list), kookName, kookTag, vipFloor, userId: '', kookId, note, source: '后台新增', createdAt: t, updatedAt: t }
+        const userId = trimStr(d.userId)
+        if (userId) availableBuyer(list, userId)
+        c = { id: nextCustomerId(list, ctx), kookName, kookTag, vipFloor, userId, kookId, note, source: '后台新增', createdAt: t, updatedAt: t }
         list.push(c)
       }
-      ctx.save('customers', list)
-      if (c.userId) syncVipFloors(ctx, list)
+      saveCustomers(ctx, list)
       return view(c, userMap())
     },
 
-    // userId 为空表示解除关联。同一位买家只能关联一条名册。
-    'POST /admin/customers/link': ({ id, userId }) => {
+    'POST /admin/customers/link': ({ id, userId, fromUserId, updatedAt }) => {
       const list = ctx.load('customers')
       const c = findCustomer(list, id)
+      checkVersion(c, fromUserId, updatedAt)
       const target = trimStr(userId)
-      if (target) {
-        if (!userMap().has(target)) fail(ERR.NOT_FOUND, '找不到这位买家')
-        const taken = list.find((x) => x.userId === target && x !== c)
-        if (taken) fail(ERR.STATE, `这位买家已关联名册「${taken.kookName}」，请先解除`)
-      }
-      Object.assign(c, { userId: target, updatedAt: now() })
-      ctx.save('customers', list)
-      syncVipFloors(ctx, list)
+      if (!target) fail(ERR.STATE, '不能拆分顾客档案，请直接编辑 KOOK 资料')
+      if (target === c.userId) return view(c, userMap())
+      const buyer = availableBuyer(list, target)
+      if (buyer.managed) fail(ERR.STATE, '请选择已注册的顾客')
+      requireEmpty(c)
+      const old = c.userId
+      Object.assign(c, { userId: target, updatedAt: Math.max(now(), c.updatedAt + 1) })
+      saveCustomers(ctx, list)
+      discardEmpty(old)
       return view(c, userMap())
     },
 
-    'POST /admin/customers/delete': ({ id }) => {
+    'POST /admin/customers/delete': ({ id, userId, updatedAt }) => {
       const list = ctx.load('customers')
       const c = findCustomer(list, id)
-      const rest = list.filter((x) => x !== c)
-      ctx.save('customers', rest)
-      if (c.userId) syncVipFloors(ctx, rest)
+      checkVersion(c, userId, updatedAt)
+      requireEmpty(c)
+      ctx.save('customers', list.filter(x => x !== c))
+      discardEmpty(c.userId)
       return { id: c.id }
     },
   }

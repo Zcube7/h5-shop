@@ -236,7 +236,7 @@ export function restore(root, id) {
       const restored = openDatabase(stage)
       try {
         restored.transaction(() => {
-          restored.sql.exec('DELETE FROM sessions')
+          restored.sql.exec('DELETE FROM sessions; DELETE FROM customer_activations')
           restored.audit('store.restored', id)
         })
       } finally { restored.close() }

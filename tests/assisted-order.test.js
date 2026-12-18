@@ -61,12 +61,12 @@ async function offer(cs, customerId) {
   return { ...o, price: servicePrice(o).price }
 }
 
-it('客服在名册里选顾客代客下单：自动建代管买家并关联名册，等级保底生效，订单进派单台并发新预约卡片', async () => {
+it('客服在名册里选顾客代客下单：沿用建档时的编号，等级保底生效，订单进派单台并发新预约卡片', async () => {
   const { kook, admin, cs, a } = await setup()
   const { id: customerId } = await admin.post('/admin/customers/save', { kookName: '顾客甲', kookTag: '𝒗3 ⋆ 玩小帅', vipFloor: 3, note: '只给管理员看的备注' })
 
   const found = await cs.get('/admin/assisted/customers', { keyword: '顾客' })
-  expect(found.list).toEqual([{ id: customerId, kookName: '顾客甲', kookTag: '𝒗3 ⋆ 玩小帅', kookId: '', vipFloor: 3, vipName: 'VIP3', linked: false }])
+  expect(found.list).toEqual([{ id: customerId, kookName: '顾客甲', kookTag: '𝒗3 ⋆ 玩小帅', kookId: '', vipFloor: 3, vipName: 'VIP3', linked: true, userId: '20001' }])
   expect((await cs.get('/admin/assisted/goods')).flatMap((c) => c.goods.map((g) => g.id))).toContain('top-02')
   const quote = await cs.get('/admin/assisted/quote', { goodsId: 'top-02', customerId })
   expect(quote.vip.level).toBe(3)
@@ -129,8 +129,8 @@ it('名册里没有的顾客：填 KOOK 昵称会一起加进名册；已关联�
   // 已在商城注册并关联名册的顾客，订单记在本人账号下，本人能在商城看到。
   const buyer = shop.client()
   const me = await buyer.post('/auth/register', credentials('buyer_c'))
-  const { id: rosterId } = await admin.post('/admin/customers/save', { kookName: '老顾客丙', vipFloor: 2 })
-  await admin.post('/admin/customers/link', { id: rosterId, userId: me.id })
+  const { id: rosterId, userId: fromUserId, updatedAt } = await admin.post('/admin/customers/save', { kookName: '老顾客丙', vipFloor: 2 })
+  await admin.post('/admin/customers/link', { id: rosterId, userId: me.id, fromUserId, updatedAt })
   const linked = await cs.post(create, { ...base, customerId: rosterId, expectedAmount: (await offer(cs, rosterId)).price }, key())
   expect((await buyer.get('/orders/detail', { id: linked.id })).id).toBe(linked.id)
 
@@ -207,8 +207,8 @@ it('代客下单的备注存为后台备注：买家和打手都看不到；同�
   const { admin, cs, a } = await setup()
   const buyer = shop.client()
   const me = await buyer.post('/auth/register', credentials('buyer_e'))
-  const { id: rosterId } = await admin.post('/admin/customers/save', { kookName: '已注册顾客', vipFloor: 0 })
-  await admin.post('/admin/customers/link', { id: rosterId, userId: me.id })
+  const { id: rosterId, userId: fromUserId, updatedAt } = await admin.post('/admin/customers/save', { kookName: '已注册顾客', vipFloor: 0 })
+  await admin.post('/admin/customers/link', { id: rosterId, userId: me.id, fromUserId, updatedAt })
   const p11 = await offer(cs, rosterId)
   const input = { customerId: rosterId, goodsId: 'top-02', optionId: 'p11', quantity: 1, expectedAmount: p11.price, form: ['PC 国服'], gameId: 'g', teamCode: 't', adminRemark: '顾客要求晚上 10 点后开局' }
 

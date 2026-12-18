@@ -1,5 +1,5 @@
 -- V9：KOOK 身份组与频道权限自动同步队列及执行记录（顾客升 VIP、打手等级调整与晋升贺卡、员工停用撤权）。
-CREATE TABLE kook_role_tasks (
+CREATE TABLE IF NOT EXISTS kook_role_tasks (
   id INTEGER PRIMARY KEY,
   kind TEXT NOT NULL CHECK(kind IN ('vip_upgrade','booster_rank','staff_disable','staff_role')),
   dedupe_key TEXT UNIQUE,
@@ -17,5 +17,5 @@ CREATE TABLE kook_role_tasks (
   sent_at INTEGER,
   last_error TEXT
 );
-CREATE INDEX kook_role_tasks_due ON kook_role_tasks(status, next_at);
-CREATE INDEX kook_role_tasks_created ON kook_role_tasks(created_at DESC);
+CREATE INDEX IF NOT EXISTS kook_role_tasks_due ON kook_role_tasks(status, next_at);
+CREATE INDEX IF NOT EXISTS kook_role_tasks_created ON kook_role_tasks(created_at DESC);

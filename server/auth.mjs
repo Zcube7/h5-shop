@@ -129,17 +129,47 @@ export function createAuth(db, ctx, meView) {
       return signIn(st, m)
     },
     'GET /auth/me': (_, m) => m.buyer ? fields(m.buyer) : null,
+    // 管理员核对 KOOK 本人后单独交付。只返回一次，审计日志不含开通码。
+    'POST /admin/customers/activation': ({ id, kookId }) => {
+      const row = byId(trimStr(id))
+      const owner = sql.prepare('SELECT kook_id FROM customer_roster WHERE user_id=?').get(trimStr(id))
+      if (!row || !userFromRow(row).managed || row.status !== 'active' || !/^[1-9]\d{0,19}$/.test(owner?.kook_id || '') || owner.kook_id !== kookId) {
+        fail(409, '仅可为已核对 KOOK ID、未注册且正常的顾客开通，请刷新后核对')
+      }
+      const code = randomHex(16)
+      const expiresAt = Date.now() + 30 * 60 * 1000
+      sql.prepare('DELETE FROM customer_activations WHERE user_id=? OR expires<=?').run(row.id, Date.now())
+      sql.prepare('INSERT INTO customer_activations(user_id,kook_id,digest,expires) VALUES(?,?,?,?)')
+        .run(row.id, owner.kook_id, digest(code), expiresAt)
+      return { id: row.id, code, expiresAt }
+    },
     'POST /auth/register': (d, m) => {
       const nickname = trimStr(d.username)
       if (!/^[a-zA-Z0-9_\u4e00-\u9fff]{3,12}$/.test(nickname)) fail(400, '用户名需用 3～12 位中文、英文字母、数字或下划线')
       const username = normalize(nickname)
       confirm(d.password, d.confirmPassword)
       if (userRow(username)) fail(409, '用户名已被使用')
-      const id = String(sql.prepare('SELECT coalesce(max(CAST(id AS INTEGER)),20000)+1 AS id FROM users').get().id)
-      const buyer = { ...DEFAULT_PROFILE, id, username, nickname, joinedAt: Date.now() }
+      const activation = normalize(d.activationCode)
       const recoveryCode = randomHex(16)
-      insertUser(sql, buyer, hashPassword(d.password), digest(recoveryCode))
-      session(m, id)
+      let buyer
+      if (activation || d.returning === true) {
+        const match = sql.prepare(`SELECT u.* FROM customer_activations a JOIN users u ON u.id=a.user_id
+          JOIN customer_roster c ON c.user_id=a.user_id AND c.kook_id=a.kook_id
+          WHERE a.digest=? AND a.expires>? AND u.status='active'`).get(digest(activation), Date.now())
+        if (!match || !userFromRow(match).managed) fail(409, '开通码无效或已过期，请联系管理员重新核对')
+        const displayName = textLen(match.nickname) > 12 ? nickname : match.nickname
+        sql.prepare(`UPDATE users SET username=?,nickname=?,password_hash=?,recovery_hash=?,
+          extra=json_set(json_remove(extra, '$.managed'), '$.registeredAt', ?) WHERE id=?`)
+          .run(username, displayName, hashPassword(d.password), digest(recoveryCode), Date.now(), match.id)
+        sql.prepare('DELETE FROM customer_activations WHERE user_id=?').run(match.id)
+        revoke(db, 'buyer', match.id)
+        buyer = userFromRow(byId(match.id))
+      } else {
+        const id = String(db.customerCounters().buyer + 1)
+        buyer = { ...DEFAULT_PROFILE, id, username, nickname, joinedAt: Date.now() }
+        insertUser(sql, buyer, hashPassword(d.password), digest(recoveryCode))
+      }
+      session(m, buyer.id)
       return { ...fields(buyer), recoveryCode }
     },
     'POST /auth/login': (d, m) => {

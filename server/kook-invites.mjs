@@ -3,7 +3,7 @@
 //
 // KOOK 的被邀请用户接口只给打码昵称（如 **D#0001），不给用户 ID；对不上的人不计入顾客和消费。
 // 另外把服务器里全部邀请链接按创建人汇总成「成员邀请排行」，看哪些老顾客、员工拉来的人多。
-import { summarizeByUser } from '../src/mock/stats.js'
+import { channelCustomers, channelSales, resolveOrderSources } from './kook-attribution.mjs'
 import { kookSettings } from '../src/mock/seed.js'
 import { fail } from '../src/mock/util.js'
 import { dayOf, resolveGuildId } from './kook-stats.mjs'
@@ -62,19 +62,23 @@ export function createKookInvites({ db, call, membersOf = () => null, now = Date
     return v
   }
 
-  /** 把被邀请的人对上服务器成员：进服时间（秒）和 # 编号都一样才算，差 1 秒也接受。 */
+  /** 只匹配同服、同编号、进服时间相差至多一秒且唯一的人。不依赖昵称。 */
   function matcher() {
     const latest = membersOf()
     if (!latest?.byId?.size) return null
     const index = new Map()
     for (const m of latest.byId.values()) {
-      if (m.bot || !m.joined_at) continue
-      index.set(`${sec(m.joined_at)}#${m.identify_num}`, String(m.id))
+      if (m.bot || !m.joined_at || !/^\d{1,20}$/.test(m.id)) continue
+      const key = `${sec(m.joined_at)}#${m.identify_num}`
+      if (!index.has(key)) index.set(key, [])
+      index.get(key).push(m)
     }
-    return (joinedAt, tag) => {
-      if (!tag) return null
+    return (gid, joinedAt, tag) => {
+      if (!tag || latest.guildId !== gid) return
       const s = sec(joinedAt)
-      return index.get(`${s}#${tag}`) || index.get(`${s - 1}#${tag}`) || index.get(`${s + 1}#${tag}`) || null
+      const found = [s - 1, s, s + 1].flatMap(t => index.get(`${t}#${tag}`) || [])
+        .filter(m => Math.abs(m.joined_at - joinedAt) <= 1000)
+      if (found.length) return found.length === 1 ? String(found[0].id) : null
     }
   }
 
@@ -84,6 +88,7 @@ export function createKookInvites({ db, call, membersOf = () => null, now = Date
     let head = null
     for (let page = 1; page <= MAX_INVITEE_PAGES; page++) {
       const data = await call.get('/invite/invitees', { id: row.url_code, guild_id: row.guild_id, page, page_size: PAGE })
+      if (closed) return
       if (page === 1) head = data
       items.push(...(data?.items || []))
       if (page >= (Number(data?.meta?.page_total) || 0)) break
@@ -99,15 +104,26 @@ export function createKookInvites({ db, call, membersOf = () => null, now = Date
       joined30: joined(30),
       active7: kept.filter((i) => at - Number(i.active_time) < 7 * DAY).length,
     }
+    const seen = new Set(), duplicate = new Set()
+    for (const i of items) {
+      const key = `${sec(i.joined_time)}#${tagOf(i.show_name)}`
+      if (seen.has(key)) duplicate.add(key)
+      seen.add(key)
+    }
     db.transaction(() => {
-      const upsert = sql.prepare(`INSERT INTO kook_invite_members(url_code,joined_at,tag,user_id,left_guild,active_at) VALUES(?,?,?,?,?,?)
-        ON CONFLICT(url_code,joined_at,tag) DO UPDATE SET user_id=coalesce(user_id,excluded.user_id),left_guild=excluded.left_guild,active_at=excluded.active_at`)
+      const upsert = sql.prepare(`INSERT INTO kook_invite_members(url_code,joined_at,tag,user_id,left_guild,active_at,verified) VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(url_code,joined_at,tag) DO UPDATE SET
+          user_id=coalesce(user_id,excluded.user_id),
+          verified=CASE WHEN ? OR user_id<>excluded.user_id THEN 0 ELSE max(verified,excluded.verified) END,
+          left_guild=max(left_guild,excluded.left_guild),active_at=excluded.active_at`)
       for (const i of items) {
         const joinedAt = Number(i.joined_time)
         if (!Number.isFinite(joinedAt) || joinedAt <= 0) continue
         const tag = tagOf(i.show_name)
         const left = Number(i.status) === 0 ? 0 : 1
-        upsert.run(row.url_code, joinedAt, tag, left || !match ? null : match(joinedAt, tag), left, Number(i.active_time) || null)
+        const id = duplicate.has(`${sec(joinedAt)}#${tag}`) ? null : left ? undefined : match?.(row.guild_id, joinedAt, tag)
+        // null 明确有歧义，undefined 表示仅缺本次名单或已离开，后者需保留曾经确认的历史身份。
+        upsert.run(row.url_code, joinedAt, tag, id ?? null, left, Number(i.active_time) || null, Number(!!id), Number(id === null))
       }
       sql.prepare(`UPDATE kook_invites SET total=?,kept=?,lost=?,joined7=?,joined30=?,active7=?,synced_at=?,sync_error=NULL WHERE url_code=?`)
         .run(stats.total, stats.kept, stats.lost, stats.joined7, stats.joined30, stats.active7, at, row.url_code)
@@ -127,10 +143,14 @@ export function createKookInvites({ db, call, membersOf = () => null, now = Date
         try {
           await syncOne(r, match)
         } catch (error) {
+          if (closed) return
           failed = error.message
           sql.prepare('UPDATE kook_invites SET sync_error=? WHERE url_code=?').run(error.message.slice(0, 160), r.url_code)
         }
       }
+      if (closed) return
+      // 一批地址全部读完再补单，避免两个来源指向同一人时按采集顺序抢占。
+      db.transaction(() => resolveOrderSources(sql))
       state.lastSyncAt = now()
       if (failed && state.lastError !== failed) log.warn('KOOK 推广渠道统计失败', failed)
       state.lastError = failed
@@ -198,15 +218,19 @@ export function createKookInvites({ db, call, membersOf = () => null, now = Date
     const url = String(data?.url || '')
     const code = codeOf(url)
     if (!code) fail(502, 'KOOK 没有返回邀请链接')
-    let channelName = ''
+    let channelName = '', targetGuild = gid
     if (channelId) {
-      try { channelName = String((await call.get('/channel/view', { target_id: channelId }))?.name || '') } catch { /* 名字读不到不影响 */ }
+      try {
+        const channel = await call.get('/channel/view', { target_id: channelId })
+        channelName = String(channel?.name || '')
+        if (channel?.guild_id) targetGuild = String(channel.guild_id)
+      } catch { /* 频道信息读不到时沿用创建时的服务器 */ }
     }
     const at = now()
     db.transaction(() => {
       sql.prepare(`INSERT INTO kook_invites(url_code,guild_id,channel_id,channel_name,url,label,note,origin,creator,expire_at,max_uses,created_at,added_by,added_at)
         VALUES(?,?,?,?,?,?,?,'created','',?,?,?,?,?)`)
-        .run(code, gid, channelId, channelName, url, name, memo, Number(duration) ? at + Number(duration) * 1000 : null, Number(times) > 0 ? Number(times) : null, at, by, at)
+        .run(code, targetGuild, channelId, channelName, url, name, memo, Number(duration) ? at + Number(duration) * 1000 : null, Number(times) > 0 ? Number(times) : null, at, by, at)
     })
     discovered = null
     return view(rowOf(code))
@@ -226,7 +250,12 @@ export function createKookInvites({ db, call, membersOf = () => null, now = Date
         VALUES(?,?,?,?,?,?,?,'imported',?,?,NULL,?,?,?)`)
         .run(code, discovered.guildId, found.channelId, found.channelName, found.url, name, memo, found.creator.name, found.expireAt, found.createdAt || at, by, at)
     })
-    await syncOne(rowOf(code), matcher()).catch(() => {})
+    try {
+      await syncOne(rowOf(code), matcher())
+      if (!closed) db.transaction(() => resolveOrderSources(sql))
+    } catch (error) {
+      if (!closed) sql.prepare('UPDATE kook_invites SET sync_error=? WHERE url_code=?').run(error.message.slice(0, 160), code)
+    }
     return view(rowOf(code))
   }
 
@@ -238,7 +267,7 @@ export function createKookInvites({ db, call, membersOf = () => null, now = Date
     return view(rowOf(row.url_code))
   }
 
-  /** 停用：后台新建的链接同时在 KOOK 上删除（之后点链接进不来）；导入的链接只停止统计，不删别人的链接。 */
+  /** 只删除后台新建的链接。两种链接在停用后 30 天内都继续尝试采集。 */
   async function stop({ urlCode }) {
     const row = rowOf(text(urlCode)) || fail(404, '推广渠道不存在')
     if (row.status === 'stopped') return view(row)
@@ -258,31 +287,18 @@ export function createKookInvites({ db, call, membersOf = () => null, now = Date
     }
   }
 
-  /** 渠道列表：KOOK 的人数统计 + 对上的顾客、下过单的人和消费（规则和 VIP 累计消费一样）。 */
+  /** 获客与回流是人员统计，订单和金额只看每单在创建时的归属。 */
   function list() {
-    const customers = new Map(db.load('customers').filter((c) => c.kookId).map((c) => [String(c.kookId), c]))
-    const spend = summarizeByUser(db.load('orders'))
-    const matched = sql.prepare('SELECT url_code,user_id FROM kook_invite_members WHERE user_id IS NOT NULL').all()
-    const byCode = new Map()
-    for (const m of matched) {
-      if (!byCode.has(m.url_code)) byCode.set(m.url_code, [])
-      byCode.get(m.url_code).push(m.user_id)
-    }
+    const people = channelCustomers(sql)
+    const sales = channelSales(sql)
     const links = rows().map((r) => {
-      const ids = byCode.get(r.url_code) || []
-      let roster = 0, buyers = 0, spent = 0, orders = 0
-      for (const id of new Set(ids)) {
-        const c = customers.get(id)
-        if (!c) continue
-        roster += 1
-        const s = c.userId ? spend.get(c.userId) : null
-        if (s?.spendCount) {
-          buyers += 1
-          spent += s.spent
-          orders += s.spendCount
-        }
+      const c = people.get(r.url_code)
+      const s = sales.get(r.url_code)
+      return {
+        ...view(r), matched: c?.matched || 0, roster: c?.roster || 0,
+        firstCustomers: c?.firstCustomers || 0, returningCustomers: c?.returningCustomers || 0,
+        buyers: s?.buyers.size || 0, orders: s?.orders || 0, spent: s?.spent || 0,
       }
-      return { ...view(r), matched: new Set(ids).size, roster, buyers, orders, spent }
     })
     return {
       links, lastSyncAt: state.lastSyncAt, lastError: state.lastError, syncing: !!running, intervalMs,
@@ -298,7 +314,12 @@ export function createKookInvites({ db, call, membersOf = () => null, now = Date
   function start() {
     const loop = () => {
       if (closed) return
-      syncAll().finally(() => {
+      syncAll().catch(error => {
+        if (!closed) {
+          state.lastError = error.message
+          log.warn('KOOK 推广渠道统计失败', error.message)
+        }
+      }).finally(() => {
         if (closed) return
         timer = timers.setTimeout(loop, intervalMs)
         timer?.unref?.()

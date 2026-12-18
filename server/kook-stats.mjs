@@ -54,6 +54,10 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
   const q = {
     event: sql.prepare('INSERT INTO kook_member_events(guild_id,user_id,type,source,note,at,day) VALUES(?,?,?,?,?,?,?)'),
     has: sql.prepare('SELECT 1 FROM kook_member_events WHERE guild_id=? AND user_id=? AND type=? AND at>=? LIMIT 1'),
+    lastVisit: sql.prepare("SELECT type,at FROM kook_member_events WHERE guild_id=? AND user_id=? AND type IN ('join','exit') ORDER BY at DESC,id DESC LIMIT 1"),
+    sampled: sql.prepare('SELECT 1 FROM kook_guild_samples WHERE guild_id=? LIMIT 1'),
+    leave: sql.prepare(`UPDATE kook_invite_members SET left_guild=1 WHERE user_id=? AND joined_at<=? AND left_guild=0
+      AND url_code IN (SELECT url_code FROM kook_invites WHERE guild_id=?)`),
     activity: sql.prepare('SELECT user_id,joined_at,active_at,seen_at FROM kook_member_activity WHERE guild_id=?'),
     upsert: sql.prepare(`INSERT INTO kook_member_activity(guild_id,user_id,joined_at,active_at,seen_at) VALUES(?,?,?,?,?)
       ON CONFLICT(guild_id,user_id) DO UPDATE SET joined_at=coalesce(excluded.joined_at,joined_at),
@@ -66,10 +70,10 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
   const hasEvent = (guildId, userId, type, since) => !!q.has.get(guildId, userId, type, since)
 
   /** 把一次拉到的名单写进统计。整次在一个事务里，失败就整次不算。 */
-  function record(guildId, members, counts, at) {
+  function record(guildId, members, counts, at, started = at) {
     db.transaction(() => {
       const known = new Map(q.activity.all(guildId).map((r) => [r.user_id, r]))
-      const baseline = known.size === 0
+      const baseline = !q.sampled.get(guildId)
       const today = dayOf(at)
       const humans = members.filter((m) => !m.bot)
       const onlineMembers = humans.filter((m) => m.online).length
@@ -80,11 +84,22 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
         const active = num(m.active_time)
         const prev = known.get(id)
         known.delete(id)
-        if (!prev) {
+        if (prev?.seen_at > started || (joined && prev?.joined_at > joined + 1000)) continue
+        if (prev?.joined_at && joined > prev.joined_at + 1000) {
+          // 两次采集之间退服又重进，原邀请已失效。等新来源确认后再给新单归属。
+          q.leave.run(id, joined - 1001, guildId)
+          addEvent(guildId, id, 'join', 'list', joined)
+          addEvent(guildId, id, 'return', 'list', joined, 'rejoin')
+        } else if (!prev) {
+          const visit = q.lastVisit.get(guildId, id)
+          const joinedAt = Math.min(joined || at, at)
+          // 名单在网关退服前开始拉取，迟到的旧成员信息不能抵消退服。
+          if (visit?.type === 'exit' && (!joined || joinedAt <= visit.at)) continue
           if (baseline) {
             if (joined && at - joined < BACKFILL_JOINS) addEvent(guildId, id, 'join', 'list', joined)
-          } else if (!hasEvent(guildId, id, 'join', (joined || at) - DAY)) {
-            addEvent(guildId, id, 'join', 'list', Math.min(joined || at, at))
+          } else {
+            if (visit?.type === 'exit') addEvent(guildId, id, 'return', 'list', joinedAt, 'rejoin')
+            if (visit?.type !== 'join' || joinedAt > visit.at + 1000) addEvent(guildId, id, 'join', 'list', joinedAt)
           }
         }
         if (active && (!prev?.active_at || active > prev.active_at)) {
@@ -99,7 +114,9 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
       const complete = humans.length > 0 && (!counts.members || members.length >= counts.members * 0.98)
       if (!baseline && complete && known.size <= Math.max(5, humans.length * 0.05)) {
         for (const [id, row] of known) {
+          if (row.seen_at > started) continue
           if (!hasEvent(guildId, id, 'exit', row.seen_at)) addEvent(guildId, id, 'exit', 'list', at)
+          q.leave.run(id, at, guildId)
           q.drop.run(guildId, id)
         }
       }
@@ -122,7 +139,7 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
         const fresh = await fetchGuildMembers(call, guildId)
         if (closed) return
         const at = now()
-        record(guildId, fresh.rawMembers, fresh.counts, at)
+        record(guildId, fresh.rawMembers, fresh.counts, at, started)
         share?.(guildId, fresh, at)
         latest = { guildId, byId: new Map(fresh.rawMembers.map((m) => [String(m.id), m])), at }
         Object.assign(state, { guildId, guildName: String(fresh.guildView?.name || ''), lastSyncAt: at, lastError: '', lastDurationMs: at - started })
@@ -144,7 +161,9 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
     if (!/^\d{1,20}$/.test(guildId) || !/^\d{1,20}$/.test(userId)) return
     const at = Math.min(num(body.joined_at) || now(), now())
     db.transaction(() => {
-      if (hasEvent(guildId, userId, 'join', at - 60e3)) return
+      const latestVisit = q.lastVisit.get(guildId, userId)
+      if (latestVisit?.at > at || (latestVisit?.type === 'join' && at - latestVisit.at <= 60e3)) return
+      q.leave.run(userId, at - 1001, guildId)
       addEvent(guildId, userId, 'join', 'event', at)
       if (hasEvent(guildId, userId, 'exit', 0)) addEvent(guildId, userId, 'return', 'event', at, 'rejoin')
       q.upsert.run(guildId, userId, at, null, now())
@@ -159,7 +178,10 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
     if (!/^\d{1,20}$/.test(guildId) || !/^\d{1,20}$/.test(userId)) return
     const at = Math.min(num(body.exited_at) || now(), now())
     db.transaction(() => {
-      if (!hasEvent(guildId, userId, 'exit', at - 60e3)) addEvent(guildId, userId, 'exit', 'event', at)
+      const latestVisit = q.lastVisit.get(guildId, userId)
+      if (latestVisit?.at > at || (latestVisit?.type === 'exit' && at - latestVisit.at <= 60e3)) return
+      addEvent(guildId, userId, 'exit', 'event', at)
+      q.leave.run(userId, at, guildId)
       q.drop.run(guildId, userId)
     })
   }
@@ -206,12 +228,18 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
 
     // 最近新进的人：昵称从内存里的最新名单取，顺带看欢迎私信发没发。
     const names = latest?.guildId === guildId ? latest.byId : new Map()
+    // 命名缓存按周期采集，实时进退服已先更新活动表，不能凭昵称缺失判为离开。
+    const present = new Set(q.activity.all(guildId).map(row => row.user_id))
+    const inGuild = id => {
+      if (present.has(id)) return true
+      return names.size || q.lastVisit.get(guildId, id)?.type === 'exit' ? false : null
+    }
     const welcome = sql.prepare('SELECT status FROM kook_welcomes WHERE guild_id=? AND user_id=?')
     const recentJoins = sql.prepare("SELECT user_id,at,source FROM kook_member_events WHERE guild_id=? AND type='join' ORDER BY at DESC LIMIT 20").all(guildId).map((e) => {
       const m = names.get(e.user_id)
       return {
         userId: e.user_id, at: e.at, source: e.source,
-        nickname: m ? String(m.nickname || m.username || '') : '', inGuild: names.size ? names.has(e.user_id) : null,
+        nickname: m ? String(m.nickname || m.username || '') : '', inGuild: inGuild(e.user_id),
         welcome: welcome.get(guildId, e.user_id)?.status || '',
       }
     })
@@ -221,7 +249,7 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
       const m = names.get(String(s.kookId))
       return {
         id: s.id, name: s.name, role: s.role, rank: s.profile?.rank || '',
-        inGuild: names.size ? !!m : null, online: !!m?.online, activeAt: num(m?.active_time),
+        inGuild: inGuild(String(s.kookId)), online: present.has(String(s.kookId)) && !!m?.online, activeAt: num(m?.active_time),
       }
     })
 

@@ -57,7 +57,7 @@ const events = (type) => db.sql.prepare('SELECT user_id,source,note,day FROM koo
 
 describe('KOOK 看板采集', () => {
   it('数据库升级到 v10，有看板的四张表', () => {
-    expect(SCHEMA_VERSION).toBe(10)
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(10)
     const tables = db.sql.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'kook_%'").all().map((r) => r.name)
     expect(tables).toEqual(expect.arrayContaining(['kook_member_events', 'kook_member_activity', 'kook_daily_active', 'kook_guild_samples']))
   })
@@ -136,6 +136,39 @@ describe('KOOK 看板采集', () => {
     stats.onJoin({ target_id: 'x', extra: { body: { user_id: '8' } } })
     stats.onExit({ target_id: G, extra: { body: {} } })
     expect(events('join')).toHaveLength(2)
+  })
+
+  it('首次拉取前已有进退服事件仍按首次采集补齐，过期名单不恢复已退成员', async () => {
+    const { stats, tick, at } = setup([member(1), member(2, { joined: T0 - DAY }), member(8, { joined: T0 })])
+    stats.onJoin({ target_id: G, extra: { body: { user_id: '8', joined_at: at() } } })
+    tick(2000)
+    stats.onExit({ target_id: G, extra: { body: { user_id: '8', exited_at: at() } } })
+    await stats.sync()
+    expect(events('join').map(e => e.user_id)).toEqual(['8', '2'])
+    expect(stats.dashboard().recentJoins[0]).toMatchObject({ userId: '8', inGuild: false })
+    tick(2000)
+    stats.onJoin({ target_id: G, extra: { body: { user_id: '8', joined_at: at() } } })
+    expect(stats.dashboard().recentJoins[0]).toMatchObject({ userId: '8', inGuild: true })
+    expect(events('return')).toEqual([expect.objectContaining({ user_id: '8', note: 'rejoin' })])
+    await stats.sync()
+    expect(events('join')).toHaveLength(3)
+    expect(db.sql.prepare("SELECT joined_at FROM kook_member_activity WHERE user_id='8'").get().joined_at).toBe(at())
+  })
+
+  it('网关漏掉重进时按新入服时间补记一次回流，原渠道保留身份并标记离开', async () => {
+    const { stats, kook, tick, at } = setup([member(1, { joined: T0 - DAY })])
+    await stats.sync()
+    db.sql.prepare(`INSERT INTO kook_invites(url_code,guild_id,url,label,origin,created_at,added_at)
+      VALUES('old',?,'example','旧渠道','imported',?,?)`).run(G, T0 - DAY, T0 - DAY)
+    db.sql.prepare("INSERT INTO kook_invite_members(url_code,joined_at,tag,user_id) VALUES('old',?,'0001','1')").run(T0 - DAY)
+    tick(5000)
+    kook.set([member(1, { joined: at() })])
+    await stats.sync()
+    tick(5000)
+    await stats.sync()
+    expect(events('join')).toHaveLength(2)
+    expect(events('return')).toEqual([expect.objectContaining({ user_id: '1', source: 'list', note: 'rejoin' })])
+    expect(db.sql.prepare('SELECT user_id,left_guild FROM kook_invite_members').get()).toEqual({ user_id: '1', left_guild: 1 })
   })
 
   it('看板数据：今日数字、按天序列、今天的在线曲线、最近新进和员工在线', async () => {

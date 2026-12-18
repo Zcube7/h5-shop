@@ -10,6 +10,7 @@ import { startServer } from '../server/index.mjs'
 import { suggestRoleMapping } from '../server/kook-roles.mjs'
 import { servicePrice } from '../src/constants/vip.js'
 import { DEFAULT_SETTINGS } from '../src/mock/seed.js'
+import { withSettingsBase } from '../src/utils/settingsPatch.js'
 import { localShop } from './local-helpers.js'
 
 const GUILD_ID = '3076809726117191'
@@ -249,7 +250,7 @@ describe('顾客 VIP 头衔与员工权限双向自动同步', () => {
   async function bootShop({ thresholds = [10000, 30000, 50000, 100000, 200000, 500000] } = {}) {
     const kook = fakeKook()
     shop = await localShop({
-      kook: { env: { SHOP_KOOK_TOKEN: 'bot-token-role-sync-01' }, fetch: kook.fetch, WebSocket: kook.WebSocket },
+      kook: { env: { SHOP_KOOK_TOKEN: 'bot-token-role-sync-01', SHOP_KOOK_STATS: 'off' }, fetch: kook.fetch, WebSocket: kook.WebSocket },
     })
     const admin = shop.client()
     await admin.post('/admin/setup', { ...credentials('owner'), name: '店主' })
@@ -273,10 +274,10 @@ describe('顾客 VIP 头衔与员工权限双向自动同步', () => {
     const cs = await makeEmployee('cs_one', '客服小美', 'cs', '7002')
     const booster = await makeEmployee('booster_one', '阿风', 'booster', '7001', 'PRO')
 
-    await admin.post('/admin/settings', {
+    await admin.post('/admin/settings', withSettingsBase({
       vipThresholds: thresholds,
       kook: FULL_ROLE_MAPPING,
-    })
+    }, await admin.get('/admin/settings')))
 
     return { kook, admin, cs, booster }
   }
@@ -459,14 +460,147 @@ describe('顾客 VIP 头衔与员工权限双向自动同步', () => {
     expect(kook.grants).toHaveLength(1)
     expect(kook.dms).toHaveLength(1)
 
-    // 代客下单新顾客未填 KOOK ID（仅填 KOOK 昵称「新客无ID」）：结算升 VIP 时按服务器唯一昵称自动匹配 8002 并回填名册
+    // 服务器里唯一同名的 8002 属于其他顾客。无 ID 的顾客等待管理员核对，绝不能借用别人的账号。
+    await admin.post('/admin/customers/save', { kookName: '另一位顾客', kookId: '8002', vipFloor: 0 })
     const flowNew = await completeAssistedOrder(ctx, { kookName: '新客无ID', quantity: 1 })
     await flowNew.reportAndConfirm()
-    await vi.waitFor(() => expect(kook.dms).toHaveLength(2))
-    expect(kook.grants[1]).toEqual({ guild_id: GUILD_ID, user_id: '8002', role_id: expectedRole })
+    await vi.waitFor(async () => {
+      const rec = await admin.get('/admin/kook/role-sync/records', { status: 'failed' })
+      expect(rec.items[0]?.lastError).toContain('补填 KOOK 用户 ID')
+    })
     const roster = await admin.get('/admin/customers/list', { keyword: '新客无ID' })
-    expect(roster.list[0].kookId).toBe('8002')
+    expect(roster.list[0].kookId).toBe('')
+    expect(kook.calls.some(c => c.path === '/guild/user-list')).toBe(false)
+    expect(kook.dms).toHaveLength(1)
+    expect(kook.grants).toHaveLength(1)
+    expect(kook.members.get('8002').roles).toEqual([])
+
+    kook.members.set('8004', { id: '8004', nickname: '新昵称', roles: [] })
+    await admin.post('/admin/customers/save', { ...roster.list[0], kookId: '8004' })
+    await admin.post('/admin/kook/retry')
+    await vi.waitFor(() => expect(kook.dms).toHaveLength(2))
+    expect(kook.grants[1]).toEqual({ guild_id: GUILD_ID, user_id: '8004', role_id: expectedRole })
+    expect(kook.dms[1].target_id).toBe('8004')
   }, 45000)
+
+  const rateLimit = (kook, path = '/guild-role/grant') =>
+    kook.injectOnce(path, () => kook.json({ code: 429 }, 429, { 'x-rate-limit-reset': '120' }))
+  const task = kind => shop.db.sql.prepare('SELECT * FROM kook_role_tasks WHERE kind=? ORDER BY id DESC LIMIT 1').get(kind)
+  async function changeKook(admin, kook) {
+    await admin.post('/admin/settings', withSettingsBase({ kook }, await admin.get('/admin/settings')))
+  }
+
+  it('新 VIP 档未配置身份组时保留旧身份组，不发贺卡', async () => {
+    const ctx = await bootShop()
+    const { kook, admin } = ctx
+    await changeKook(admin, { vipRoleIds: { 5: '' } })
+    const c = await admin.post('/admin/customers/save', { kookName: '老板一号', kookId: '8001', vipFloor: 0 })
+    const order = await completeAssistedOrder(ctx, { customerId: c.id })
+    await order.reportAndConfirm()
+    await vi.waitFor(() => expect(task('vip_upgrade')?.status).toBe('skipped'))
+    expect(kook.members.get('8001').roles).toEqual([ROLES.BANBAN])
+    expect(kook.grants).toHaveLength(0)
+    expect(kook.revokes).toHaveLength(0)
+    expect(kook.dms).toHaveLength(0)
+  }, 30000)
+
+  it.each(['换绑', '改映射', '退款', '关同步'])('顾客升 VIP 授予受限后%s，重试不执行旧任务', async change => {
+    const ctx = await bootShop()
+    const { kook, admin, cs } = ctx
+    const c = await admin.post('/admin/customers/save', { kookName: '老板一号', kookId: '8001', vipFloor: 0 })
+    const order = await completeAssistedOrder(ctx, { customerId: c.id })
+    rateLimit(kook)
+    await order.reportAndConfirm()
+    await vi.waitFor(() => expect(task('vip_upgrade')?.attempts).toBe(1))
+    if (change === '换绑') await admin.post('/admin/customers/save', { ...c, kookId: '8002' })
+    if (change === '改映射') await changeKook(admin, { vipRoleIds: { 5: '999' } })
+    if (change === '关同步') await changeKook(admin, { roleSyncEnabled: false })
+    if (change === '退款') {
+      const { orderId } = order
+      await cs.client.post('/admin/orders/aftersale', { orderId, reason: '重复开单' }, idem())
+      await cs.client.post('/admin/orders/review', { orderId, approve: true }, idem())
+    }
+    await admin.post('/admin/kook/retry')
+    await vi.waitFor(() => expect(task('vip_upgrade')?.status).toBe('skipped'))
+    expect(kook.grants).toHaveLength(0)
+    expect(kook.revokes).toHaveLength(0)
+    expect(kook.dms).toHaveLength(0)
+  }, 30000)
+
+  it.each(['停用', '换绑', '解绑'])('打手调级授予受限后%s，旧账号撤权且重试不再授予', async change => {
+    const { kook, admin, booster } = await bootShop()
+    rateLimit(kook)
+    await admin.post('/admin/staff/booster', { id: booster.id, rank: '魔王' })
+    await vi.waitFor(() => expect(task('booster_rank')?.attempts).toBe(1))
+    if (change === '停用') {
+      await admin.post('/admin/staff/status', { id: booster.id, status: 'disabled' })
+    } else {
+      kook.members.set('7003', { id: '7003', nickname: '新账号', roles: [] })
+      await admin.post('/admin/staff/kook', { id: booster.id, kookId: change === '换绑' ? '7003' : '' })
+    }
+    await vi.waitFor(() => expect(task('staff_disable')?.status).toBe('sent'))
+    await admin.post('/admin/kook/retry')
+    await vi.waitFor(() => expect(task('booster_rank')?.status).toBe('skipped'))
+    expect(kook.members.get('7001').roles).toEqual([ROLES.V3])
+    expect(kook.channelUsers[CS_CH].has('7001')).toBe(false)
+    expect(kook.channelUsers[BOOSTER_CH].has('7001')).toBe(false)
+    expect(kook.grants).toEqual(change === '换绑' ? [{ user_id: '7003', guild_id: GUILD_ID, role_id: ROLES.DEMON }] : [])
+    expect(kook.dms).toHaveLength(0)
+  }, 30000)
+
+  it('停用后重新启用，不重放过期撤权任务', async () => {
+    const { kook, admin, booster } = await bootShop()
+    rateLimit(kook, '/channel-role/delete')
+    await admin.post('/admin/staff/status', { id: booster.id, status: 'disabled' })
+    await vi.waitFor(() => expect(task('staff_disable')?.attempts).toBe(1))
+    await admin.post('/admin/staff/status', { id: booster.id, status: 'active' })
+    await admin.post('/admin/kook/retry')
+    await vi.waitFor(() => expect(task('staff_disable')?.status).toBe('skipped'))
+    expect(kook.channelDeletes).toHaveLength(0)
+    expect(kook.revokes).toHaveLength(0)
+  }, 30000)
+
+  it('撤权读取成员失败时先移除已知权限，重试后继续清理附加员工组', async () => {
+    const { kook, admin, booster } = await bootShop()
+    kook.injectOnce('/user/view', () => kook.json({ code: 500, message: '暂时不可用' }, 500))
+    await admin.post('/admin/staff/kook', { id: booster.id, kookId: '' })
+    await vi.waitFor(() => expect(task('staff_disable')?.attempts).toBe(1))
+    expect(task('staff_disable').status).toBe('queued')
+    expect(kook.members.get('7001').roles).toEqual([ROLES.BOOSTER_BASE, ROLES.V3])
+    await admin.post('/admin/kook/retry')
+    await vi.waitFor(() => expect(task('staff_disable')?.status).toBe('sent'))
+    expect(kook.members.get('7001').roles).toEqual([ROLES.V3])
+    expect(kook.channelDeletes).toHaveLength(2)
+    expect(kook.revokes).toHaveLength(2)
+  }, 30000)
+
+  it('停用后以原等级重新启用，不再补发之前的晋升贺卡', async () => {
+    const { kook, admin, booster } = await bootShop()
+    rateLimit(kook, '/direct-message/create')
+    await admin.post('/admin/staff/booster', { id: booster.id, rank: '魔王' })
+    await vi.waitFor(() => expect(task('booster_rank')?.attempts).toBe(1))
+    await admin.post('/admin/staff/status', { id: booster.id, status: 'disabled' })
+    await vi.waitFor(() => expect(task('staff_disable')?.status).toBe('sent'))
+    await admin.post('/admin/staff/status', { id: booster.id, status: 'active' })
+    await vi.waitFor(() => expect(task('staff_role')?.status).toBe('sent'))
+    await admin.post('/admin/kook/retry')
+    await vi.waitFor(() => expect(task('booster_rank')?.status).toBe('skipped'))
+    expect(kook.members.get('7001').roles).toContain(ROLES.DEMON)
+    expect(kook.dms).toHaveLength(0)
+  }, 30000)
+
+  it('渲染贺卡等待 KOOK 返回期间关闭贺卡，发信前再次核对开关', async () => {
+    const { kook, admin, booster } = await bootShop()
+    kook.injectOnce('/guild/view', () => {
+      const settings = shop.db.load('settings')
+      settings.kook.boosterCardEnabled = false
+      shop.db.save('settings', settings)
+    })
+    await admin.post('/admin/staff/booster', { id: booster.id, rank: '魔王' })
+    await vi.waitFor(() => expect(task('booster_rank')?.status).toBe('sent'))
+    expect(kook.grants).toHaveLength(1)
+    expect(kook.dms).toHaveLength(0)
+  }, 30000)
 
   it('打手等级在后台调升时同步身份组并发升级贺卡；降级或清空只改身份组不发贺卡；打手自助改资料不越权触发', async () => {
     const { kook, admin, cs, booster } = await bootShop()

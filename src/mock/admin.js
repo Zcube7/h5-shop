@@ -5,6 +5,7 @@ import { ORDER_STATUS, SERVICE_UNITS, STATUS_META } from '../constants/order.js'
 import { BOOSTER_RANKS } from '../constants/staff.js'
 import { DEFAULT_VIP_TAGS, normalizeHexColor, VIP_NAMES } from '../constants/vip.js'
 import { formatPrice, formatTime, maskPhone } from '../utils/format.js'
+import { matchesSettingsBase, needsSettingsBase } from '../utils/settingsPatch.js'
 import { CURRENT_USER_ID } from './demo.js'
 import { assignedBoosterIds } from './dispatch.js'
 import { familyList, lockedFamily } from './vipFamily.js'
@@ -285,6 +286,7 @@ function settingsView(ctx, s) {
   const kook = kookSettings(s)
   return {
     ...s,
+    shopOpen: s.shopOpen !== false,
     vipTags: vipTagsOf(s, ctx.load('customers')).map((t, i) => ({ ...t, roleId: kook.vipRoleIds[i + 1] || '' })),
     vipTagsSaved: Array.isArray(s.vipTags) && s.vipTags.length > 0,
     kook,
@@ -332,7 +334,15 @@ function readSettings(patch, current, now) {
     // VIP1～6 对应的 KOOK 角色只存在 kook.vipRoleIds 一处（身份同步按它授衔），vipTags 只存名称和颜色。
     const tags = readVipTags(patch.vipTags)
     s.vipTags = tags.map(({ roleId, ...t }) => t)
-    s.kook = readKook({ vipRoleIds: Object.fromEntries(tags.map((t, i) => [i + 1, t.roleId])) }, kookSettings(s), now)
+    // 新页面只提交外观。兼容显式携带角色 ID 的 Tag，未提供的档位保持不变。
+    const vipRoleIds = {}
+    tags.forEach((t, i) => {
+      if (Object.hasOwn(patch.vipTags[i], 'roleId')) vipRoleIds[i + 1] = t.roleId
+    })
+    if (Object.keys(vipRoleIds).length) {
+      if (patch.kook?.vipRoleIds) fail(ERR.BAD_REQUEST, '请只提交一份 VIP 角色对应')
+      s.kook = readKook({ vipRoleIds }, kookSettings(s), now)
+    }
   }
   if ('kook' in patch) s.kook = readKook(patch.kook, kookSettings(s), now)
   return s
@@ -604,15 +614,15 @@ export function adminRoutes(ctx, svc) {
       .sort((a, b) => b.createdAt - a.createdAt)
   }
 
-  // 买家关联的顾客名册（KOOK 昵称和保底等级），没有关联时为 null
+  // 仅管理员可以查看 KOOK 资料及内部备注。
   function rosterOf(userId) {
-    const c = ctx.load('customers').find((x) => x.userId === userId)
-    return c ? { id: c.id, kookName: c.kookName, vipFloor: c.vipFloor } : null
+    return ctx.load('customers').find((x) => x.userId === userId) || null
   }
 
   // 用户行：资料 + 消费汇总 + VIP
   function userRows(d = {}) {
     const users = ctx.load('users')
+    const roster = new Map(ctx.load('customers').map(c => [c.userId, c]))
     const sums = summarizeByUser(ctx.load('orders'))
     const { vipThresholds } = ctx.settings()
     const t = now()
@@ -626,6 +636,7 @@ export function adminRoutes(ctx, svc) {
         const s = sums.get(u.id) || EMPTY_SUMMARY
         return {
           user: u,
+          roster: roster.get(u.id) || null,
           sum: s,
           vipLevel: vipLevelOf(s.spent, vipThresholds, u.vipFloor),
           spentLevel: vipLevelOf(s.spent, vipThresholds),
@@ -635,7 +646,14 @@ export function adminRoutes(ctx, svc) {
       })
       .filter(
         (r) =>
-          (!kw || r.user.id.includes(kw) || r.user.nickname.toLowerCase().includes(kw) || (r.user.phone || '').includes(kw)) &&
+          (!kw || [r.user.id, r.user.nickname, r.user.phone, r.roster?.kookId, r.roster?.kookName, r.roster?.kookTag, r.roster?.note]
+            .some(v => String(v || '').toLowerCase().includes(kw))) &&
+          (d.kind !== 'vip' || r.vipLevel > 0) &&
+          (d.kind !== 'regular' || !r.vipLevel) &&
+          (d.kind !== 'registered' || !r.user.managed) &&
+          (d.kind !== 'managed' || r.user.managed) &&
+          (d.kind !== 'pending' || ((r.roster || r.user.managed) && !r.roster?.kookId)) &&
+          (d.kind !== 'unlinked' || (!r.user.managed && !r.roster)) &&
           (vip === null || r.vipLevel === vip) &&
           (!d.active || r.activity === d.active) &&
           (!d.status || r.user.status === d.status) &&
@@ -1069,11 +1087,13 @@ export function adminRoutes(ctx, svc) {
     // ===== 用户 =====
     'GET /admin/families': (d) => familyList(ctx, d),
 
-    // 人数类统计另附顾客名册里未注册的顾客；消费类指标只按商城买家计算。
+    // 每个顾客编号只计一次，商城登录的开通状态与是否已有订单无关。
     'GET /admin/users/overview': () => {
       const thresholds = ctx.settings().vipThresholds
+      const users = ctx.load('users')
       return {
-        ...usersOverview(ctx.load('users'), ctx.load('orders'), thresholds, now()),
+        ...usersOverview(users, ctx.load('orders'), thresholds, now()),
+        managedCount: users.filter(u => u.managed).length,
         roster: rosterOverview(ctx.load('customers'), thresholds.length),
       }
     },
@@ -1093,6 +1113,7 @@ export function adminRoutes(ctx, svc) {
           birthday: r.user.birthday || '',
           status: r.user.status,
           ...(r.user.managed && { managed: true }),
+          roster: r.roster,
           joinedAt: r.user.joinedAt,
           vipLevel: r.vipLevel,
           vipFloored: r.vipLevel > r.spentLevel, // 等级由顾客名册保底抬高
@@ -1126,7 +1147,8 @@ export function adminRoutes(ctx, svc) {
         joinedAt: u.joinedAt,
         adminRemark: u.adminRemark,
         isMe: !ctx.real && u.id === CURRENT_USER_ID,
-        managed: !!u.managed, // 代客下单自动建的代管账号，不能登录商城
+        managed: !!u.managed,
+        registeredAt: u.managed ? null : u.registeredAt || u.joinedAt,
         vip: vipProgress(s.spent, ctx.settings().vipThresholds, u.vipFloor),
         // 顾客名册只给管理员；客服只看到等级本身。
         roster: meta.me.role === 'admin' ? rosterOf(u.id) : null,
@@ -1153,8 +1175,12 @@ export function adminRoutes(ctx, svc) {
         formatTime(r.user.joinedAt),
         r.user.status === 'disabled' ? '禁止下单' : '正常',
         r.user.adminRemark,
+        r.user.managed ? '未注册' : '已注册',
+        r.roster?.kookName || '',
+        r.roster?.kookId || '',
+        r.roster?.source || '商城注册',
       ])
-      return csvFile('用户.csv', ['用户ID', '昵称', '手机', '邮箱', '生日', 'VIP', '累计消费', '有效订单', '客单价', '退款次数', '首次下单', '最近下单', '注册时间', '状态', '后台备注'], rows)
+      return csvFile('顾客.csv', ['用户ID', '昵称', '手机', '邮箱', '生日', 'VIP', '累计消费', '有效订单', '客单价', '退款次数', '首次下单', '最近下单', '建档时间', '状态', '后台备注', '商城注册', 'KOOK 昵称', 'KOOK ID', '来源'], rows)
     },
 
     'POST /admin/users/status': ({ id, status }) => {
@@ -1180,7 +1206,15 @@ export function adminRoutes(ctx, svc) {
     'GET /admin/settings': () => settingsView(ctx, ctx.settings()),
 
     'POST /admin/settings': (patch) => {
-      const s = readSettings(patch, ctx.settings(), now())
+      const current = ctx.settings()
+      if ('expectedSettings' in patch && !matchesSettingsBase(patch, settingsView(ctx, current))) {
+        fail(ERR.STATE, '其他管理员已修改相关设置，请重新载入后再保存')
+      }
+      const s = readSettings(patch, current, now())
+      // 未刷新的旧页面会把过期的映射夹在整份设置里发来，不能默默覆盖或部分保存。
+      if (!('expectedSettings' in patch) && needsSettingsBase(patch)) {
+        fail(ERR.STATE, '页面版本已更新，请刷新页面并核对 KOOK 身份组后重新保存')
+      }
       ctx.save('settings', s)
       return settingsView(ctx, s)
     },

@@ -67,8 +67,9 @@ export const actionLabels = {
   'POST /admin/users/status': '调整买家下单权限',
   'POST /admin/users/remark': '修改买家备注',
   'POST /admin/users/perks': '更新会员档案',
-  'POST /admin/customers/save': '保存顾客名册',
-  'POST /admin/customers/link': '关联或解除名册买家',
+  'POST /admin/customers/activation': '签发顾客商城开通码',
+  'POST /admin/customers/save': '保存顾客档案',
+  'POST /admin/customers/link': '合并空顾客档案',
   'POST /admin/customers/delete': '删除顾客名册',
   'kook.import': '导入 KOOK 成员名单',
 

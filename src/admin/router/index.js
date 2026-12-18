@@ -26,8 +26,8 @@ const routes = [
       { path: 'goods/new', name: 'goods-new', component: () => import('../views/goods/GoodsEdit.vue'), meta: { title: '新增商品', menu: '/goods' } },
       { path: 'goods/:id/edit', name: 'goods-edit', component: () => import('../views/goods/GoodsEdit.vue'), meta: { title: '编辑商品', menu: '/goods' } },
       ...(!REAL_BACKEND ? [{ path: 'goods/:id/cards', name: 'goods-cards', component: () => import('../views/goods/GoodsCards.vue'), meta: { title: '卡密库存', menu: '/goods', adminOnly: true } }] : []),
-      { path: 'users', name: 'users', component: () => import('../views/users/UserList.vue'), meta: { title: '商城用户', menu: '/users', desc: '在商城注册的买家账号' } },
-      { path: 'customers', name: 'customers', component: () => import('../views/users/CustomerRoster.vue'), meta: { title: 'KOOK 顾客名册', menu: '/customers', desc: '从 KOOK 整理的顾客（VIP 和板板）；关联商城用户后，KOOK 等级作为商城 VIP 保底' } },
+      { path: 'users', name: 'users', component: () => import('../views/users/UserList.vue'), meta: { title: '顾客管理', menu: '/users', desc: '统一查看顾客档案、订单、会员等级和 KOOK 身份' } },
+      { path: 'customers', name: 'customers', redirect: '/users' },
       ...(REAL_BACKEND ? [
         { path: 'kook', name: 'kook-dashboard', component: () => import('../views/kook/KookDashboard.vue'), meta: { title: 'KOOK 看板', menu: '/kook', desc: 'KOOK 服务器每天的新进、退出、活跃、回流和在线人数' } },
         { path: 'kook-invites', name: 'kook-invites', component: () => import('../views/kook/KookInvites.vue'), meta: { title: '推广渠道', menu: '/kook-invites', desc: '每个推广来源一条专属 KOOK 邀请链接，比较各渠道带来的人进服、留存和消费' } },

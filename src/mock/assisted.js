@@ -1,12 +1,9 @@
-// 客服代客下单：顾客在 KOOK 上找客服，客服在后台替顾客录单。
-// 每张订单都要记在一个买家账号下（VIP、限购、消费统计都按买家算），所以顾客名册里的人第一次下单时，
-// 自动建一个不能登录的“代管买家账号”并和名册关联；名册里的等级就成了这个账号的 VIP 保底。
-// 名册已关联真实买家的，订单直接记在该买家名下。
+// 客服按明确选择的顾客开单。昵称不能用于确定已有订单、消费或 VIP 的归属。
 import { ERR } from '../api/errors.js'
-import { AVATAR_COLORS } from '../constants/user.js'
 import { VIP_NAMES } from '../constants/vip.js'
 import { availableBoosters, bookingStaff, quoteService } from './booking.js'
-import { nextCustomerId, syncVipFloors } from './customers.js'
+import { nextCustomerId, saveCustomers } from './identity.js'
+import { summarizeByUser, vipLevelOf } from './stats.js'
 import { realFormField } from './seed.js'
 import { fail, textLen, toInt, trimStr } from './util.js'
 
@@ -27,9 +24,9 @@ function readKookName(value) {
 }
 
 // 只给客服看下单需要的字段，不带名册备注。
-const customerView = (c) => ({
-  id: c.id, kookName: c.kookName, kookTag: c.kookTag, kookId: c.kookId || '',
-  vipFloor: c.vipFloor, vipName: c.vipFloor ? VIP_NAMES[c.vipFloor] : '普通', linked: !!c.userId,
+const customerView = (c, level = c.vipFloor) => ({
+  id: c.id, userId: c.userId, kookName: c.kookName, kookTag: c.kookTag, kookId: c.kookId || '',
+  vipFloor: c.vipFloor, vipName: level ? VIP_NAMES[level] : '普通', linked: !!c.userId,
 })
 
 export function assistedRoutes(ctx, svc) {
@@ -46,51 +43,42 @@ export function assistedRoutes(ctx, svc) {
     return { g, category: categories.find((c) => c.id === g.categoryId) }
   }
 
-  function findCustomer(list, id) {
-    const c = list.find((x) => x.id === toInt(id))
-    if (!c) fail(ERR.NOT_FOUND, '名册里没有这位顾客')
+  // 纯商城顾客也可以代下单，无需为了选人另建一份 KOOK 资料。
+  function allCustomers() {
+    const roster = new Map(ctx.load('customers').map(c => [c.userId, c]))
+    return ctx.load('users').map(u => ({
+      id: null, userId: u.id, kookName: u.nickname, kookTag: '', kookId: '', vipFloor: u.vipFloor || 0,
+      ...roster.get(u.id), shopName: u.nickname,
+    }))
+  }
+
+  function findCustomer({ customerId, userId, kookId }) {
+    const byRoster = customerId != null && customerId !== ''
+    const c = allCustomers().find(x => byRoster ? x.id === toInt(customerId) : x.userId === userId)
+    if (!c) fail(ERR.NOT_FOUND, '没有找到这位顾客')
+    if ((userId !== undefined && userId !== c.userId) || (kookId !== undefined && kookId !== (c.kookId || ''))) {
+      fail(ERR.STATE, '顾客身份已变化，请重新选择')
+    }
     return c
   }
 
-  /** 报价用的买家：已关联的用真实账号，还没关联的按名册等级临时算。 */
   function shopperOf(customer) {
-    const u = customer?.userId ? ctx.load('users').find((x) => x.id === customer.userId) : null
-    return u || { id: '', vipFloor: customer?.vipFloor || 0, familyIds: [] }
-  }
-
-  /** 名册顾客对应的买家账号；没有就新建代管账号并关联。 */
-  function buyerOf(customer, list) {
-    const users = ctx.load('users')
-    if (customer.userId) {
-      const u = users.find((x) => x.id === customer.userId)
-      if (!u) fail(ERR.STATE, '名册关联的买家账号不存在，请让管理员在 KOOK 顾客名册里重新关联')
-      return u
-    }
-    const t = now()
-    const id = String(Math.max(20000, ...users.map((u) => Number(u.id) || 0)) + 1)
-    const taken = new Set(users.map((u) => String(u.username || '').toLowerCase()))
-    let username = 'kook-' + customer.id
-    for (let i = 2; taken.has(username); i++) username = `kook-${customer.id}-${i}`
-    const user = {
-      id, username, nickname: customer.kookName, avatarColor: AVATAR_COLORS[customer.id % AVATAR_COLORS.length],
-      phone: '', email: '', bio: '', status: 'active', adminRemark: '', joinedAt: t,
-      vipFloor: customer.vipFloor, managed: true, rosterId: customer.id,
-    }
-    users.push(user)
-    ctx.save('users', users)
-    Object.assign(customer, { userId: id, updatedAt: t })
-    ctx.save('customers', list)
-    syncVipFloors(ctx, list)
-    return ctx.load('users').find((u) => u.id === id)
+    if (!customer) return { id: '', vipFloor: 0, familyIds: [] }
+    const buyer = ctx.load('users').find(u => u.id === customer.userId)
+    if (!buyer) fail(ERR.STATE, '顾客档案未就绪，请联系管理员')
+    return buyer
   }
 
   return {
     'GET /admin/assisted/customers': ({ keyword }) => {
       const kw = trimStr(keyword).toLowerCase()
-      const list = ctx.load('customers')
-        .filter((c) => !kw || [c.kookName, c.kookTag, c.kookId].some((v) => String(v || '').toLowerCase().includes(kw)))
-        .sort((a, b) => b.vipFloor - a.vipFloor || a.kookName.localeCompare(b.kookName, 'zh-CN'))
-      return { list: list.slice(0, 30).map(customerView), total: list.length }
+      const sums = summarizeByUser(ctx.load('orders'))
+      const { vipThresholds } = ctx.settings()
+      const list = allCustomers()
+        .filter(c => !kw || [c.userId, c.kookName, c.shopName, c.kookTag, c.kookId].some(v => String(v || '').toLowerCase().includes(kw)))
+        .map(c => ({ ...c, level: vipLevelOf(sums.get(c.userId)?.spent || 0, vipThresholds, c.vipFloor) }))
+        .sort((a, b) => b.level - a.level || a.kookName.localeCompare(b.kookName, 'zh-CN'))
+      return { list: list.slice(0, 30).map(c => customerView(c, c.level)), total: list.length }
     },
 
     'GET /admin/assisted/goods': () => {
@@ -102,9 +90,9 @@ export function assistedRoutes(ctx, svc) {
         .filter((c) => c.goods.length)
     },
 
-    'GET /admin/assisted/quote': ({ goodsId, customerId }) => {
+    'GET /admin/assisted/quote': ({ goodsId, customerId, userId }) => {
       const { g, category } = findGoods(goodsId)
-      const customer = customerId == null || customerId === '' ? null : findCustomer(ctx.load('customers'), customerId)
+      const customer = customerId || userId ? findCustomer({ customerId, userId }) : null
       const user = shopperOf(customer)
       const orders = ctx.load('orders')
       const quote = quoteService(g, user.id ? orders : [], user, ctx.settings(), now())
@@ -122,21 +110,22 @@ export function assistedRoutes(ctx, svc) {
 
     // 名册里没有的顾客，填 KOOK 昵称后一起加进名册（等级为普通，管理员可在名册里调整）。
     'POST /admin/orders/create': (d, { me }) => {
-      const list = ctx.load('customers')
       let customer
-      if (d.customerId != null && d.customerId !== '') customer = findCustomer(list, d.customerId)
-      else {
+      if ((d.customerId != null && d.customerId !== '') || d.userId) {
+        customer = findCustomer(d)
+      } else {
+        const list = ctx.load('customers')
         const kookName = readKookName(d.kookName)
-        customer = list.find((c) => c.kookName === kookName)
-        if (!customer) {
-          const t = now()
-          customer = { id: nextCustomerId(list), kookName, kookTag: '', vipFloor: 0, userId: '', kookId: '', note: '', source: '代客下单', createdAt: t, updatedAt: t }
-          list.push(customer)
-          ctx.save('customers', list)
+        if (allCustomers().some(c => [c.kookName, c.shopName, c.userId, c.kookId].includes(kookName))) {
+          fail(ERR.STATE, '已有同名顾客，请核对顾客编号或 KOOK ID 后选择。确为新人请管理员建档')
         }
+        const t = now()
+        customer = { id: nextCustomerId(list, ctx), kookName, kookTag: '', vipFloor: 0, userId: '', kookId: '', note: '', source: '代客下单', createdAt: t, updatedAt: t }
+        list.push(customer)
+        saveCustomers(ctx, list)
       }
       findGoods(d.goodsId)
-      const buyer = buyerOf(customer, list)
+      const buyer = shopperOf(customer)
       const order = svc.createOrder(buyer.id, {
         goodsId: d.goodsId, quantity: d.quantity, optionId: d.optionId, preferredBoosterIds: d.preferredBoosterIds ?? [],
         expectedAmount: d.expectedAmount, form: d.form,

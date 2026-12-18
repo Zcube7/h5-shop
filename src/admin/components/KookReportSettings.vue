@@ -1,14 +1,14 @@
 <script setup>
-import { reactive, ref } from 'vue'
+import { reactive } from 'vue'
 import { ElMessage } from 'element-plus'
-import { settingsApi } from '../api'
+import { useKookSettings } from '../utils/useSettingsPatch'
+import KookSettingsConflict from './KookSettingsConflict.vue'
 
 const props = defineProps({
   initial: { type: Object, required: true },
   reports: Object,
 })
 const emit = defineEmits(['saved'])
-const saving = ref(false)
 const batchLabels = { daily: '打手日报', weekly: '打手周报', adminDaily: '经营日报', adminWeekly: '经营周报' }
 
 function options(kook) {
@@ -22,18 +22,13 @@ function options(kook) {
 }
 const form = reactive(options(props.initial))
 
-async function save() {
-  saving.value = true
-  try {
-    const settings = await settingsApi.save({ kook: { ...form } })
-    Object.assign(form, options(settings.kook))
-    emit('saved', settings)
-    ElMessage.success('战报与经营报告设置已保存')
-  } catch {
-    // 请求层已提示，保留本次修改。
-  } finally {
-    saving.value = false
-  }
+const { saving, conflict, submit } = useKookSettings(form)
+
+async function save(reload = false) {
+  const settings = await submit(reload)
+  if (!settings) return
+  emit('saved', settings)
+  if (!reload) ElMessage.success('战报与经营报告设置已保存')
 }
 </script>
 
@@ -69,7 +64,8 @@ async function save() {
       </div>
     </el-form-item>
     <el-form-item>
-      <el-button type="primary" :loading="saving" @click="save">保存战报与经营报告设置</el-button>
+      <KookSettingsConflict v-if="conflict" :loading="saving" @reload="save(true)" />
+      <el-button type="primary" :loading="saving" @click="save()">保存战报与经营报告设置</el-button>
     </el-form-item>
   </el-form>
 </template>

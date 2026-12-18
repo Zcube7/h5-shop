@@ -26,7 +26,7 @@ const done = ref(null)
 let lastAttempt = null
 
 const form = reactive({
-  customer: null, // 名册 id，或新顾客的 KOOK 昵称（字符串）
+  customer: null, // 已有顾客编号（数字），或新顾客的 KOOK 昵称（字符串）
   goodsId: '',
   optionId: '',
   quantity: 1,
@@ -39,21 +39,25 @@ const form = reactive({
   form: [],
 })
 
-const picked = computed(() => customers.value.find((c) => c.id === form.customer) || null)
+const picked = computed(() => customers.value.find((c) => Number(c.userId) === form.customer) || null)
 const isNew = computed(() => typeof form.customer === 'string' && form.customer.trim() !== '')
 const customerName = computed(() => picked.value?.kookName || (isNew.value ? form.customer.trim() : ''))
 
+let searchVersion = 0
 async function searchCustomers(keyword) {
+  const version = ++searchVersion
   searching.value = true
   try {
     const res = await assistedApi.customers(keyword)
+    if (version !== searchVersion) return
     // 已选中的顾客保留在选项里，避免搜索后显示成编号。
-    const keep = picked.value && !res.list.some((c) => c.id === picked.value.id) ? [picked.value] : []
-    customers.value = [...keep, ...res.list]
+    // 搜索结果不能静默换掉已经确认的绑定，提交时后端还会比对这份快照。
+    const selected = picked.value
+    customers.value = selected ? [selected, ...res.list.filter(c => c.userId !== selected.userId)] : res.list
   } catch {
     /* 已提示 */
   } finally {
-    searching.value = false
+    if (version === searchVersion) searching.value = false
   }
 }
 
@@ -65,28 +69,32 @@ async function loadGoods() {
   }
 }
 
+let quoteVersion = 0
 async function loadQuote() {
+  const version = ++quoteVersion
   if (!form.goodsId) {
     quote.value = null
+    quoting.value = false
     return
   }
   quoting.value = true
   try {
-    const q = await assistedApi.quote(form.goodsId, picked.value?.id)
+    const q = await assistedApi.quote(form.goodsId, picked.value?.id ?? undefined, picked.value?.userId)
+    if (version !== quoteVersion) return
     quote.value = q
     if (!q.options.some((o) => o.id === form.optionId && !o.blocked)) form.optionId = ''
     form.boosterIds = form.boosterIds.filter((id) => q.boosters.some((b) => b.id === id))
     form.quantity = Math.max(form.quantity, q.goods.min)
     form.form = q.goods.form.map((f, i) => form.form[i] ?? '')
   } catch {
-    quote.value = null
+    if (version === quoteVersion) quote.value = null
   } finally {
-    quoting.value = false
+    if (version === quoteVersion) quoting.value = false
   }
 }
 
 watch(() => form.goodsId, loadQuote)
-watch(() => picked.value?.id, () => form.goodsId && loadQuote())
+watch(() => picked.value?.userId, () => form.goodsId && loadQuote())
 // 联系方式默认填顾客的 KOOK 昵称，客服改过就不再覆盖。
 let autoContact = ''
 watch(customerName, (name) => {
@@ -111,6 +119,7 @@ const maxQty = computed(() => Math.max(quote.value?.goods.min || 1, option.value
 const missing = computed(() => {
   if (!customerName.value) return '请选择顾客'
   if (!form.goodsId) return '请选择服务'
+  if (quoting.value) return '正在核对顾客报价，请稍候'
   if (!option.value) return '请选择价位'
   if (!form.contact.trim()) return '请填写联系方式'
   if (!form.gameId.trim()) return '请填写游戏 ID'
@@ -127,7 +136,7 @@ function pickOption(o) {
 
 async function submit() {
   if (missing.value) return ElMessage.warning(missing.value)
-  const who = isNew.value ? `新顾客「${customerName.value}」（会加入 KOOK 顾客名册）` : `「${customerName.value}」`
+  const who = isNew.value ? `新顾客「${customerName.value}」（将建档）` : `「${customerName.value}」顾客 ${picked.value.userId}（KOOK ${picked.value.kookId || '未绑定'}）`
   try {
     await ElMessageBox.confirm(
       `替 ${who} 下单：${quote.value.goods.title} · ${option.value.label} × ${form.quantity}，合计 ${yuan(amount.value)}。提交后进入派单台，并发 KOOK 新预约卡片。`,
@@ -139,7 +148,7 @@ async function submit() {
   submitting.value = true
   try {
     const payload = {
-      ...(isNew.value ? { kookName: customerName.value } : { customerId: picked.value.id }),
+      ...(isNew.value ? { kookName: customerName.value } : { customerId: picked.value.id, userId: picked.value.userId, kookId: picked.value.kookId }),
       goodsId: form.goodsId, optionId: form.optionId, quantity: form.quantity, preferredBoosterIds: form.boosterIds,
       expectedAmount: amount.value, contactType: form.contactType, contact: form.contact.trim(), gameId: form.gameId.trim(),
       teamCode: form.teamCode.trim(), adminRemark: form.remark.trim(), form: form.form.map((v) => String(v || '').trim()),
@@ -185,23 +194,23 @@ loadGoods()
     <div class="panel">
       <h3 class="panel-title">顾客</h3>
       <el-select
-        v-model="form.customer" filterable remote allow-create default-first-option clearable
-        :remote-method="searchCustomers" :loading="searching" placeholder="搜索 KOOK 昵称；名册里没有就直接输入新昵称"
+        v-model="form.customer" filterable remote allow-create clearable
+        :remote-method="searchCustomers" :loading="searching" placeholder="搜索顾客编号、昵称或 KOOK ID，也可输入新昵称"
         style="width: 420px"
       >
-        <el-option v-for="c in customers" :key="c.id" :label="c.kookName" :value="c.id">
-          <span>{{ c.kookName }}</span>
-          <span class="opt-meta">{{ c.vipName }}<template v-if="c.kookTag"> · {{ c.kookTag }}</template></span>
+        <el-option v-for="c in customers" :key="c.userId" :label="c.kookName" :value="Number(c.userId)">
+          <span>{{ c.kookName }} · {{ c.userId }}</span>
+          <span class="opt-meta">{{ c.vipName }} · KOOK {{ c.kookId || '未绑定' }}</span>
         </el-option>
       </el-select>
       <div v-if="picked" class="who">
         <span class="pill brand">{{ picked.vipName }}</span>
-        <span v-if="picked.kookId" class="pill good">已对上 KOOK</span>
-        <span class="muted small">{{ picked.linked ? '订单记在这位顾客已关联的买家账号下。' : '第一次代客下单，会自动建一个不能登录的代管买家账号并关联名册。' }}</span>
+        <span>顾客 {{ picked.userId }}</span>
+        <span :class="['pill', picked.kookId ? 'good' : 'warn']">KOOK {{ picked.kookId || '未绑定，请核对本人' }}</span>
       </div>
       <div v-else-if="isNew" class="who">
         <span class="pill warn">新顾客</span>
-        <span class="muted small">提交后加入 KOOK 顾客名册（等级为普通，管理员可在名册里调整）。</span>
+        <span class="muted small">提交后建立普通顾客档案，待管理员核对 KOOK ID。</span>
       </div>
     </div>
 

@@ -31,7 +31,8 @@ const unsupported = new Set(['/dev/reset', '/admin/dev/reset', '/orders/pay', '/
 export function createApi(db) {
   const random = () => randomInt(2 ** 32) / 2 ** 32
   const ctx = { db, real: true, random, randStr: makeRandStr(random), now: Date.now,
-    load: db.load, save: db.save, settings: () => db.load('settings') }
+    discardManaged: id => db.sql.prepare("DELETE FROM users WHERE id=? AND extra->>'managed'=1").run(id),
+    load: db.load, save: db.save, customerCounters: db.customerCounters, settings: () => db.load('settings') }
   const svc = createOrderService(ctx)
   const employees = staffRoutes(ctx, svc)
   const auth = createAuth(db, ctx, employees['GET /admin/me'])

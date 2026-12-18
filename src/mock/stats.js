@@ -285,7 +285,7 @@ function periodSummary(orders, users, from, to) {
     }
     if (o.refundedAt != null && o.refundedAt >= from && o.refundedAt < to) refundAmount += o.amount
   }
-  const newUsers = users.filter((u) => u.joinedAt >= from && u.joinedAt < to).length
+  const newUsers = users.filter(u => !u.managed && (u.registeredAt ?? u.joinedAt) >= from && (u.registeredAt ?? u.joinedAt) < to).length
   return { gmv, paidOrders, refundAmount, newUsers }
 }
 

@@ -81,6 +81,22 @@ describe('预览与写入', () => {
   afterEach(() => db.close())
   const members = () => parseMembers(SAMPLE.map((r) => r.map(String)))
 
+  it('同名不同 ID 可以同时导入；ID 重复、缺少 ID 又重名的行不合并', () => {
+    const data = parseMembers([
+      ['服务器昵称', '身份标签', 'KOOK 用户 ID'],
+      ['甲', 'V1', '123456789012345678'], ['甲', 'V2', '9999'],
+      ['乙', 'V6', ''], ['乙', 'V4', ''], ['丙', 'V1', '111'], ['丁', 'V3', '111'],
+    ])
+    const plan = planImport(db, data)
+    expect(plan.problems).toHaveLength(4)
+    applyImport(db, plan)
+    expect(db.load('customers').map(c => [c.kookId, c.userId])).toEqual([['123456789012345678', '20001'], ['9999', '20002']])
+    expect(db.load('users').map(u => u.managed)).toEqual([true, true])
+    data.members[0].nickname = '甲新名'
+    applyImport(db, planImport(db, data))
+    expect(db.load('users').map(u => u.nickname)).toEqual(['甲新名', '甲'])
+  })
+
   it('预览不写库；写入后员工不开通登录、专区全选、原昵称进内部备注；顾客进名册', () => {
     const plan = planImport(db, members())
     expect(plan.staff.map((s) => [s.role, s.name, s.rank])).toEqual([
@@ -104,14 +120,14 @@ describe('预览与写入', () => {
     expect(staff.find((s) => s.name === '阿牙')).toMatchObject({ role: 'cs', username: expect.stringMatching(/^cs_s\d+$/), passwordHash: null })
     expect(staff.find((s) => s.name === '阿牙').internalNote).toContain('玩神の售后（售后）')
     expect(db.load('customers').map((c) => [c.kookName, c.vipFloor, c.userId, c.source])).toEqual([
-      ['大顾客', 6, '', 'KOOK 名单 2026-12-16 第 3 位'], ['板板甲', 0, '', 'KOOK 名单 2026-12-16 第 4 位'],
-      ['玩神丶傻丸✨咖子', 4, '', 'KOOK 名单 2026-12-16 第 10 位'],
+      ['大顾客', 6, '20001', 'KOOK 名单 2026-12-16 第 3 位'], ['板板甲', 0, '20002', 'KOOK 名单 2026-12-16 第 4 位'],
+      ['玩神丶傻丸✨咖子', 4, '20003', 'KOOK 名单 2026-12-16 第 10 位'],
     ])
     const log = db.sql.prepare("SELECT actor, target FROM audit_logs WHERE action = 'kook.import'").get()
     expect(log).toEqual({ actor: 'local', target: '员工 4 · 顾客 3 · 更新 0' })
   })
 
-  it('重复导入：员工跳过不覆盖；顾客标签或等级变了就更新，已关联的同步保底', () => {
+  it('重复导入：员工跳过不覆盖；无 ID 时不凭昵称更新权益，核实 ID 后按账号更新保底', () => {
     applyImport(db, planImport(db, members()), 1000)
     const again = planImport(db, members())
     expect(again.staff).toEqual([])
@@ -119,15 +135,18 @@ describe('预览与写入', () => {
     expect(again.customers).toEqual([])
     expect(again.sameCustomers).toHaveLength(3)
 
-    // 买家已注册并关联「大顾客」，KOOK 等级从 6 降到 5。
-    db.transaction(() => {
-      db.sql.prepare("INSERT INTO users(id, username, nickname, joined_at, password_hash, recovery_hash) VALUES('20001', 'buyer', '大顾客', 1, 'h', 'r')").run()
-      const list = db.load('customers')
-      list[0].userId = '20001'
-      db.save('customers', list)
-    })
     const changed = members()
     changed.members[2].tag = '𝒗5 ⋆ 玩神'
+    const uncertain = planImport(db, changed)
+    expect(uncertain.updatedCustomers).toHaveLength(0)
+    expect(uncertain.problems.some(p => p.nickname === '大顾客')).toBe(true)
+    expect(db.load('users').map(u => u.vipFloor)).toEqual([6, 0, 4])
+    db.transaction(() => {
+      const list = db.load('customers')
+      list[0].kookId = '88101'
+      db.save('customers', list)
+    })
+    changed.members[2].kookId = '88101'
     const plan = planImport(db, changed)
     expect(plan.updatedCustomers.map((c) => [c.kookName, c.vipFloor])).toEqual([['大顾客', 5]])
     applyImport(db, plan, 2000)

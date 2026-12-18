@@ -49,8 +49,9 @@ function selectNew(on) {
   for (const g of newRows.value) newOn[g.key] = on && !g.problem && !!newPick[g.key]
 }
 const bindCount = computed(() => staffRows.value.filter((r) => bindOn[r.staffId] && pick[r.staffId]).length)
+const manual = c => !!(c.changes?.setId || c.changes?.relevel || c.namesake)
 function selectCustomers(mode) {
-  for (const c of customerRows.value) customerOn[c.id] = !c.problem && (mode === 'all' || (mode === 'vip' && c.vipFloor > 0))
+  for (const c of customerRows.value) customerOn[c.id] = !c.problem && !manual(c) && (mode === 'all' || (mode === 'vip' && c.vipFloor > 0))
 }
 const customerCount = computed(() => customerRows.value.filter((c) => customerOn[c.id] && !c.problem).length)
 
@@ -79,7 +80,7 @@ function resetSelection() {
     pick[r.staffId] = r.status === 'auto' ? r.candidates[0].id : ''
     bindOn[r.staffId] = r.status === 'auto'
   }
-  for (const c of customerRows.value) customerOn[c.id] = !c.problem
+  selectCustomers('all')
 }
 
 let timer = 0
@@ -119,10 +120,17 @@ onBeforeUnmount(() => window.clearTimeout(timer))
 async function apply() {
   const bind = staffRows.value.filter((r) => bindOn[r.staffId] && pick[r.staffId]).map((r) => ({ staffId: r.staffId, kookId: pick[r.staffId] }))
   const create = newRows.value.filter((g) => newOn[g.key] && newPick[g.key] && !g.problem).map((g) => ({ key: g.key, kookId: newPick[g.key] }))
-  const customers = customerRows.value.filter((c) => customerOn[c.id] && !c.problem).map((c) => c.id)
+  const selected = customerRows.value.filter(c => customerOn[c.id] && !c.problem)
+  const customers = selected.map(c => ({
+    kookId: c.id, userId: c.userId || '', updatedAt: c.updatedAt ?? null, confirmed: manual(c),
+  }))
+  const review = selected.filter(manual).map(c =>
+    `${c.userId ? '顾客 ' + c.userId : '同名新顾客'} 对应 KOOK ${c.id}` +
+    (c.changes?.relevel ? `，保底由 ${levelName(c.from.vipFloor)} 改为 ${levelName(c.vipFloor)}` : '') + '。')
   if (!bind.length && !create.length && !customers.length) return ElMessage.info('还没有勾选要应用的项')
   const ok = await ElMessageBox.confirm(
-    `绑定 ${bind.length} 名已有员工，新建 ${create.length} 名员工并绑定 KOOK 账号，更新 KOOK 顾客名册 ${customers.length} 条。` +
+    review.join(' ') +
+      `绑定 ${bind.length} 名已有员工，新建 ${create.length} 名员工并绑定 KOOK 账号，更新顾客档案 ${customers.length} 条。` +
       '新建的员工不开通登录，打手专区先全选，之后可在「员工与打手」里修改。绑定后，此人在 KOOK 卡片上点按钮等同于用该员工账号操作。',
     '应用所选', { type: 'warning', confirmButtonText: '应用', cancelButtonText: '再看看' },
   ).then(() => true).catch(() => false)
@@ -274,6 +282,7 @@ async function apply() {
             <el-button link type="primary" size="small" @click="selectCustomers('none')">全不选</el-button>
           </span>
         </h3>
+        <p class="muted small">同名、补绑和修改保底需要单独勾选。请核对本人，消费升级获得的身份组不建议写入历史保底。</p>
         <el-table :data="customerRows" row-key="id" size="small" empty-text="名册已和 KOOK 一致">
           <el-table-column width="44">
             <template #default="{ row }">
@@ -288,6 +297,8 @@ async function apply() {
           <el-table-column label="KOOK 成员" min-width="220">
             <template #default="{ row }">
               {{ who(row) }}
+              <div class="muted small">KOOK ID {{ row.id }}<template v-if="row.userId"> · 顾客 {{ row.userId }}</template></div>
+              <div v-if="row.changes?.setId || row.namesake" class="hint small">{{ row.namesake ? '已有同名顾客，将另建档案' : '仅昵称相同，须核对本人' }}</div>
               <span v-if="row.kind !== 'customer'" class="muted small"> · 也是{{ KIND[row.kind] }}<template v-if="row.rank">（{{ row.rank }}）</template></span>
               <div v-if="row.changes?.rename" class="muted small">名册原昵称：{{ row.from.kookName }}</div>
               <div v-if="row.problem" class="hint small">{{ row.problem }}，已跳过</div>
@@ -300,7 +311,7 @@ async function apply() {
             <template #default="{ row }">
               <template v-if="row.action === 'update' && row.changes.relevel">{{ levelName(row.from.vipFloor) }} → <b>{{ levelName(row.vipFloor) }}</b></template>
               <template v-else>{{ levelName(row.vipFloor) }}</template>
-              <div v-if="row.linked && row.changes?.relevel" class="muted small">已关联买家，保底随之调整</div>
+              <div v-if="row.linked && row.changes?.relevel" class="muted small">勾选后将改写历史保底</div>
             </template>
           </el-table-column>
         </el-table>
