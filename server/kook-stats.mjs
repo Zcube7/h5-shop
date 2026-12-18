@@ -3,13 +3,14 @@
 //
 // 口径（按北京时间算天）：
 // - 新进：网关的进服事件；机器人离线期间进来的人，下次拉名单时按入服时间补记。首次启用时补记近 30 天入服、仍在服务器的人。
-// - 退出：网关的退服事件；漏掉的在下次拉名单时发现不在了再补记（名单不完整或一次少太多人时不补，避免误判）。
+// - 退出：网关的退服事件，漏报可由完整名单补记。一次少太多人时等下一轮完整名单再确认。
 // - 日活：KOOK 成员资料里的最近活跃时间落在当天的人。启用前的日子没有数据。
 // - 回流：退出后又重新加入，或 7 天以上没活跃后又活跃。
 // - 在线：KOOK 给出的在线人数，每次采集记一个点。
 import { fetchGuildMembers } from './kook-channels.mjs'
 import { fillMissingProfiles, setProfilePresence, sourceOf, writeKookProfiles } from './kook-profiles.mjs'
 import { kookSettings } from '../src/mock/seed.js'
+import { staffAvatars } from '../src/mock/boosterProfiles.js'
 
 const DAY = 86400e3
 const BEIJING = 8 * 3600e3
@@ -283,10 +284,9 @@ export function createKookStats({ db, call, share, now = Date.now, log = console
     const profiles = db.kookProfiles()
     const staff = db.load('staff').filter((s) => s.status === 'active' && s.kookId).map((s) => {
       const m = names.get(String(s.kookId))
-      const avatar = profiles.get(s.kookId)?.avatar
       return {
-        id: s.id, name: s.name, role: s.role, rank: s.profile?.rank || '',
-        ...(s.profile?.avatar && { avatar: s.profile.avatar }), ...(avatar && { kookAvatar: avatar }),
+        id: s.id, name: s.name, role: s.role, rank: s.role === 'booster' ? s.profile?.rank || '' : '',
+        ...staffAvatars(s, profiles),
         inGuild: inGuild(String(s.kookId)), online: present.has(String(s.kookId)) && !!m?.online, activeAt: num(m?.active_time),
       }
     })

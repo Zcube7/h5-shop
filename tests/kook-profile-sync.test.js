@@ -168,6 +168,26 @@ it('员工和打手均显示 KOOK 头像，上传头像、姓名和接单开关�
   for (const key of ['kookId', 'kookProfile', 'aliases', 'roles', 'activeAt']) expect(publicCard).not.toHaveProperty(key)
 })
 
+it('看板按现任岗位展示头像，转客服后打手的自传头像保留在归档，转回后恢复优先展示', async () => {
+  shop = await localShop()
+  const admin = shop.client()
+  await admin.post('/admin/setup', { ...credentials('owner'), name: '店主' })
+  const { id } = await admin.post('/admin/staff/save', { ...credentials('operator1'), name: '小甲', role: 'booster', games: ['df-top'] })
+  await admin.post('/admin/staff/booster', { id, avatar: png, rank: '魔王' })
+  await admin.post('/admin/staff/kook', { id, kookId: '101' })
+  mock(shop.db, [person(101)])
+  await stats.sync()
+  const card = () => stats.dashboard().staff.find(s => s.id === id)
+  const { avatar } = card()
+  expect(avatar).toMatch(/^\/api\/files\//)
+  const employee = { id, name: '小甲', username: 'operator1' }
+  await admin.post('/admin/staff/save', { ...employee, role: 'cs' })
+  expect(card()).toMatchObject({ role: 'cs', rank: '', kookAvatar: url(101) })
+  expect(card()).not.toHaveProperty('avatar')
+  await admin.post('/admin/staff/save', { ...employee, role: 'booster', games: ['df-top'] })
+  expect(card()).toMatchObject({ rank: '魔王', avatar, kookAvatar: url(101) })
+})
+
 it('采集失败、危险地址、名单缺页、临时缺字段不清空已有头像，进退服事件优先', async () => {
   shop = await localShop()
   bind(shop.db, ['101'])
