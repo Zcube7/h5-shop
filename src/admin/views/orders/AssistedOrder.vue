@@ -127,7 +127,7 @@ function pickOption(o) {
 
 async function submit() {
   if (missing.value) return ElMessage.warning(missing.value)
-  const who = isNew.value ? `新顾客「${customerName.value}」（会加入顾客名册）` : `「${customerName.value}」`
+  const who = isNew.value ? `新顾客「${customerName.value}」（会加入 KOOK 顾客名册）` : `「${customerName.value}」`
   try {
     await ElMessageBox.confirm(
       `替 ${who} 下单：${quote.value.goods.title} · ${option.value.label} × ${form.quantity}，合计 ${yuan(amount.value)}。提交后进入派单台，并发 KOOK 新预约卡片。`,
@@ -201,7 +201,7 @@ loadGoods()
       </div>
       <div v-else-if="isNew" class="who">
         <span class="pill warn">新顾客</span>
-        <span class="muted small">提交后加入顾客名册（等级为普通，管理员可在名册里调整）。</span>
+        <span class="muted small">提交后加入 KOOK 顾客名册（等级为普通，管理员可在名册里调整）。</span>
       </div>
     </div>
 

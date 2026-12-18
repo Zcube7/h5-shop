@@ -1,4 +1,4 @@
-# 人员数据结构（数据库 v7）
+# 人员数据结构（数据库 v10）
 
 本店数据保存在数据目录下的 `shop.sqlite`（SQLite）。v4 起，人员数据分两层存放，每个字段都是真正的列，可以直接用 SQL 按条件查询。v5 起另有「顾客名册」，记录 KOOK 等渠道的顾客。
 
@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 员工账号 | 管理员、客服、打手 | `staff`；打手另有 `booster_profiles`（档案）和 `booster_games`（擅长专区） |
 | 买家 | 商城用户 | `users`；VIP 小家庭成员在 `vip_family` |
-| 顾客名册 | KOOK 等渠道整理的顾客 | `customer_roster`；关联买家后，名册等级作为 VIP 保底 |
+| KOOK 顾客名册 | KOOK 等渠道整理的顾客（后台菜单「KOOK 顾客名册」） | `customer_roster`；关联买家后，名册等级作为 VIP 保底 |
 
 三类员工共用一张账号表，因为他们用同一套后台登录，管理员可以改员工角色。买家自己注册、单独登录，和员工完全分开。
 
@@ -90,6 +90,19 @@
 | `order_details.contact_type` | 联系方式类型：`qq`、`wechat`，v7 起还有 `kook`（只用于代客下单，填顾客的 KOOK 昵称） |
 | `order_assignments` | 派单记录。`ended_at` 为空的是当前派单，改派、撤回后旧记录会写上结束时间 |
 | `order_events` | 处理记录。`doc->>'byId'` 是操作人，`doc->>'kind'` 是操作类型（dispatch、redispatch、accept、confirm 等） |
+
+### KOOK 看板（v10）
+
+服务端每 10 分钟拉一次 KOOK 服务器成员名单（每页 100 人，约 1 秒），连同网关推送的进服、退服事件，记到下面四张表。只存 KOOK 用户 ID 和时间，不存昵称、聊天内容。天按北京时间切分。
+
+| 表 | 说明 |
+| --- | --- |
+| `kook_member_events` | 进服 `join`、退服 `exit`、回流 `return`。`source`：`event` 网关实时事件，`list` 从名单补记；回流的 `note`：`rejoin` 退出后重进，`idle` 7 天以上没活跃后又活跃。保留 400 天 |
+| `kook_member_activity` | 每人最近一次在名单里看到的入服时间、最近活跃时间。用来发现漏掉的进出和回流 |
+| `kook_daily_active` | 某天有活跃的人，每人每天一行，算日活。保留 180 天 |
+| `kook_guild_samples` | 每次采集的服务器人数、KOOK 在线人数（`online`）和名单里标记在线的人数（`online_members`）。保留 180 天 |
+
+`SHOP_KOOK_STATS=off` 可关掉采集。看板启用前的日活、退出没有数据；新进按成员入服时间补算近 30 天、仍在服务器的人。
 
 ## 查询视图
 

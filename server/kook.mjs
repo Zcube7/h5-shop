@@ -5,11 +5,12 @@ import { join } from 'node:path'
 import { kookSettings } from '../src/mock/seed.js'
 import { fail } from '../src/mock/util.js'
 import { createClickHandler } from './kook-actions.mjs'
-import { loadChannelMembers, loadChannels, updateChannelUser } from './kook-channels.mjs'
+import { loadChannelMembers, loadChannels, putGuildMembers, updateChannelUser } from './kook-channels.mjs'
 import { applyMemberSync, memberPlan, normalizeMembers } from './kook-members.mjs'
 import { refOf, renderCard, testCard } from './kook-cards.mjs'
 import { createGateway, KOOK_API } from './kook-gateway.mjs'
 import { attachMemberNames, createWelcomeHandler, listWelcomeRecords, WELCOME_STATUSES } from './kook-welcome.mjs'
+import { createKookStats } from './kook-stats.mjs'
 
 const POLL_MS = 5000
 const BATCH = 20
@@ -139,6 +140,7 @@ export async function loadGuildMembers(call, { guildId, settings }) {
 export function createKookBot({
   db, api, root = db.root, publicOrigin = () => null, env = process.env,
   fetch = globalThis.fetch, WebSocket = globalThis.WebSocket, now = Date.now, log = console, timers = globalThis, welcomePaceMs,
+  stats: statsOptions = {},
 }) {
   const { sql } = db
   const { token, error: tokenError } = readToken(root, env)
@@ -156,6 +158,10 @@ export function createKookBot({
   const env_ = () => ({ staffById: staffById(), origin: publicOrigin() || null, kook: settings() })
   const call = token ? kookClient({ token, fetch, now }) : null
   const welcome = call ? createWelcomeHandler({ db, call, now, log, timers, ...(welcomePaceMs !== undefined && { paceMs: welcomePaceMs }) }) : null
+  // KOOK 看板定时采集。SHOP_KOOK_STATS=off 或 stats: false 时不采集（测试默认关闭定时器，按需手动调用）。
+  const stats = call && statsOptions !== false && env.SHOP_KOOK_STATS !== 'off'
+    ? createKookStats({ db, call, now, log, timers, share: (guildId, fresh, at) => putGuildMembers(channelCache, guildId, fresh, at), ...statsOptions })
+    : null
   // 按钮还能用的卡片，以及每种卡片的最新一轮，都跟随订单状态更新，例如开放报名后订单又被取消。
   // 更早轮次的卡片（改派前的派单、退回后重新开放前的报名）失效后保持原样。
   const following = (card, o) => !card.closed || card.ref === refOf(card.kind, o)
@@ -424,9 +430,21 @@ export function createKookBot({
         __async: async () => updateChannelUser(call, { channelId, userId, action }),
       }
     },
+    /** KOOK 看板。没有令牌或关掉采集时返回原因。 */
+    dashboard({ days = 30 } = {}) {
+      if (!call) return { ready: false, reason: tokenError || '服务端还没有配置 KOOK 机器人令牌' }
+      if (!stats) return { ready: false, reason: '看板采集已关闭（SHOP_KOOK_STATS=off）' }
+      return stats.dashboard({ days })
+    },
+    refreshDashboard({ days = 30 } = {}) {
+      if (!stats) return this.dashboard({ days })
+      return { __async: async () => { await stats.refresh(); return stats.dashboard({ days }) } }
+    },
+    stats,
     close() {
       closed = true
       timers.clearInterval(poll)
+      stats?.close()
       welcome?.close()
       gateway?.close()
       db.setOrderHook(null)
@@ -439,11 +457,19 @@ export function createKookBot({
     poll = timers.setInterval(drain, POLL_MS)
     poll.unref?.()
     const onClick = createClickHandler({ db, api, reply, testCards, now, log })
-    gateway = createGateway({ token, fetch, WebSocket, onClick, onJoin: welcome?.onJoin, onStatus: (s) => { state.gateway = s }, log, timers, debug: env.SHOP_KOOK_DEBUG === '1' })
+    // 进服事件同时交给看板统计和新人欢迎；统计出错不影响欢迎私信。
+    const onJoin = (d) => {
+      try { stats?.onJoin(d) } catch (error) { log.error('记录 KOOK 新人进服失败', error.message) }
+      return welcome?.onJoin(d)
+    }
+    gateway = createGateway({ token, fetch, WebSocket, onClick, onJoin, onExit: stats?.onExit, onStatus: (s) => { state.gateway = s }, log, timers, debug: env.SHOP_KOOK_DEBUG === '1' })
+    if (statsOptions.autoStart !== false) stats?.start()
     bot.kick()
   }
   return bot
 }
+
+const dashboardDays = (v) => [7, 30, 90].includes(Number(v)) ? Number(v) : 30
 
 /** 管理员接口。没有配置令牌时也能查看状态，便于排查。 */
 export function kookRoutes(db) {
@@ -478,6 +504,8 @@ export function kookRoutes(db) {
       action: String(d?.action ?? '').trim(),
     }),
     'POST /admin/kook/retry': () => ({ count: bot().retry() }),
+    'GET /admin/kook/dashboard': (d) => bot().dashboard({ days: dashboardDays(d?.days) }),
+    'POST /admin/kook/dashboard/refresh': (d) => bot().refreshDashboard({ days: dashboardDays(d?.days) }),
 
     // KOOK 成员同步：开始读取 → 轮询预览 → 应用所选。成员资料只在内存里。
     'POST /admin/kook/members/fetch': ({ guildId }) => {

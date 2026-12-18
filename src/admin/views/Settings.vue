@@ -5,7 +5,6 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { REAL_BACKEND, USE_MOCK } from '@/config'
 import { DEFAULT_VIP_THRESHOLDS, VIP_NAMES } from '@/constants/vip'
 import { settingsApi } from '../api'
-import KookPanel from '../components/KookPanel.vue'
 import MeterBar from '../components/MeterBar.vue'
 import MoneyInput from '../components/MoneyInput.vue'
 import { useAdminStore } from '../stores/admin'
@@ -23,7 +22,6 @@ const formRef = ref(null)
 const loaded = ref(false)
 const saving = ref(false)
 const storageChars = ref(0)
-const kook = ref(null)
 const form = reactive({
   shopName: '',
   contact: '',
@@ -49,7 +47,6 @@ function fill(s) {
     vipThresholds: [...s.vipThresholds],
   })
   storageChars.value = s.storageChars
-  if (s.kook) kook.value = s.kook
 }
 
 onMounted(async () => {
@@ -134,7 +131,7 @@ const anchors = computed(() => [
   { id: 'set-shop', title: '店铺信息' },
   { id: 'set-trade', title: '交易规则' },
   { id: 'set-vip', title: 'VIP 门槛' },
-  ...(REAL_BACKEND && kook.value ? [{ id: 'set-kook', title: 'KOOK 通知' }] : []),
+  ...(REAL_BACKEND ? [{ id: 'set-kook', title: 'KOOK 机器人' }] : []),
   ...(USE_MOCK ? [{ id: 'set-demo', title: '演示数据' }] : []),
 ])
 const current = ref('set-shop')
@@ -216,7 +213,11 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
       </div>
     </el-form>
 
-    <KookPanel v-if="REAL_BACKEND && loaded && kook" id="set-kook" :initial="kook" />
+    <div v-if="REAL_BACKEND && loaded" id="set-kook" class="panel moved">
+      <h3 class="panel-title">KOOK 机器人</h3>
+      <p class="muted">派单通知频道、频道人员管理和新人欢迎私信已移到左侧「KOOK → KOOK 机器人」。</p>
+      <router-link :to="{ name: 'kook-bot' }"><el-button type="primary" plain size="small">去 KOOK 机器人</el-button></router-link>
+    </div>
 
     <div v-if="USE_MOCK && loaded" id="set-demo" class="panel">
       <h3 class="panel-title">演示数据</h3>
@@ -241,6 +242,9 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
 </template>
 
 <style scoped>
+.moved p {
+  margin: 0 0 12px;
+}
 .settings {
   display: grid;
   grid-template-columns: 148px minmax(0, 1fr);

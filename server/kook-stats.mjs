@@ -1,0 +1,265 @@
+// KOOK 服务器看板：定时拉一次成员名单（每页 100 人，约 1 秒），记下人数、在线人数、新进、退出、日活和回流。
+// 只存 KOOK 用户 ID 和时间，不存昵称、消息内容；昵称只在看板请求时从内存里的最新名单取。
+//
+// 口径（按北京时间算天）：
+// - 新进：网关的进服事件；机器人离线期间进来的人，下次拉名单时按入服时间补记。首次启用时补记近 30 天入服、仍在服务器的人。
+// - 退出：网关的退服事件；漏掉的在下次拉名单时发现不在了再补记（名单不完整或一次少太多人时不补，避免误判）。
+// - 日活：KOOK 成员资料里的最近活跃时间落在当天的人。启用前的日子没有数据。
+// - 回流：退出后又重新加入，或 7 天以上没活跃后又活跃。
+// - 在线：KOOK 给出的在线人数，每次采集记一个点。
+import { fetchGuildMembers } from './kook-channels.mjs'
+import { kookSettings } from '../src/mock/seed.js'
+
+const DAY = 86400e3
+const BEIJING = 8 * 3600e3
+const IDLE_RETURN = 7 * DAY
+const BACKFILL_JOINS = 30 * DAY
+const KEEP = { samples: 180 * DAY, active: 180 * DAY, events: 400 * DAY }
+export const STATS_INTERVAL = 10 * 60e3
+const MANUAL_GAP = 60e3
+
+/** 北京时间的日期 YYYY-MM-DD */
+export const dayOf = (ms) => new Date(ms + BEIJING).toISOString().slice(0, 10)
+const dayStart = (day) => Date.parse(day + 'T00:00:00+08:00')
+const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null)
+
+/** 看板统计哪个服务器：和「KOOK 成员」页一样，先看设置，再看派单频道所在的服务器，最后取机器人加入的第一个。 */
+export async function resolveGuildId(call, settings) {
+  const guilds = ((await call.get('/guild/list', { page_size: 50 }))?.items || []).map((g) => String(g.id))
+  if (settings.guildId && guilds.includes(settings.guildId)) return settings.guildId
+  const channel = settings.boosterChannelId || settings.csChannelId
+  if (channel) {
+    try {
+      const id = String((await call.get('/channel/view', { target_id: channel }))?.guild_id || '')
+      if (guilds.includes(id)) return id
+    } catch { /* 读不到频道就用下一个办法 */ }
+  }
+  if (!guilds[0]) throw new Error('机器人还没有加入任何 KOOK 服务器')
+  return guilds[0]
+}
+
+/**
+ * share(guildId, fresh)：把拉到的名单交给频道人员管理的缓存。
+ * intervalMs / firstDelayMs 只给测试覆盖。
+ */
+export function createKookStats({ db, call, share, now = Date.now, log = console, timers = globalThis, intervalMs = STATS_INTERVAL, firstDelayMs = 30e3 }) {
+  const { sql } = db
+  const state = { guildId: '', guildName: '', lastSyncAt: 0, lastError: '', lastDurationMs: 0 }
+  let latest = null // { guildId, byId: Map, at }
+  let running = null
+  let cleanedDay = ''
+  let timer = null
+  let closed = false
+
+  const q = {
+    event: sql.prepare('INSERT INTO kook_member_events(guild_id,user_id,type,source,note,at,day) VALUES(?,?,?,?,?,?,?)'),
+    has: sql.prepare('SELECT 1 FROM kook_member_events WHERE guild_id=? AND user_id=? AND type=? AND at>=? LIMIT 1'),
+    activity: sql.prepare('SELECT user_id,joined_at,active_at,seen_at FROM kook_member_activity WHERE guild_id=?'),
+    upsert: sql.prepare(`INSERT INTO kook_member_activity(guild_id,user_id,joined_at,active_at,seen_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(guild_id,user_id) DO UPDATE SET joined_at=coalesce(excluded.joined_at,joined_at),
+        active_at=max(coalesce(excluded.active_at,0),coalesce(active_at,0)),seen_at=excluded.seen_at`),
+    drop: sql.prepare('DELETE FROM kook_member_activity WHERE guild_id=? AND user_id=?'),
+    active: sql.prepare('INSERT OR IGNORE INTO kook_daily_active(guild_id,day,user_id) VALUES(?,?,?)'),
+    sample: sql.prepare('INSERT OR REPLACE INTO kook_guild_samples(guild_id,at,members,online,online_members) VALUES(?,?,?,?,?)'),
+  }
+  const addEvent = (guildId, userId, type, source, at, note = '') => q.event.run(guildId, userId, type, source, note, at, dayOf(at))
+  const hasEvent = (guildId, userId, type, since) => !!q.has.get(guildId, userId, type, since)
+
+  /** 把一次拉到的名单写进统计。整次在一个事务里，失败就整次不算。 */
+  function record(guildId, members, counts, at) {
+    db.transaction(() => {
+      const known = new Map(q.activity.all(guildId).map((r) => [r.user_id, r]))
+      const baseline = known.size === 0
+      const today = dayOf(at)
+      const humans = members.filter((m) => !m.bot)
+      const onlineMembers = humans.filter((m) => m.online).length
+      q.sample.run(guildId, at, counts.members || members.length, counts.online || onlineMembers, onlineMembers)
+      for (const m of humans) {
+        const id = String(m.id)
+        const joined = num(m.joined_at)
+        const active = num(m.active_time)
+        const prev = known.get(id)
+        known.delete(id)
+        if (!prev) {
+          if (baseline) {
+            if (joined && at - joined < BACKFILL_JOINS) addEvent(guildId, id, 'join', 'list', joined)
+          } else if (!hasEvent(guildId, id, 'join', (joined || at) - DAY)) {
+            addEvent(guildId, id, 'join', 'list', Math.min(joined || at, at))
+          }
+        }
+        if (active && (!prev?.active_at || active > prev.active_at)) {
+          if (prev?.active_at && active - prev.active_at >= IDLE_RETURN) addEvent(guildId, id, 'return', 'list', active, 'idle')
+          // 首次启用只算今天活跃的人；之后只补最近 2 天的活跃，很久以前的最后活跃时间不算进历史日活。
+          const day = dayOf(active)
+          if (baseline ? day === today : at - active < 2 * DAY) q.active.run(guildId, day, id)
+        }
+        q.upsert.run(guildId, id, joined, active, at)
+      }
+      // 名单里不见了、又没收到退服事件的人：名单完整、且一次少的人不多时才补记退出。
+      const complete = humans.length > 0 && (!counts.members || members.length >= counts.members * 0.98)
+      if (!baseline && complete && known.size <= Math.max(5, humans.length * 0.05)) {
+        for (const [id, row] of known) {
+          if (!hasEvent(guildId, id, 'exit', row.seen_at)) addEvent(guildId, id, 'exit', 'list', at)
+          q.drop.run(guildId, id)
+        }
+      }
+      if (cleanedDay !== today) {
+        cleanedDay = today
+        sql.prepare('DELETE FROM kook_guild_samples WHERE at<?').run(at - KEEP.samples)
+        sql.prepare('DELETE FROM kook_daily_active WHERE day<?').run(dayOf(at - KEEP.active))
+        sql.prepare('DELETE FROM kook_member_events WHERE at<?').run(at - KEEP.events)
+      }
+    })
+  }
+
+  /** 拉一次名单并记录。同时只跑一次，重复调用等同一次结果。 */
+  function sync() {
+    if (running) return running
+    running = (async () => {
+      const started = now()
+      try {
+        const guildId = await resolveGuildId(call, kookSettings(db.load('settings')))
+        const fresh = await fetchGuildMembers(call, guildId)
+        if (closed) return
+        const at = now()
+        record(guildId, fresh.rawMembers, fresh.counts, at)
+        share?.(guildId, fresh, at)
+        latest = { guildId, byId: new Map(fresh.rawMembers.map((m) => [String(m.id), m])), at }
+        Object.assign(state, { guildId, guildName: String(fresh.guildView?.name || ''), lastSyncAt: at, lastError: '', lastDurationMs: at - started })
+      } catch (error) {
+        if (state.lastError !== error.message) log.warn('KOOK 看板采集失败', error.message)
+        state.lastError = error.message
+      } finally {
+        running = null
+      }
+    })()
+    return running
+  }
+
+  /** 网关进服事件：记新进；以前退出过的再记一次回流。 */
+  function onJoin(event) {
+    const guildId = String(event?.target_id ?? '')
+    const body = event?.extra?.body || {}
+    const userId = String(body.user_id ?? '')
+    if (!/^\d{1,20}$/.test(guildId) || !/^\d{1,20}$/.test(userId)) return
+    const at = Math.min(num(body.joined_at) || now(), now())
+    db.transaction(() => {
+      if (hasEvent(guildId, userId, 'join', at - 60e3)) return
+      addEvent(guildId, userId, 'join', 'event', at)
+      if (hasEvent(guildId, userId, 'exit', 0)) addEvent(guildId, userId, 'return', 'event', at, 'rejoin')
+      q.upsert.run(guildId, userId, at, null, now())
+    })
+  }
+
+  /** 网关退服事件：记退出，下次拉名单时不再当作在服务器里。 */
+  function onExit(event) {
+    const guildId = String(event?.target_id ?? '')
+    const body = event?.extra?.body || {}
+    const userId = String(body.user_id ?? '')
+    if (!/^\d{1,20}$/.test(guildId) || !/^\d{1,20}$/.test(userId)) return
+    const at = Math.min(num(body.exited_at) || now(), now())
+    db.transaction(() => {
+      if (!hasEvent(guildId, userId, 'exit', at - 60e3)) addEvent(guildId, userId, 'exit', 'event', at)
+      q.drop.run(guildId, userId)
+    })
+  }
+
+  /** 看板数据。days：最近多少天的日统计（含今天）。 */
+  function dashboard({ days = 30 } = {}) {
+    const guildId = state.guildId || kookSettings(db.load('settings')).guildId || ''
+    const head = { guildId, guildName: state.guildName, lastSyncAt: state.lastSyncAt, lastError: state.lastError, syncing: !!running, intervalMs }
+    if (!guildId) return { ...head, ready: false }
+    const at = now()
+    const today = dayOf(at)
+    const dayList = Array.from({ length: days }, (_, i) => dayOf(at - (days - 1 - i) * DAY))
+    const from = dayList[0]
+    const rows = new Map(dayList.map((d) => [d, { day: d, joins: 0, exits: 0, returns: 0, active: null, peakOnline: null, avgOnline: null, members: null }]))
+
+    for (const r of sql.prepare('SELECT day,type,count(DISTINCT user_id) n FROM kook_member_events WHERE guild_id=? AND day>=? GROUP BY day,type').all(guildId, from)) {
+      const row = rows.get(r.day)
+      if (row) row[{ join: 'joins', exit: 'exits', return: 'returns' }[r.type]] = r.n
+    }
+    const tracking = sql.prepare('SELECT min(day) d FROM kook_daily_active WHERE guild_id=?').get(guildId)?.d || ''
+    for (const r of sql.prepare('SELECT day,count(*) n FROM kook_daily_active WHERE guild_id=? AND day>=? GROUP BY day').all(guildId, from)) {
+      if (rows.has(r.day)) rows.get(r.day).active = r.n
+    }
+    if (tracking) for (const row of rows.values()) if (row.day >= tracking && row.active == null) row.active = 0
+    const samples = sql.prepare('SELECT at,members,online FROM kook_guild_samples WHERE guild_id=? AND at>=? ORDER BY at').all(guildId, dayStart(from))
+    const byDay = new Map()
+    for (const s of samples) {
+      const d = dayOf(s.at)
+      if (!byDay.has(d)) byDay.set(d, [])
+      byDay.get(d).push(s)
+    }
+    for (const [d, list] of byDay) {
+      const row = rows.get(d)
+      if (!row) continue
+      row.peakOnline = Math.max(...list.map((s) => s.online))
+      row.avgOnline = Math.round(list.reduce((t, s) => t + s.online, 0) / list.length)
+      row.members = list.at(-1).members
+    }
+    const series = [...rows.values()]
+    const last = samples.at(-1) || sql.prepare('SELECT at,members,online FROM kook_guild_samples WHERE guild_id=? ORDER BY at DESC LIMIT 1').get(guildId) || null
+    const weekAgo = sql.prepare('SELECT members FROM kook_guild_samples WHERE guild_id=? AND at<=? ORDER BY at DESC LIMIT 1').get(guildId, at - 7 * DAY)
+    const yesterday = dayOf(at - DAY)
+    const curve = (day) => (byDay.get(day) || []).map((s) => [s.at - dayStart(day), s.online])
+
+    // 最近新进的人：昵称从内存里的最新名单取，顺带看欢迎私信发没发。
+    const names = latest?.guildId === guildId ? latest.byId : new Map()
+    const welcome = sql.prepare('SELECT status FROM kook_welcomes WHERE guild_id=? AND user_id=?')
+    const recentJoins = sql.prepare("SELECT user_id,at,source FROM kook_member_events WHERE guild_id=? AND type='join' ORDER BY at DESC LIMIT 20").all(guildId).map((e) => {
+      const m = names.get(e.user_id)
+      return {
+        userId: e.user_id, at: e.at, source: e.source,
+        nickname: m ? String(m.nickname || m.username || '') : '', inGuild: names.size ? names.has(e.user_id) : null,
+        welcome: welcome.get(guildId, e.user_id)?.status || '',
+      }
+    })
+
+    // 绑定了 KOOK 的在职员工，此刻是否在线（以最近一次采集为准）。
+    const staff = db.load('staff').filter((s) => s.status === 'active' && s.kookId).map((s) => {
+      const m = names.get(String(s.kookId))
+      return {
+        id: s.id, name: s.name, role: s.role, rank: s.profile?.rank || '',
+        inGuild: names.size ? !!m : null, online: !!m?.online, activeAt: num(m?.active_time),
+      }
+    })
+
+    return {
+      ...head, ready: true, today, trackingSince: tracking, membersAt: latest?.guildId === guildId ? latest.at : 0,
+      now: last ? { at: last.at, members: last.members, online: last.online } : null,
+      membersWeekAgo: weekAgo?.members ?? null,
+      todayStats: rows.get(today),
+      series,
+      online: { today: curve(today), yesterday: curve(yesterday) },
+      recentJoins,
+      staff,
+    }
+  }
+
+  /** 管理员手动刷新：距上次采集不到 1 分钟就不再拉。 */
+  async function refresh() {
+    if (!running && now() - state.lastSyncAt >= MANUAL_GAP) sync()
+    if (running) await running
+  }
+
+  function start() {
+    const loop = () => {
+      if (closed) return
+      sync().finally(() => {
+        if (closed) return
+        timer = timers.setTimeout(loop, intervalMs)
+        timer?.unref?.()
+      })
+    }
+    timer = timers.setTimeout(loop, firstDelayMs)
+    timer?.unref?.()
+  }
+
+  function close() {
+    closed = true
+    if (timer) timers.clearTimeout(timer)
+  }
+
+  return { start, sync, refresh, record, onJoin, onExit, dashboard, close, state }
+}
