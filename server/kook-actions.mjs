@@ -2,12 +2,14 @@
 import { ApiError } from '../src/api/errors.js'
 import { kookSettings } from '../src/mock/seed.js'
 import { fail } from '../src/mock/util.js'
-import { DECLINE_REASONS } from './kook-cards.mjs'
+import { DECLINE_REASONS, workbenchSummary } from './kook-cards.mjs'
 
 const ROLE_TEXT = { admin: '管理员', cs: '客服', booster: '打手' }
 const RATE_LIMIT = 10
 const RATE_WINDOW = 60000
 const CLICK_TTL = 7 * 24 * 3600e3
+const SHIFTS = { on: '已开始接单，当前接单中', break: '已切换为暂时休息', off: '已下班' }
+const QUERIES = new Set(['orders', 'today', 'month', 'partner'])
 
 // 每种按钮对应的接口、参数和成功提示。
 const ACTIONS = {
@@ -30,40 +32,59 @@ const ACTIONS = {
 const CARD_ACTIONS = { created: ['release'], released: ['apply', 'pair', 'withdraw'], dispatched: ['accept', 'decline'] }
 const channelOf = (kind, k) => (kind === 'created' ? k.csChannelId : k.boosterChannelId)
 
-// 订单卡与个人工作台共用。由业务接口在事务内再次核实当前绑定和账号状态。
-export function kookStaff(db, kookId) {
-  const st = db.load('staff').find((s) => s.kookId === kookId)
-  if (!st) fail(403, '你的 KOOK 账号还没有绑定店铺员工，请联系管理员')
-  if (st.status !== 'active') fail(403, '你的员工账号已停用')
-  if (!st.passwordHash) fail(403, '你的员工账号还没有开通后台登录，请联系管理员')
-  if (st.mustChangePassword) fail(403, '请先登录后台修改临时密码，再使用 KOOK 按钮')
-  return st
-}
-
-// 只保留事件编号。私信命令与按钮都可能在重连后被重复投递。
-export function claimKookEvent(db, eventId, at) {
-  return db.transaction(() => {
-    db.sql.prepare('DELETE FROM kook_clicks WHERE at<?').run(at - CLICK_TTL)
-    return db.sql.prepare('INSERT OR IGNORE INTO kook_clicks VALUES(?,?)').run(eventId, at).changes === 1
-  })
-}
-
-export function createClickHandler({ db, api, reply, testCards, workbench, now = Date.now, log = console }) {
+export function createClickHandler({ db, api, reply, testCards, now = Date.now, log = console }) {
   const { sql } = db
   const recent = new Map()
 
-  function limited(userId) {
+  function limited(userId, kind = 'order') {
     const t = now()
-    const list = (recent.get(userId) || []).filter((at) => at > t - RATE_WINDOW)
-    list.push(t)
-    recent.set(userId, list)
-    return list.length > RATE_LIMIT
+    const key = kind + ':' + userId
+    const list = (recent.get(key) || []).filter((at) => at > t - RATE_WINDOW)
+    if (list.length >= RATE_LIMIT) return true
+    recent.set(key, [...list, t])
+    return false
   }
 
   const findStaff = (kookId) => db.load('staff').find((s) => s.kookId === kookId)
   const partnerOf = (id) => {
     const link = db.load('partners').find((p) => p.accepted && (p.from === id || p.to === id))
     return link ? (link.from === id ? link.to : link.from) : ''
+  }
+
+  // 在业务事务内重新读取员工，停用、未开通登录或需要改密的账号一律不能操作。
+  const subject = (kookId) => () => {
+    const st = findStaff(kookId)
+    if (!st) fail(403, '你的 KOOK 账号还没有绑定店铺员工，请联系管理员')
+    if (st.status !== 'active') fail(403, '你的员工账号已停用')
+    if (!st.passwordHash) fail(403, '你的员工账号还没有开通后台登录，请联系管理员')
+    if (st.mustChangePassword) fail(403, '请先登录后台修改临时密码，再使用 KOOK 按钮')
+    return st
+  }
+
+  // 共享卡片只表示操作意图。身份始终取点击人，所有结果（包括失败）都走同一条临时回复。
+  function workbench(k, msgId, userId, target, view) {
+    const channel = k.boosterChannelId
+    const card = k.workbench
+    // 部分频道按钮回调的外层 channel_type 也是 PERSON，且内层 target_id 可能为空。
+    if (!channel || !card || card.channelId !== channel || card.msgId !== msgId || (target && target !== channel)) return
+    const shift = Object.hasOwn(SHIFTS, view)
+    if (!shift && !QUERIES.has(view)) return
+    const respond = text => reply(channel, userId, text)
+    if (!k.enabled) return respond('店铺已关闭 KOOK 通知，请打开网页处理')
+    if (limited(userId, shift ? 'shift' : 'query')) return respond('操作太频繁，请稍后再试')
+    const meta = { subject: subject(userId), via: 'kook' }
+    try {
+      if (shift) {
+        api('POST', '/admin/me/status', { shift: view }, meta)
+        return respond('操作成功 · ' + SHIFTS[view])
+      }
+      const path = view === 'partner' ? '/admin/booster/partner' : '/admin/booster/workbench'
+      const { data } = api('GET', path, {}, meta)
+      return respond(workbenchSummary(view, data))
+    } catch (error) {
+      if (!(error instanceof ApiError)) log.error('KOOK 工作台操作失败')
+      return respond(error instanceof ApiError ? error.message : '操作未成功，请稍后重试或打开网页处理')
+    }
   }
 
   return async function onClick(event) {
@@ -81,17 +102,19 @@ export function createClickHandler({ db, api, reply, testCards, workbench, now =
     if (!/^[a-z]{1,16}(:[\w-]{1,32}){1,3}$/.test(value)) return ignore('按钮值格式不符')
 
     // 同一个事件只处理一次。保留 7 天，足够覆盖断线重连后的重复送达。
-    if (!claimKookEvent(db, eventId, now())) return
+    const fresh = db.transaction(() => {
+      sql.prepare('DELETE FROM kook_clicks WHERE at<?').run(now() - CLICK_TTL)
+      return sql.prepare('INSERT OR IGNORE INTO kook_clicks VALUES(?,?)').run(eventId, now()).changes === 1
+    })
+    if (!fresh) return
 
-    // 工作台只走私信链路，绝不使用频道回复（包括临时消息）。
+    const k = kookSettings(db.load('settings'))
     if (value.startsWith('desk:')) {
-      if (event.channel_type !== 'PERSON') return
-      return workbench?.click({ userId, msgId, value })
+      if (!/^[1-9]\d{0,19}$/.test(userId)) return
+      return workbench(k, msgId, userId, String(body.target_id ?? ''), value.slice('desk:'.length))
     }
 
     const [action, orderId, ...extra] = value.split(':')
-    const k = kookSettings(db.load('settings'))
-
     // 测试卡片：只回复点击人绑定的员工，不执行任何业务操作。
     if (action === 'ping') {
       const channel = testCards.get(msgId)
@@ -113,11 +136,10 @@ export function createClickHandler({ db, api, reply, testCards, workbench, now =
     if (channel !== channelOf(card.kind, k)) return reply(channel, userId, '这张卡片所在的频道已不再使用，请打开网页处理')
     const spec = ACTIONS[action]
     try {
-      const subject = () => kookStaff(db, userId)
-      const me = subject()
+      const me = subject(userId)()
       const data = spec.data(orderId, me, { partnerOf }, extra)
       if (action === 'pair' && !data.partnerId) fail(409, '你还没有固排搭档，请先在后台邀请')
-      api('POST', spec.path, data, { subject, key: 'kook-' + eventId, via: 'kook' })
+      api('POST', spec.path, data, { subject: subject(userId), key: 'kook-' + eventId, via: 'kook' })
       return reply(channel, userId, typeof spec.ok === 'function' ? spec.ok(data) : spec.ok)
     } catch (error) {
       if (!(error instanceof ApiError)) log.error('KOOK 按钮操作失败', error.message)

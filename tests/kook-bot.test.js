@@ -6,6 +6,10 @@ import { localShop } from './local-helpers.js'
 
 const CS_CHANNEL = '9001'
 const BOOSTER_CHANNEL = '9002'
+const WORKBENCH = '/admin/kook/workbench'
+const publish = (client, options = {}) => client.request(WORKBENCH, {
+  method: 'POST', body: { channelId: BOOSTER_CHANNEL, replace: false, ...options },
+})
 const credentials = (username) => {
   const password = randomUUID()
   return { username, password, confirmPassword: password }
@@ -97,15 +101,18 @@ async function setup({ token = 'test-token-0123456789' } = {}) {
     return ws
   }
   let seq = 0
-  async function click(msgId, userId, value) {
+  function emitClick(ws, msgId, userId, value, target = '', eventId = randomUUID()) {
+    ws.emit({ s: 0, sn: ++seq, d: { channel_type: 'PERSON', type: 255, msg_id: eventId, extra: { type: 'message_btn_click', body: { msg_id: msgId, user_id: userId, value, target_id: target } } } })
+    return eventId
+  }
+  async function click(msgId, userId, value, target) {
     const ws = await socket()
     const before = kook.calls.length
-    const eventId = 'evt-' + ++seq
-    ws.emit({ s: 0, sn: seq, d: { type: 255, msg_id: eventId, extra: { type: 'message_btn_click', body: { msg_id: msgId, user_id: userId, value, target_id: '' } } } })
+    const eventId = emitClick(ws, msgId, userId, value, target)
     const reply = await until(() => kook.calls.slice(before).find((c) => c.body.temp_target_id === userId), '点击回复')
     return { reply: reply.body.content, eventId, ws }
   }
-  return { kook, admin, cs, a, b, buyer, info, order, cards, settled, click, sql, socket }
+  return { kook, admin, cs, a, b, buyer, info, order, cards, settled, click, emitClick, sql, socket }
 }
 
 describe('KOOK 派单机器人', () => {
@@ -313,7 +320,7 @@ describe('KOOK 派单机器人', () => {
 
   it('没有令牌时不排队、不连接；客服不能查看机器人状态', async () => {
     const t = await setup({ token: '' })
-    expect(await t.a.request('/admin/booster/kook-workbench', { method: 'POST', body: {} })).toMatchObject({ code: 409 })
+    expect(await publish(t.admin)).toMatchObject({ code: 409 })
     const o = await t.order()
     await wait(50)
     expect(t.sql().prepare('SELECT count(*) AS n FROM kook_outbox').get().n).toBe(0)
@@ -365,150 +372,203 @@ describe('KOOK 派单机器人', () => {
   })
 })
 
-describe('仅打手本人可见的 KOOK 工作台', () => {
-  const path = '/admin/booster/kook-workbench'
+describe('KOOK 打手频道共用工作台', () => {
   const board = '/admin/booster/workbench'
-  const request = (client, body = {}) => client.request(path, { method: 'POST', body })
-  const command = (ws, author = '1001', fields = {}) => ws.emit({ s: 0, d: {
-    channel_type: 'PERSON', author_id: author, type: 9, msg_id: randomUUID(), content: '工作台', ...fields,
-  } })
-  const press = (ws, msgId, view, userId = '1001', eventId = randomUUID(), channel = 'PERSON') => ws.emit({ s: 0, d: {
-    type: 255, channel_type: channel, msg_id: eventId,
-    extra: { type: 'message_btn_click', body: { msg_id: msgId, user_id: userId, value: 'desk:' + view, target_id: '' } },
-  } })
-  async function update(t, msgId, view, userId, eventId) {
-    const before = t.kook.calls.length
-    press(await t.socket(), msgId, view, userId, eventId)
-    const result = await until(() => t.kook.calls[before], '工作台刷新 ' + view)
-    expect(result).toMatchObject({ path: '/direct-message/update', body: { msg_id: msgId } })
-    return result.body.content
+  const state = async t => (await t.admin.get('/admin/kook/status')).workbench
+  const deny = json => json({ code: 403, message: '权限不足' }, { status: 403 })
+  const post = async (t, options) => {
+    const response = await publish(t.admin, options)
+    expect(response.code, response.message).toBe(0)
+    return response.data
   }
 
-  it('网页仅本人可领，七项操作走私信，重启可用，重复点击事件只执行一次', async () => {
+  // 点击产生的唯一外发消息必须是原频道里对本人的临时纯文本，连失败提示也不例外。
+  async function tap(t, action, user = '1001', msgId = 'm-1', target = '') {
+    const before = t.kook.calls.length
+    const { reply } = await t.click(msgId, user, 'desk:' + action, target)
+    expect(t.kook.calls.slice(before)).toMatchObject([{
+      path: '/message/create', body: { type: 1, target_id: BOOSTER_CHANNEL, temp_target_id: user, content: expect.any(String) },
+    }])
+    return reply
+  }
+
+  it('仅管理员可向已启用的打手频道发布，首次建卡并置顶，再次更新原卡，补发后旧卡失效', async () => {
     const t = await setup()
-    for (const other of [t.admin, t.cs, t.buyer, shop.client()]) expect([401, 403]).toContain((await request(other)).code)
-    expect((await request(t.a, { userId: '1002' })).code).toBe(400)
+    expect(await state(t)).toBeNull()
+    for (const other of [t.cs, t.a, t.buyer, shop.client()]) expect([401, 403]).toContain((await publish(other)).code)
+    expect((await publish(t.admin, { channelId: CS_CHANNEL })).code).toBe(409)
+    await t.admin.post('/admin/settings', { kook: { enabled: false } })
+    expect((await publish(t.admin)).code).toBe(409)
     expect(t.kook.calls).toEqual([])
-    expect(await t.a.post(path)).toEqual({ sent: true })
-    const [issued] = t.kook.calls
-    expect(issued).toMatchObject({ path: '/direct-message/create', body: { type: 10, target_id: '1001' } })
-    const modules = JSON.parse(issued.body.content)[0].modules
-    const buttons = modules.filter(m => m.type === 'action-group').flatMap(m => m.elements)
+    await t.admin.post('/admin/settings', { kook: { enabled: true } })
+
+    const first = await post(t)
+    expect(first).toMatchObject({ created: true, channelId: BOOSTER_CHANNEL, publishedAt: expect.any(Number), pinned: true })
+    expect(await state(t)).toEqual({ channelId: BOOSTER_CHANNEL, publishedAt: first.publishedAt, pinned: true })
+    expect(t.kook.calls).toMatchObject([
+      { path: '/message/create', body: { type: 10, target_id: BOOSTER_CHANNEL } },
+      { path: '/message/pin', body: { target_id: BOOSTER_CHANNEL, msg_id: 'm-1' } },
+    ])
+    const card = t.kook.calls[0].body
+    expect(card).not.toHaveProperty('temp_target_id')
+    expect(card.content).not.toMatch(/小林|小江|player_[ab]|1001|1002|¥|尾号|私信/)
+    const buttons = JSON.parse(card.content)[0].modules.filter(m => m.type === 'action-group').flatMap(m => m.elements)
     expect(buttons.map(b => b.text.content)).toEqual(['开始接单', '暂时休息', '下班', '查看我的订单', '查看今日收入', '查看本月业绩', '我的固排'])
-    expect(issued.body.content).not.toContain('¥')
-    expect(JSON.stringify(await t.admin.get('/admin/staff/list'))).not.toContain('kookWorkbench')
-    expect(await update(t, 'm-1', 'break')).toContain('暂时休息')
-    expect((await t.a.get(board)).me).toMatchObject({ online: false, shift: 'break' })
-    expect(await update(t, 'm-1', 'off', '1001', 'shift-event')).toContain('已下班')
-    await shop.restart()
-    expect((await t.a.get(board)).me).toMatchObject({ online: false, shift: 'off' })
-    expect(await update(t, 'm-1', 'on')).toContain('接单中')
-    press(await t.socket(), 'm-1', 'off', '1001', 'shift-event')
+    expect(buttons.map(b => b.value)).toEqual(['desk:on', 'desk:break', 'desk:off', 'desk:orders', 'desk:today', 'desk:month', 'desk:partner'])
+    expect(buttons.every(b => b.click === 'return-val')).toBe(true)
+
+    expect(await post(t)).toMatchObject({ created: false, channelId: BOOSTER_CHANNEL })
+    expect(t.kook.calls[2]).toMatchObject({ path: '/message/update', body: { msg_id: 'm-1' } })
+    expect(t.kook.calls.filter(c => c.path === '/message/create')).toHaveLength(1)
+    expect(await post(t, { replace: true })).toMatchObject({ created: true, pinned: true })
+    const next = t.kook.calls.filter(c => c.path === '/message/pin').at(-1).body.msg_id
+    expect(next).not.toBe('m-1')
+    const before = t.kook.calls.length
+    t.emitClick(await t.socket(), 'm-1', '1001', 'desk:off')
     await wait(20)
-    expect((await t.a.get(board)).me).toMatchObject({ online: true, shift: 'on' })
-    const logs = (await t.admin.get('/admin/audit', { keyword: 'KOOK' })).list.filter(r => r.label === 'KOOK · 打手更新接单设置')
-    expect(logs).toHaveLength(3)
-    expect(logs.every(r => r.username === 'player_a')).toBe(true)
-    expect(t.kook.calls).toHaveLength(4)
+    expect(t.kook.calls).toHaveLength(before)
+    expect((await t.a.get(board)).me.shift).toBe('on')
+    expect(await tap(t, 'break', '1001', next, BOOSTER_CHANNEL)).toContain('暂时休息')
   })
 
-  it('只接收本人私聊命令，换绑、旧卡、他人、停用和重置密码均不能操作或查看', async () => {
+  it('同卡上下班互不影响，重启后保留工作台、状态及点击去重记录', async () => {
     const t = await setup()
-    const ws = await t.socket()
-    command(ws, '1001', { channel_type: 'GROUP' })
-    command(ws, '1001', { extra: { author: { bot: true } } })
-    command(ws, '1001', { extra: { author: { id: '1002' } } })
-    command(ws, '1001', { content: '你有工作台吗' })
-    command(ws, '2001')
-    command(ws, '9876')
-    const cmd = { msg_id: 'dm-a', type: 1, content: ' 工作台 ' }
-    command(ws, '1001', cmd)
-    command(ws, '1001', cmd)
-    await until(() => shop.db.load('staff').find(s => s.id === t.a.id)?.kookWorkbench?.msgId === 'm-1')
-    expect(t.kook.calls).toHaveLength(1)
-    expect(t.kook.calls[0].body.target_id).toBe('1001')
-    await t.b.post(path)
-    await t.a.post(path)
-    expect(t.kook.calls[3]).toMatchObject({ path: '/direct-message/update', body: { msg_id: 'm-1' } })
-    expect(t.kook.calls[3].body.content).not.toContain('desk:')
-    for (const user of ['1002', '2001', '9876']) {
-      press(ws, 'm-3', 'off', user)
-      press(ws, 'm-3', 'month', user)
-    }
-    press(ws, 'm-1', 'off')
-    press(ws, 'm-3', 'off', '1001', 'group-click', 'GROUP')
-    press(ws, 'm-3', 'today:1002')
-    press(ws, 'm-2', 'today', '1001')
-    await wait(20)
-    expect(t.kook.calls).toHaveLength(4)
-    for (const client of [t.a, t.b]) expect((await client.get(board)).me.online).toBe(true)
-    await t.admin.post('/admin/staff/kook', { id: t.a.id, kookId: '' })
-    expect(await request(t.a)).toMatchObject({ code: 409, message: expect.stringContaining('绑定') })
-    await t.admin.post('/admin/staff/kook', { id: t.a.id, kookId: '1001' })
-    press(ws, 'm-3', 'off')
-    await t.admin.post('/admin/staff/status', { id: t.b.id, status: 'disabled' })
-    command(ws, '1002')
-    press(ws, 'm-2', 'today', '1002')
-    await t.a.post(path)
-    await t.admin.post('/admin/staff/reset-password', { id: t.a.id, password: randomUUID() })
-    command(ws)
-    press(ws, 'm-5', 'off')
+    await post(t)
+    expect(await tap(t, 'break')).toContain('暂时休息')
+    expect((await t.a.get(board)).me).toMatchObject({ online: false, shift: 'break' })
+    expect((await t.b.get(board)).me).toMatchObject({ online: true, shift: 'on' })
+    const off = await t.click('m-1', '1002', 'desk:off', BOOSTER_CHANNEL)
+    expect(off.reply).toContain('已下班')
+    expect(t.kook.calls.at(-1)).toMatchObject({ path: '/message/create', body: { type: 1, target_id: BOOSTER_CHANNEL, temp_target_id: '1002' } })
+    await shop.restart()
+    expect(await state(t)).toMatchObject({ channelId: BOOSTER_CHANNEL, pinned: true })
+    expect((await t.b.get(board)).me).toMatchObject({ online: false, shift: 'off' })
+    expect(await tap(t, 'on', '1002')).toContain('接单中')
+    t.emitClick(await t.socket(), 'm-1', '1002', 'desk:off', BOOSTER_CHANNEL, off.eventId)
     await wait(20)
     expect(t.kook.calls).toHaveLength(5)
-    expect(shop.db.load('staff').find(s => s.id === t.a.id).online).toBe(true)
-    expect(t.kook.calls.filter(c => c.path === '/direct-message/create').map(c => c.body.target_id)).toEqual(['1001', '1002', '1001', '1001'])
+    expect((await t.a.get(board)).me.shift).toBe('break')
+    expect((await t.b.get(board)).me.shift).toBe('on')
+    const logs = (await t.admin.get('/admin/audit', { keyword: 'KOOK' })).list.filter(r => r.label === 'KOOK · 打手更新接单设置')
+    expect(logs.map(r => r.username).sort()).toEqual(['player_a', 'player_b', 'player_b'])
   })
 
-  it('在手订单、完成收入和固排按本人读取，省略顾客资料、表单及备注，可收起', async () => {
+  it('并发发布只发送一次，发布途中换频道不会把旧卡登记到新频道', async () => {
     const t = await setup()
+    let resume
+    t.kook.failures.push(json => new Promise(resolve => {
+      resume = () => resolve(json({ code: 0, data: { msg_id: 'm-1' } }))
+    }))
+    const sending = publish(t.admin)
+    await until(() => resume, '开始发送共享卡')
+    try {
+      expect((await publish(t.admin)).code).toBe(409)
+      await t.admin.post('/admin/settings', { kook: { boosterChannelId: '9999' } })
+    } finally { resume() }
+    expect((await sending).code).toBe(409)
+    expect(await state(t)).toBeNull()
+    expect(t.kook.calls).toHaveLength(1)
+  })
+
+  it('忽略错误频道、未知卡、伪造操作和私信命令，换频道后不再使用旧卡', async () => {
+    const t = await setup()
+    await post(t)
+    const ws = await t.socket()
+    await t.admin.post('/admin/settings', { kook: { workbench: { msgId: 'unknown', channelId: BOOSTER_CHANNEL } } })
+    ws.emit({ s: 0, d: { channel_type: 'PERSON', author_id: '1001', type: 9, msg_id: randomUUID(), content: '工作台' } })
+    t.emitClick(ws, 'unknown', '1001', 'desk:off')
+    t.emitClick(ws, 'm-1', '1001', 'desk:off', CS_CHANNEL)
+    for (const value of ['desk:today:1002', 'desk:off:1002', 'desk:unknown', 'desk:home', 'accept:fake']) {
+      t.emitClick(ws, 'm-1', '1001', value)
+    }
+    await wait(20)
+    expect(t.kook.calls).toHaveLength(2)
+    for (const client of [t.a, t.b]) expect((await client.get(board)).me.shift).toBe('on')
     await t.admin.post('/admin/settings', { kook: { enabled: false } })
+    expect(await tap(t, 'off')).toMatch(/关闭|停用/)
+    expect((await t.a.get(board)).me.shift).toBe('on')
+    await t.admin.post('/admin/settings', { kook: { enabled: true, boosterChannelId: '9999' } })
+    expect(await state(t)).toBeNull()
+    t.emitClick(ws, 'm-1', '1001', 'desk:off', BOOSTER_CHANNEL)
+    await wait(20)
+    expect((await t.a.get(board)).me.shift).toBe('on')
+    expect(t.kook.calls).toHaveLength(3)
+  })
+
+  it('按每次点击时的绑定和登录资格校验，权限失败只提示点击人', async () => {
+    const t = await setup()
+    await post(t)
+    const { id } = await t.admin.get('/admin/me')
+    await t.admin.post('/admin/staff/kook', { id, kookId: '2002' })
+    for (const user of ['2001', '2002']) expect(await tap(t, 'today', user)).toMatch(/打手|权限/)
+    await t.admin.post('/admin/staff/kook', { id: t.a.id, kookId: '' })
+    expect(await tap(t, 'off')).toMatch(/绑定/)
+    await t.admin.post('/admin/staff/kook', { id: t.a.id, kookId: '1001' })
+    await t.admin.post('/admin/staff/reset-password', { id: t.a.id, password: randomUUID() })
+    expect(await tap(t, 'off')).toMatch(/改.*密码/)
+    expect(shop.db.load('staff').find(s => s.id === t.a.id).online).toBe(true)
+    await t.admin.post('/admin/staff/status', { id: t.b.id, status: 'disabled' })
+    expect(await tap(t, 'month', '1002')).toMatch(/停用|绑定/)
+    const pending = await t.admin.post('/admin/staff/booster', { name: '小周', games: ['df-top'] })
+    await t.admin.post('/admin/staff/kook', { id: pending.id, kookId: '1003' })
+    expect(await tap(t, 'orders', '1003')).toMatch(/开通/)
+    expect(t.kook.calls.slice(2).map(c => c.body.content).join(' ')).not.toMatch(/¥|小林|小江|尾号/)
+  })
+
+  it('同卡只查本人的订单尾号、今日收入、本月业绩和固排，不回显顾客资料、表单及备注', async () => {
+    const t = await setup()
+    await post(t)
     await t.a.post('/admin/booster/partner/invite', { boosterId: t.b.id })
     await t.b.post('/admin/booster/partner/respond', { boosterId: t.a.id, accept: true })
-    await t.a.post(path)
-    await t.b.post(path)
     const { id: orderId, version } = await t.order()
     const assigned = await t.cs.post('/admin/orders/dispatch', { orderId, version, boosterIds: [t.a.id], note: '派单备注-秘密' })
     await t.a.post('/admin/booster/accept', { orderId, version: assigned.version })
     const ready = await t.cs.get('/admin/orders/detail', { id: orderId })
     await t.cs.post('/admin/orders/start', { orderId, expectedAssignment: { status: ready.status, stateAt: ready.stateAt, ids: [t.a.id] } })
-    const mine = await update(t, 'm-1', 'orders')
+    await t.settled()
+    const mine = await tap(t, 'orders')
     expect(mine).toContain('进行中')
     expect(mine).toContain(orderId.slice(-6))
-    expect(await update(t, 'm-2', 'orders', '1002')).not.toContain(orderId.slice(-6))
-    expect(await update(t, 'm-1', 'off')).toContain('在手订单仍需处理')
-    expect(await update(t, 'm-1', 'partner')).toContain(t.b.name)
+    expect(await tap(t, 'orders', '1002')).not.toContain(orderId.slice(-6))
+    expect(await tap(t, 'off')).toContain('已下班')
+    expect(await tap(t, 'partner')).toContain(t.b.name)
+    expect(await tap(t, 'partner', '1002')).toContain(t.a.name)
     await t.a.post('/admin/booster/report', { orderId, text: '不显示报单资料', images: [] })
     const done = await t.admin.post('/admin/orders/confirm', { orderId })
+    await t.settled()
     const money = '¥' + (done.split / 100).toFixed(2)
     expect(done.split).toBeGreaterThan(0)
-    expect(await update(t, 'm-1', 'today')).toContain(money)
-    expect(await update(t, 'm-1', 'month')).toContain(money)
-    expect(await update(t, 'm-1', 'home')).not.toContain('¥')
-    expect(await update(t, 'm-2', 'month', '1002')).toContain('¥0.00')
-    expect(t.kook.calls.every(c => c.path.startsWith('/direct-message/'))).toBe(true)
-    const content = t.kook.calls.map(c => c.body.content).join(' ')
-    for (const secret of [...Object.values(t.info).slice(1), 'PC 国服', '秘密', '不显示报单资料', 'buyer_a']) expect(content).not.toContain(secret)
+    // 两人几乎同时点同一个按钮。每条请求必须携带自己的临时收件人，绝不能更新公共卡片。
+    const start = t.kook.calls.length
+    const [a, b] = await Promise.all(['1001', '1002'].map(id => t.click('m-1', id, 'desk:today', BOOSTER_CHANNEL)))
+    expect(a.reply).toContain(money)
+    expect(b.reply).toContain('¥0.00')
+    const simultaneous = t.kook.calls.slice(start)
+    expect(simultaneous).toHaveLength(2)
+    expect(simultaneous.every(c => c.path === '/message/create' && c.body.type === 1 && c.body.target_id === BOOSTER_CHANNEL)).toBe(true)
+    expect(simultaneous.map(c => c.body.temp_target_id).sort()).toEqual(['1001', '1002'])
+    expect(await tap(t, 'month')).toContain(money)
+    expect(await tap(t, 'month', '1002')).toContain('¥0.00')
+    expect(await tap(t, 'orders')).toContain(orderId.slice(-6))
+    const replies = t.kook.calls.filter(c => c.body.temp_target_id)
+    const content = replies.map(c => c.body.content).join(' ')
+    for (const secret of [orderId, ...Object.values(t.info).slice(1), 'PC 国服', '秘密', '不显示报单资料', 'buyer_a']) expect(content).not.toContain(secret)
+    expect(t.kook.calls.some(c => c.path.startsWith('/direct-message/'))).toBe(false)
   })
 
-  it('更新卡片较慢也能立即下班，查询限流不妨碍收起详情和接单', async () => {
+  it('查询和上下班分开限流，互不占用其他打手和派单按钮的次数', async () => {
     const t = await setup()
-    const ws = await t.socket()
-    await t.a.post(path)
-    let resume
-    t.kook.failures.push(json => new Promise(resolve => { resume = () => resolve(json({ code: 0, data: {} })) }))
-    press(ws, 'm-1', 'month')
-    await until(() => resume)
-    press(ws, 'm-1', 'off')
-    expect((await t.a.get(board)).me.shift).toBe('off')
-    expect(t.kook.calls).toHaveLength(2)
-    resume()
-    await until(() => t.kook.calls[2])
-    expect(t.kook.calls[2].body.content).toContain('已下班')
-    for (let i = 0; i < 9; i++) await update(t, 'm-1', 'today')
-    press(ws, 'm-1', 'orders')
-    expect(t.kook.calls.at(-1)).toMatchObject({ path: '/direct-message/create', body: { type: 1, target_id: '1001' } })
-    expect(await update(t, 'm-1', 'home')).not.toContain('¥')
-    expect(await update(t, 'm-1', 'on')).toContain('接单中')
+    await post(t)
+    for (let i = 0; i < 10; i++) expect(await tap(t, 'today')).toContain('¥0.00')
+    expect(await tap(t, 'orders')).toMatch(/频繁/)
+    expect(await tap(t, 'month', '1002')).toContain('¥0.00')
+    for (let i = 0; i < 5; i++) {
+      expect(await tap(t, 'break')).toContain('暂时休息')
+      expect(await tap(t, 'on')).toContain('接单中')
+    }
+    expect(await tap(t, 'off')).toMatch(/频繁/)
+    expect((await t.a.get(board)).me.shift).toBe('on')
+    expect(await tap(t, 'off', '1002')).toContain('已下班')
     const o = await t.order()
     await t.cs.post('/admin/orders/dispatch', { orderId: o.id, version: o.version, boosterIds: [t.a.id] })
     await t.settled()
@@ -516,24 +576,27 @@ describe('仅打手本人可见的 KOOK 工作台', () => {
     expect((await t.click(card.msg_id, '1001', 'accept:' + o.id)).reply).toBe('已接单')
   })
 
-  it('私信被拒收或刷新失败时不发到频道，原卡继续有效，不重复变更状态', async () => {
+  it('置顶失败仍可用，临时回复失败不回退到公开消息或私信，不重复修改状态', async () => {
     const t = await setup()
-    await t.a.post(path)
-    const deny = json => json({ code: 403, message: '私信被拒绝' }, { status: 403 })
+    t.kook.failures.push(json => json({ code: 0, data: { msg_id: 'm-1' } }), deny)
+    expect(await post(t)).toMatchObject({ created: true, pinned: false })
+    expect(await state(t)).toMatchObject({ pinned: false })
+    expect(await tap(t, 'month')).toContain('¥0.00')
     t.kook.failures.push(deny)
-    expect(await request(t.a)).toMatchObject({ code: 502 })
-    t.kook.failures.push(deny)
-    press(await t.socket(), 'm-1', 'off')
-    const hint = await until(() => t.kook.calls[3])
-    expect(hint).toMatchObject({ path: '/direct-message/create', body: { type: 1, target_id: '1001' } })
-    expect(hint.body.content).toContain('已保存')
+    await tap(t, 'off')
+    await wait(30)
+    expect(t.kook.calls).toHaveLength(4)
     expect((await t.a.get(board)).me.shift).toBe('off')
-    await t.a.post(path)
-    expect((await request(t.a)).code).toBe(429)
-    expect(t.kook.calls.every(c => c.path.startsWith('/direct-message/'))).toBe(true)
+    const logs = (await t.admin.get('/admin/audit', { keyword: 'KOOK' })).list.filter(r => r.label === 'KOOK · 打手更新接单设置')
+    expect(logs).toHaveLength(1)
+    // 再次发布可重试置顶。补发失败时继续使用原卡片。
+    expect(await post(t)).toMatchObject({ created: false, pinned: true })
+    expect(t.kook.calls.at(-1)).toMatchObject({ path: '/message/pin', body: { msg_id: 'm-1' } })
+    t.kook.failures.push(deny)
+    expect((await publish(t.admin, { replace: true })).code).toBe(502)
+    expect(await tap(t, 'on')).toContain('接单中')
   })
 })
-
 
 describe('KOOK 卡片内容', () => {
   const staff = new Map([['s1', { id: 's1', name: '小鹿(met)all(met)', kookId: '1001' }], ['s2', { id: 's2', name: '夜神' }]])

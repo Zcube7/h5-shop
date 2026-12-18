@@ -42,7 +42,6 @@ export const actionLabels = {
 
   'POST /admin/me/profile': '打手修改个人资料',
   'POST /admin/me/status': '打手更新接单设置',
-  'POST /admin/booster/kook-workbench': '打手申请 KOOK 私信工作台',
   'POST /admin/booster/partner/invite': '发送固排邀请',
   'POST /admin/booster/partner/cancel': '撤回固排邀请',
   'POST /admin/booster/partner/respond': '处理固排邀请',
@@ -75,6 +74,7 @@ export const actionLabels = {
 
   'POST /admin/settings': '修改店铺设置',
   'POST /admin/kook/test': '发送 KOOK 测试卡片',
+  'POST /admin/kook/workbench': '申请发布或更新 KOOK 打手工作台',
   'POST /admin/kook/welcome/test': '发送 KOOK 欢迎私信测试',
   'POST /admin/kook/asset': '上传 KOOK 图片素材',
   'POST /admin/kook/retry': '重试 KOOK 未发出的消息',

@@ -43,10 +43,6 @@ export function writeStaff(sql, row) {
     passwordHash, salt, games = [], online, maxActive, profile, ...extra
   } = row
   const booster = role === 'booster'
-  // 私信卡片随绑定失效。重新绑定同一个 KOOK 号、复职或改完临时密码也必须重新领取。
-  if (!booster || status !== 'active' || !passwordHash || mustChangePassword || !kookId || extra.kookWorkbench?.userId !== kookId) {
-    delete extra.kookWorkbench
-  }
   if (!booster) sql.prepare('DELETE FROM booster_profiles WHERE staff_id = ?').run(id)
   sql.prepare(`INSERT INTO staff(id, username, name, role, status, employee_no, contact, kook_id, internal_note, password_hash,
       must_change_password, created_at, last_login_at, booster_archive, extra) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)

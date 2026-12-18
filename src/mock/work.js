@@ -24,7 +24,6 @@ export const WORK_ROUTE_ROLES = {
   'POST /admin/orders/confirm': ['admin'],
   'POST /admin/orders/reject-report': ['admin'],
   'GET /admin/booster/workbench': BOOSTER,
-  'POST /admin/booster/kook-workbench': BOOSTER,
   'GET /admin/booster/orders': BOOSTER,
   'GET /admin/booster/order': BOOSTER,
   'POST /admin/booster/accept': BOOSTER,

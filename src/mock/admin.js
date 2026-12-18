@@ -320,6 +320,8 @@ function readKook(patch, current) {
     }
   }
   if ('enabled' in patch) k.enabled = patch.enabled === true
+  // 工作台消息编号只能由发布接口写入。更换打手频道后，旧频道不再有有效入口。
+  if (k.boosterChannelId !== current.boosterChannelId) delete k.workbench
   if ('mentionAll' in patch) k.mentionAll = patch.mentionAll === true
   if ('welcomeEnabled' in patch) k.welcomeEnabled = patch.welcomeEnabled === true
   if ('welcomeContent' in patch) {

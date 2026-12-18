@@ -1,145 +1,71 @@
-// 打手工作台始终在机器人与本人之间的私信中。卡片只用 KOOK 返回的原消息编号更新。
-import { ApiError } from '../src/api/errors.js'
+// 管理员发布频道共用卡片。设置只保留频道、消息编号、发布时间和置顶结果。
+import { kookSettings } from '../src/mock/seed.js'
 import { fail } from '../src/mock/util.js'
-import { claimKookEvent, kookStaff } from './kook-actions.mjs'
-import { retiredWorkbench, workbenchCard } from './kook-cards.mjs'
+import { workbenchCard } from './kook-cards.mjs'
 
-const ISSUE = '/admin/booster/kook-workbench'
-const VALID_ID = /^[\w-]{1,64}$/
-const USER_ID = /^\d{1,20}$/
-const SHIFTS = ['on', 'break', 'off']
-const VIEWS = new Set([...SHIFTS, 'home', 'orders', 'today', 'month', 'partner'])
+const validMsgId = id => typeof id === 'string' && /^[\w-]{1,64}$/.test(id)
 
-export function createWorkbench({ db, api, call, now = Date.now, log = console }) {
-  const pending = new Map()
-  const recent = new Map()
-  let closed = false
+export function workbenchStatus(k) {
+  const card = k.workbench
+  if (!card || card.channelId !== k.boosterChannelId || !validMsgId(card.msgId)) return null
+  return { channelId: card.channelId, publishedAt: card.publishedAt, pinned: !!card.pinned }
+}
 
-  // 领取、查询、收起与上下班各自限流，都不占派单频道的按钮次数。
-  function attempts(userId, kind, max) {
-    const key = userId + ':' + kind
-    const t = now()
-    const times = (recent.get(key) || []).filter(at => at > t - 60000)
-    if (times.length > max) return max + 2
-    times.push(t)
-    recent.set(key, times)
-    return times.length
-  }
+export function createWorkbenchPublisher({ db, call, now, isClosed }) {
+  let publishing = false
 
-  // 按人串行，避免先点收入再收起时，较慢的旧响应覆盖新卡片。
-  function run(userId, task) {
-    const previous = pending.get(userId) || Promise.resolve()
-    const result = previous.catch(() => {}).then(() => {
-      if (closed) fail(503, '工作台暂不可用')
-      return task()
-    })
-    pending.set(userId, result)
-    return result.finally(() => {
-      if (pending.get(userId) === result) pending.delete(userId)
-    })
-  }
-
-  function owner(userId, staffId, msgId) {
-    const st = kookStaff(db, userId)
-    if (st.role !== 'booster' || st.id !== staffId) fail(403, '工作台仅限绑定的打手本人使用')
-    if (msgId && (st.kookWorkbench?.userId !== userId || st.kookWorkbench?.msgId !== msgId)) {
-      fail(403, '这张工作台卡片已失效')
+  function check(channelId) {
+    if (isClosed()) fail(503, '机器人正在停止')
+    const settings = db.load('settings')
+    const k = kookSettings(settings)
+    if (!k.enabled) fail(409, '请先开启并保存派单通知')
+    if (!/^[1-9]\d{0,19}$/.test(channelId) || channelId !== k.boosterChannelId) {
+      fail(409, '请先保存打手频道，刷新后再发布工作台')
     }
-    return st
+    return { settings, k }
   }
 
-  function render(subject, view) {
-    const get = path => api('GET', path, {}, { subject }).data
-    const board = get('/admin/booster/workbench')
-    const pair = view === 'partner' ? get('/admin/booster/partner') : null
-    return workbenchCard(db.load('settings').shopName, board, view, pair)
-  }
+  return function publish({ channelId, replace = false }) {
+    if (typeof replace !== 'boolean') fail(400, '请选择更新或补发工作台')
+    const { settings, k } = check(channelId)
+    if (publishing) fail(409, '工作台正在发布，请稍后查看')
+    const previous = workbenchStatus(k) ? k.workbench : null
+    const created = !previous || replace
+    const content = workbenchCard(settings.shopName)
 
-  // 网页和私信命令共用同一条仅打手可用的路由，接收者只取自登录或绑定身份。
-  function issue(me) {
-    const { kookId: userId, id } = me
-    if (!USER_ID.test(userId || '')) fail(409, '请联系管理员绑定你的 KOOK 账号')
-    if (me.role !== 'booster') fail(403, '工作台仅限打手本人使用')
-    if (attempts(userId, 'issue', 3) > 3) fail(429, '工作台领取太频繁，请稍后再试')
-    return { __async: () => run(userId, async () => {
-      const subject = () => owner(userId, id)
-      const content = render(subject, 'home')
-      let msgId
+    // 网络请求全部在事务提交后进行，重启或保存其他设置不会重复发卡。
+    return { __async: async () => {
+      publishing = true
       try {
-        const data = await call('/direct-message/create', { target_id: userId, type: 10, content })
-        msgId = String(data?.msg_id ?? '')
-      } catch (error) {
-        if (error.retryAt) fail(429, 'KOOK 正在限流，请稍后再试')
-        fail(502, '工作台发送失败，请检查 KOOK 私信设置或稍后重试')
-      }
-      if (!VALID_ID.test(msgId)) fail(502, 'KOOK 未返回工作台消息编号，请重新领取')
-      if (closed) fail(503, '工作台暂不可用')
-      // 等待网络期间可能已解绑或停用，只在身份仍有效时替换旧卡。员工 extra 不对外返回。
-      const previous = db.transaction(() => {
-        const st = subject()
-        const old = st.kookWorkbench
-        st.kookWorkbench = { userId, msgId }
-        db.save('staff', [st])
-        return old
-      })
-      // 旧卡可能正显示收入。尽量收起旧明细，失败也不影响新卡或恢复旧卡权限。
-      if (previous?.userId === userId && previous.msgId !== msgId && VALID_ID.test(previous.msgId)) {
-        await call('/direct-message/update', { msg_id: previous.msgId, content: retiredWorkbench })
-          .catch(() => log.warn('KOOK 旧工作台未能收起'))
-      }
-      return { sent: true }
-    }) }
-  }
-
-  async function onCommand(userId, eventId) {
-    if (closed || !USER_ID.test(userId) || !VALID_ID.test(eventId)) return
-    const subject = () => kookStaff(db, userId)
-    try {
-      if (subject().role !== 'booster' || !claimKookEvent(db, eventId, now())) return
-      const result = api('POST', ISSUE, {}, { subject, via: 'kook' })
-      await result.after()
-    } catch (error) {
-      // 不给未授权的私信发件人提供员工或绑定信息，不记录私信正文和卡片内容。
-      if (!(error instanceof ApiError) || error.code >= 500) log.warn('KOOK 私信工作台领取失败')
-    }
-  }
-
-  async function click({ userId, msgId, value }) {
-    const view = value.slice('desk:'.length)
-    if (closed || !VIEWS.has(view)) return
-    try {
-      const staffId = kookStaff(db, userId).id
-      const subject = () => owner(userId, staffId, msgId)
-      subject()
-      const shift = SHIFTS.includes(view)
-      const count = attempts(userId, shift ? 'shift' : view === 'home' ? 'home' : 'query', 10)
-      if (count > 10) {
-        if (count === 11) await call('/direct-message/create', {
-          type: 1, target_id: userId, content: '操作太频繁，本次未执行，请稍后再试或使用网页「我的接单」。',
-        })
-        return
-      }
-      // 状态立即提交，不因上一次私信尚未送达而延迟下班。队列仅控制卡片刷新顺序。
-      if (shift) api('POST', '/admin/me/status', { shift: view }, { subject, via: 'kook' })
-      await run(userId, async () => {
-        const content = render(subject, view)
+        let msgId = previous?.msgId
         try {
-          await call('/direct-message/update', { msg_id: msgId, content })
+          if (created) {
+            const sent = await call('/message/create', { type: 10, target_id: channelId, content })
+            msgId = sent?.msg_id
+          } else {
+            await call('/message/update', { msg_id: msgId, content })
+          }
         } catch (error) {
-          log.warn('KOOK 工作台更新失败')
-          if (closed || error.retryAt) return
-          subject()
-          // 状态写入发生在刷新之前，更新失败不重复执行或回滚，也不在频道回复。
-          await call('/direct-message/create', {
-            type: 1, target_id: userId,
-            content: (shift ? '接单状态已保存。' : '') + '卡片刷新失败，请私信「工作台」重新领取。',
-          })
+          if (error.retryAt) fail(429, 'KOOK 正在限流，请稍后再试')
+          fail(502, created ? '发布失败，请检查打手频道和机器人发言权限' : '更新失败，请检查机器人权限。原卡已删除时可选择补发')
         }
-      })
-    } catch (error) {
-      if (!(error instanceof ApiError)) log.warn('KOOK 工作台操作失败')
-    }
-  }
+        if (!validMsgId(msgId)) fail(502, 'KOOK 未返回有效消息编号，请检查频道中的卡片')
 
-  return { issue, onCommand, click, close() { closed = true } }
+        // 先记录卡片，再尝试置顶。没有管理消息权限时卡片仍然可用。
+        const card = { channelId, msgId, publishedAt: now(), pinned: !created && previous.pinned }
+        const save = () => db.transaction(() => {
+          const latest = check(channelId)
+          db.save('settings', { ...latest.settings, kook: { ...latest.k, workbench: card } })
+        })
+        save()
+        if (!card.pinned) {
+          card.pinned = await call('/message/pin', { target_id: channelId, msg_id: msgId }).then(() => true, () => false)
+          if (card.pinned) save()
+        }
+        return { channelId, publishedAt: card.publishedAt, pinned: card.pinned, created }
+      } finally {
+        publishing = false
+      }
+    } }
+  }
 }
