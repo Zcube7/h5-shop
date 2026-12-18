@@ -8,6 +8,7 @@ import { createClickHandler } from './kook-actions.mjs'
 import { loadChannelMembers, loadChannels, putGuildMembers, updateChannelUser } from './kook-channels.mjs'
 import { applyMemberSync, memberPlan, normalizeMembers } from './kook-members.mjs'
 import { refOf, renderCard, testCard } from './kook-cards.mjs'
+import { createReports } from './kook-reports.mjs'
 import { createGateway, KOOK_API } from './kook-gateway.mjs'
 import { createRoleSyncHandler, listRoleSyncRecords, loadGuildRoles, ROLE_TASK_STATUSES, validateTestCardInput } from './kook-roles.mjs'
 import { createWorkbenchPublisher, workbenchStatus } from './kook-workbench.mjs'
@@ -162,6 +163,7 @@ export function createKookBot({
   const env_ = () => ({ staffById: staffById(), origin: publicOrigin() || null, kook: settings() })
   const call = token ? kookClient({ token, fetch, now }) : null
   const publishWorkbench = call ? createWorkbenchPublisher({ db, call, now, isClosed: () => closed }) : null
+  const reports = createReports({ db, call, now, log, timers })
   const welcome = call ? createWelcomeHandler({ db, call, now, log, timers, ...(welcomePaceMs !== undefined && { paceMs: welcomePaceMs }) }) : null
   const roleSync = createRoleSyncHandler({
     db,
@@ -333,6 +335,7 @@ export function createKookBot({
         boosterChannelId: k.boosterChannelId, workbench: workbenchStatus(k),
         gateway: state.gateway, paused: state.paused, queued: count('queued'), failed: count('failed'),
         lastError: state.lastError || last?.last_error || '', lastTest: state.lastTest,
+        reports: reports.status(),
         welcome: welcome ? welcome.status() : { enabled: k.welcomeEnabled, pending: 0, sent: 0, blocked: 0, failed: 0, lastError: '', lastTest: null },
         roleSync: roleSync.status(),
       }
@@ -574,6 +577,7 @@ export function createKookBot({
       timers.clearInterval(poll)
       stats?.close()
       invites?.close()
+      reports.close()
       welcome?.close()
       gateway?.close()
       db.setOrderHook(null)
@@ -598,7 +602,7 @@ export function createKookBot({
       try { stats?.onJoin(d) } catch (error) { log.error('记录 KOOK 新人进服失败', error.message) }
       return welcome?.onJoin(d)
     }
-    gateway = createGateway({ token, fetch, WebSocket, onClick, onJoin, onExit: stats?.onExit, onStatus: (s) => { state.gateway = s }, log, timers, debug: env.SHOP_KOOK_DEBUG === '1' })
+    gateway = createGateway({ token, fetch, WebSocket, onClick, onJoin, onExit: stats?.onExit, onReport: reports.onMessage, onStatus: (s) => { state.gateway = s }, log, timers, debug: env.SHOP_KOOK_DEBUG === '1' })
     if (statsOptions.autoStart !== false) {
       stats?.start()
       invites?.start()

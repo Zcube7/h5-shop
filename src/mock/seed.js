@@ -77,6 +77,8 @@ export const DEFAULT_SETTINGS = {
   orderTypes: DEFAULT_ORDER_TYPES,
   kook: {
     enabled: false, csChannelId: '', csChannelName: '', boosterChannelId: '', boosterChannelName: '', mentionAll: true, guildId: '', // guildId：「KOOK 成员」页读取的服务器
+    reportAdminDailyEnabled: false, reportAdminWeeklyEnabled: false,
+    reportDailyEnabled: false, reportWeeklyEnabled: false, reportQueryEnabled: false,
     welcomeEnabled: false, welcomeGuildId: '', welcomeContent: DEFAULT_WELCOME_CONTENT, welcomeImage: DEFAULT_WELCOME_IMAGE,
     roleSyncEnabled: false,
     roleGuildId: '',
