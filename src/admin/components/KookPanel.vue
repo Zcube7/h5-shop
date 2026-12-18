@@ -6,11 +6,15 @@ import { Refresh } from '@element-plus/icons-vue'
 import { DEFAULT_WELCOME_CONTENT, DEFAULT_WELCOME_IMAGE } from '@/mock/seed.js'
 import { kookApi, settingsApi } from '../api'
 import KookChannelMembersDialog from './KookChannelMembersDialog.vue'
+import KookRoleSyncSection from './KookRoleSyncSection.vue'
 import KookWelcomeEditor from './KookWelcomeEditor.vue'
 import KookWelcomeRecordsDialog from './KookWelcomeRecordsDialog.vue'
 import KookWelcomePreview from './KookWelcomePreview.vue'
 
-const props = defineProps({ initial: { type: Object, required: true } })
+const props = defineProps({
+  initial: { type: Object, required: true },
+  shopName: { type: String, default: '玩神电竞' },
+})
 const emit = defineEmits(['saved'])
 
 const form = reactive({
@@ -50,6 +54,8 @@ const GATEWAY = {
 }
 const TONE = { success: 'good', warning: 'warn', danger: 'bad', info: '' }
 const gateway = computed(() => GATEWAY[status.value?.gateway] || ['未知', 'info'])
+const totalQueued = computed(() => (status.value?.queued || 0) + (status.value?.roleSync?.queued || 0))
+const totalFailed = computed(() => (status.value?.failed || 0) + (status.value?.roleSync?.failed || 0))
 const time = (at) => new Date(at).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })
 
 async function load() {
@@ -352,7 +358,7 @@ async function retry() {
 
 <template>
   <div class="panel">
-    <h3 class="panel-title">KOOK 机器人 <span class="extra muted">同一个机器人令牌即可同时负责派单频道通知和新人欢迎私信</span></h3>
+    <h3 class="panel-title">KOOK 机器人 <span class="extra muted">同一个机器人令牌即可负责派单频道通知、新人欢迎私信与 VIP/员工权限同步</span></h3>
 
     <div v-if="status" class="state">
       <div class="cell">
@@ -365,13 +371,13 @@ async function retry() {
       </div>
       <div class="cell">
         <span class="label">待发</span>
-        <b class="num">{{ status.queued }}</b>
+        <b class="num">{{ totalQueued }}</b>
       </div>
-      <div class="cell" :class="{ alert: status.failed }">
+      <div class="cell" :class="{ alert: totalFailed }">
         <span class="label">失败</span>
-        <b class="num">{{ status.failed }}</b>
+        <b class="num">{{ totalFailed }}</b>
       </div>
-      <el-button v-if="status.failed || status.paused" size="small" class="retry" @click="retry">重试</el-button>
+      <el-button v-if="totalFailed || status.paused" size="small" class="retry" @click="retry">重试</el-button>
     </div>
     <div v-if="status && !status.tokenConfigured" class="hint">
       {{ status.tokenError || '把机器人令牌保存到本店数据目录下的 kook.token 文件，然后重启服务。令牌不经过网页，也不会写进数据库或备份。' }}
@@ -564,6 +570,17 @@ async function retry() {
         </el-form-item>
       </el-form>
     </div>
+
+    <!-- 三、VIP 头衔与人员权限自动同步 -->
+    <KookRoleSyncSection
+      :initial="props.initial"
+      :status="status"
+      :shop-name="props.shopName"
+      :bot-profile="botProfile"
+      @saved="(s) => { Object.assign(form, s.kook); emit('saved', s) }"
+      @reload="load"
+      @bot="(b) => { if (!botProfile) botProfile = b }"
+    />
 
     <KookWelcomeRecordsDialog v-model="welcomeRecordsOpen" />
     <KookChannelMembersDialog

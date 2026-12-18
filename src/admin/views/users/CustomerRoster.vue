@@ -43,17 +43,24 @@ function reset() {
 onMounted(load)
 
 // ---------- 新增 / 编辑 ----------
-const form = reactive({ open: false, id: null, kookName: '', kookTag: '', vipFloor: 0, note: '', saving: false })
+const form = reactive({ open: false, id: null, kookName: '', kookId: '', kookTag: '', vipFloor: 0, note: '', saving: false })
 function edit(row) {
   Object.assign(form, row
-    ? { open: true, id: row.id, kookName: row.kookName, kookTag: row.kookTag, vipFloor: row.vipFloor, note: row.note }
-    : { open: true, id: null, kookName: '', kookTag: '', vipFloor: 0, note: '' })
+    ? { open: true, id: row.id, kookName: row.kookName, kookId: row.kookId || '', kookTag: row.kookTag, vipFloor: row.vipFloor, note: row.note }
+    : { open: true, id: null, kookName: '', kookId: '', kookTag: '', vipFloor: 0, note: '' })
 }
 async function save() {
   if (form.saving) return
   form.saving = true
   try {
-    await customersApi.save({ id: form.id, kookName: form.kookName, kookTag: form.kookTag, vipFloor: form.vipFloor, note: form.note })
+    await customersApi.save({
+      id: form.id,
+      kookName: form.kookName,
+      kookId: form.kookId,
+      kookTag: form.kookTag,
+      vipFloor: form.vipFloor,
+      note: form.note,
+    })
     ElMessage.success(form.id ? '已保存' : '已加入名册')
     form.open = false
     load()
@@ -233,6 +240,9 @@ function onMore(cmd, row) {
       <el-form label-width="86px" @submit.prevent="save">
         <el-form-item label="KOOK 昵称" required>
           <el-input v-model="form.kookName" maxlength="32" placeholder="和 KOOK 里显示的一致" />
+        </el-form-item>
+        <el-form-item label="KOOK ID">
+          <el-input v-model="form.kookId" maxlength="20" placeholder="选填，1～20 位数字（用于消费升 VIP 自动授衔与发贺卡）" />
         </el-form-item>
         <el-form-item label="KOOK 标签">
           <el-input v-model="form.kookTag" maxlength="40" placeholder="选填，如 𝒗3 ⋆ 玩小帅" />

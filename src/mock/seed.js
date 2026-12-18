@@ -2,6 +2,7 @@
 // 新商品用独立编号，避免历史订单里的商品快照指向另一件商品。
 import { ERR } from '../api/errors.js'
 import { SHOP_CATEGORIES } from '../constants/catalog.js'
+import { BOOSTER_RANKS } from '../constants/staff.js'
 import { buildPosters } from './posters.js'
 import { DEFAULT_VIP_THRESHOLDS } from '../constants/vip.js'
 import { ALNUM, DAY, DIGITS, fail, LOWER, makeRandStr } from './util.js'
@@ -44,6 +45,25 @@ export const DEFAULT_WELCOME_CONTENT = [
 
 export const DEFAULT_WELCOME_IMAGE = 'https://img.kookapp.cn/assets/2026-10/09/H2bZiZamGx0u00mo.png'
 
+export const DEFAULT_VIP_CARD_CONTENT = [
+  '🎉 尊贵的 **{name}** 老板，恭喜您在 **{shop}** 晋升为 **{level}**！',
+  '',
+  '您的专属 KOOK 头衔 **{role}** 已为您自动佩戴 ✨',
+  '当前等级权益：{perk}',
+  '',
+  '感谢您的支持与厚爱，祝您游戏愉快、把把得吃喵~',
+].join('\n')
+
+export const DEFAULT_BOOSTER_CARD_CONTENT = [
+  '🏆 恭喜 **{name}** 在 **{shop}** 晋升为 **{rank}** 打手！',
+  '',
+  '晋升记录：{oldRank} → **{rank}**',
+  '您的 KOOK 身份组 **{role}** 已同步更新，继续加油，祝单量多多喵~',
+].join('\n')
+
+export const EMPTY_VIP_ROLE_IDS = Object.freeze({ 0: '', 1: '', 2: '', 3: '', 4: '', 5: '', 6: '' })
+export const EMPTY_BOOSTER_ROLE_IDS = Object.freeze(Object.fromEntries(BOOSTER_RANKS.map((r) => [r, ''])))
+
 export const DEFAULT_SETTINGS = {
   shopName: '玩神电竞',
   contact: '客服微信 xd-kefu（每天 10:00–02:00）',
@@ -58,11 +78,32 @@ export const DEFAULT_SETTINGS = {
   kook: {
     enabled: false, csChannelId: '', csChannelName: '', boosterChannelId: '', boosterChannelName: '', mentionAll: true, guildId: '', // guildId：「KOOK 成员」页读取的服务器
     welcomeEnabled: false, welcomeGuildId: '', welcomeContent: DEFAULT_WELCOME_CONTENT, welcomeImage: DEFAULT_WELCOME_IMAGE,
+    roleSyncEnabled: false,
+    roleGuildId: '',
+    vipRoleIds: { ...EMPTY_VIP_ROLE_IDS },
+    boosterRoleIds: { ...EMPTY_BOOSTER_ROLE_IDS },
+    csRoleId: '',
+    extraStaffRoleIds: [],
+    vipCardEnabled: true,
+    vipCardContent: DEFAULT_VIP_CARD_CONTENT,
+    vipCardImage: '',
+    boosterCardEnabled: true,
+    boosterCardContent: DEFAULT_BOOSTER_CARD_CONTENT,
+    boosterCardImage: '',
   },
 }
 
-/** 旧店铺没有 kook 字段，按默认值补齐。 */
-export const kookSettings = (settings) => ({ ...DEFAULT_SETTINGS.kook, ...settings?.kook })
+/** 旧店铺没有 kook 字段或新增子字段，按默认值深层补齐。 */
+export const kookSettings = (settings) => {
+  const raw = settings?.kook || {}
+  return {
+    ...DEFAULT_SETTINGS.kook,
+    ...raw,
+    vipRoleIds: { ...EMPTY_VIP_ROLE_IDS, ...(raw.vipRoleIds || {}) },
+    boosterRoleIds: { ...EMPTY_BOOSTER_ROLE_IDS, ...(raw.boosterRoleIds || {}) },
+    extraStaffRoleIds: Array.isArray(raw.extraStaffRoleIds) ? [...raw.extraStaffRoleIds] : [],
+  }
+}
 
 // ---------- 下单信息 ----------
 // visible：booster = 打手可见；serving = 仅服务中可见（账号密码）；staff = 仅客服

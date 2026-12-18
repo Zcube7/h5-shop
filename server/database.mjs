@@ -34,7 +34,8 @@ const present = (field, value) => value === undefined ? {} : { [field]: value }
 // v5：顾客名册，关联买家后 KOOK 等级作为 VIP 保底。
 // v6：顾客名册记录 KOOK 用户 ID。
 // v8：KOOK 新人进服欢迎私信去重记录。
-export const SCHEMA_VERSION = 8
+// v9：KOOK 身份组与频道权限自动同步任务队列及执行记录。
+export const SCHEMA_VERSION = 9
 const version = SCHEMA_VERSION
 
 /** hooks 仅供测试：afterSwap 在 v4 换表后调用，用来模拟升级中途失败。 */
@@ -44,6 +45,7 @@ export function openDatabase(path = dataDir(), hooks = {}) {
   sql.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;')
   const media = mediaRepository(sql, root)
   let orderHook = null
+  let staffHook = null
   const orders = orderRepository(sql, (old, o, now) => orderHook?.(old, o, now))
   let actor = 'system'
 
@@ -120,7 +122,9 @@ export function openDatabase(path = dataDir(), hooks = {}) {
       })
       return
     }
-    const original = new Map(load(key).map(row => [row.id, json(row)]))
+    const loaded = load(key)
+    const original = new Map(loaded.map(row => [row.id, json(row)]))
+    const prevStaff = key === 'staff' ? new Map(loaded.map(row => [row.id, row])) : null
     for (const row of items) {
       if (original.get(row.id) === json(row)) continue
       if (key === 'users') {
@@ -137,6 +141,10 @@ export function openDatabase(path = dataDir(), hooks = {}) {
       } else if (key === 'staff') {
         if (row.profile?.avatar) row.profile.avatar = media.save(row.profile.avatar, 'avatar', row.id)
         writeStaff(sql, row)
+        if (staffHook) {
+          const saved = sql.prepare(STAFF_SELECT + ' WHERE s.id = ?').get(row.id)
+          staffHook(prevStaff.get(row.id) || null, saved ? staffFromRow(saved) : row, actor, Date.now())
+        }
       } else if (key === 'goods') {
         for (const img of [row.image, ...(row.images || [])]) {
           if (img?.url && !img.ph) img.url = media.save(img.url, 'goods', row.id)
@@ -227,13 +235,21 @@ export function openDatabase(path = dataDir(), hooks = {}) {
         sql.exec('PRAGMA user_version=8')
       })
     }
+    if (current < 9) {
+      transaction(() => {
+        if (sql.prepare('PRAGMA user_version').get().user_version >= 9) return
+        sql.exec(readFileSync(new URL('kook-role-v9.sql', import.meta.url), 'utf8'))
+        sql.exec('PRAGMA user_version=9')
+      })
+    }
   } catch (error) { sql.close(); throw error }
   return {
     root, sql, media, load, save, transaction, audit,
     usage() { return sql.prepare('SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()').get().bytes },
     identify(value) { actor = value },
-    // 订单写入后的同步钩子，由 KOOK 机器人在启动时注册。
+    // 订单和员工写入后的同步钩子，由 KOOK 机器人在启动时注册。
     setOrderHook(fn) { orderHook = fn },
+    setStaffHook(fn) { staffHook = fn },
     close() { sql.close() },
   }
 }

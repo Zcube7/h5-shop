@@ -216,7 +216,7 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
       </div>
     </el-form>
 
-    <KookPanel v-if="REAL_BACKEND && loaded && kook" id="set-kook" :initial="kook" />
+    <KookPanel v-if="REAL_BACKEND && loaded && kook" id="set-kook" :initial="kook" :shop-name="form.shopName" @saved="fill" />
 
     <div v-if="USE_MOCK && loaded" id="set-demo" class="panel">
       <h3 class="panel-title">演示数据</h3>
